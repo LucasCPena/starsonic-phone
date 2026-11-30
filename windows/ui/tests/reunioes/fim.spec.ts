@@ -92,8 +92,9 @@ const doTipo = async (page: Page, cmd: string): Promise<Comando[]> =>
   (await comandos(page)).filter((c) => c.cmd === cmd);
 const janelas = async (page: Page) => (await doTipo(page, 'videoWindow')).map((c) => c.modo);
 const soVoz = async (page: Page) => (await doTipo(page, 'soVoz')).map((c) => c.ligado);
-/** Os pedidos que foram ao aviso (o comando com o `pedido`): depois do fim ou da queda de uma reunião do app, nenhum. */
-const pedidosNoAviso = async (page: Page) => (await doTipo(page, 'reuniaoPedido')).filter((c) => c.pedido !== undefined);
+/** Os pedidos que foram ao aviso (o comando com o `pedido`): depois do fim ou da queda da reunião do app, nenhum. */
+const pedidosNoAviso = async (page: Page) =>
+  (await doTipo(page, 'reuniaoPedido')).filter((c) => c.pedido !== undefined);
 const nomeDoTema = (tema: 'light' | 'dark') => (tema === 'light' ? 'claro' : 'escuro');
 
 type Pagina = Awaited<ReturnType<typeof paginaFalsa>>;
@@ -514,7 +515,7 @@ test('a chave recusada tira a pessoa da reunião, com o aviso do computador', as
   await expect(aviso(page, CONTA_MUDOU)).toHaveCount(0);
 });
 
-test('depois da queda, os eventos da reunião deixada só voltam ao aviso quando ela é aberta de novo', async ({ page }) => {
+test('depois da queda, os eventos da reunião deixada só voltam ao aviso quando ela abre de novo', async ({ page }) => {
   const { codigo, pagina, eventos } = await naReuniao(page);
   await pagina.mandar({ tipo: 'estado', fase: 'fora', microfone: false });
   await expect.poll(() => soVoz(page)).toEqual([false, true, false]);

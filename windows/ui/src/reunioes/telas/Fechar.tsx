@@ -1,7 +1,7 @@
 // O fechar da janela (e o "Atualizar agora") com a pessoa na reunião (plano 3b, Task 7): "Sair da reunião?", o que
 // acontece ("Fechar a janela tira você da reunião."), o "Continuar na reunião" e o "Sair da reunião". Um <dialog> modal
-// (o showModal, como o EncerrarSala, que é o molde), montado na camada do app, fora da vista (inerte quando escondida) e
-// da tela de baixo (inerte quando a vista cobre). O foco começa no "Continuar na reunião", e o Esc é ele; os dois
+// (o showModal, como o EncerrarSala, que é o molde), montado na camada do app, fora da vista (inerte quando escondida)
+// e da tela de baixo (inerte quando a vista cobre). O foco começa no "Continuar na reunião", e o Esc é ele; os dois
 // fecham com o close() antes de avisar, para o foco voltar a quem o tinha. Com o `sair` no ar (`saindo`), a pergunta
 // continua até a vista fechar: o "Continuar" e o Esc não fazem nada, e o "Sair da reunião" fica `aria-disabled` e
 // ignora o clique (um `disabled` com o foco o jogaria para o fundo). No Windows, o segundo clique de um clique duplo é

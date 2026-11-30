@@ -194,7 +194,11 @@ export class ReuniaoNoApp {
     this.origem = new URL(o.base).origin;
     window.addEventListener('message', (e) => this.aoReceber(e));
     this.bridge.subscribe((msg) => this.daPonte(msg));
-    o.chat.assinarSessao({ evento: () => {}, conectou: () => {}, parou: (situacao) => this.sessaoDoChatParou(situacao) });
+    o.chat.assinarSessao({
+      evento: () => {},
+      conectou: () => {},
+      parou: (situacao) => this.sessaoDoChatParou(situacao),
+    });
   }
 
   vista(): VistaNoApp {
