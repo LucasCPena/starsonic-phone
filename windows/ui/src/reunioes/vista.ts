@@ -27,8 +27,9 @@
 // - O tamanho da janela (o `videoWindow`): o grande e a tela cheia da reunião vão com o `fixo` (nenhuma ligação os
 //   pediu, e o núcleo não os põe no normal quando a última ligação acaba): uma ligação que acaba sem pausa (a que só
 //   tocou, ou a que o Voltar pôs em espera) não mexe na janela. Com a janela fora da frente (a mensagem `janela` com o
-//   `frente` false: minimizada, ou atrás de outra), o tamanho pedido espera a próxima `janela` com o `frente` true: o
-//   fim de uma ligação nunca traz de volta a janela minimizada.
+//   `frente` false: minimizada, ou atrás de outra), o tamanho fixo pedido espera a próxima `janela` com o `frente`
+//   true: só ele traria de volta a janela minimizada. O normal vai na hora, como sempre (o executável segura o normal
+//   de uma janela minimizada), e tira o tamanho fixo que esperava (o pedido mais novo vale).
 // - O `soVoz` ao núcleo: ligado enquanto a fase é `naReuniao` (também com a vista escondida pelo Telefone ou pela
 //   pausa), desligado fora dela. Ele vai quando muda e, de novo, no primeiro estado depois do `ready` da janela
 //   principal (o núcleo guarda o último que recebeu); no iPhone, que o recusa, nunca. Com ele ligado, o núcleo atende e
@@ -139,8 +140,8 @@ export class ReuniaoNoApp {
   private esperaVista = false;
   /** A janela principal está na frente (a última mensagem `janela`; antes da primeira, false). */
   private frente = false;
-  /** O tamanho pedido com a janela fora da frente: vai com a próxima `janela` com o `frente` true (o último vale). */
-  private tamanhoQueEspera: VideoJanela | null = null;
+  /** O tamanho fixo pedido com a janela fora da frente: vai com a próxima `janela` com o `frente` true. */
+  private tamanhoQueEspera: Exclude<VideoJanela, 'normal'> | null = null;
   /** O último `soVoz` que foi ao núcleo; null antes do primeiro estado (e sempre no iPhone). */
   private soVozMandado: boolean | null = null;
 
@@ -369,21 +370,26 @@ export class ReuniaoNoApp {
   }
 
   /**
-   * O tamanho da janela que a vista pede: o grande e a tela cheia com o `fixo`, o normal sem ele. Com a janela fora
-   * da frente, ele espera a próxima `janela` com o `frente` true (o grande restauraria a janela minimizada).
+   * O tamanho da janela que a vista pede. O normal vai na hora, sem o `fixo`, e o fixo que esperava sai. O grande e a
+   * tela cheia vão com o `fixo`; com a janela fora da frente, eles esperam a próxima `janela` com o `frente` true (o
+   * último vale): eles restaurariam a janela minimizada.
    */
   private mandarJanela(modo: VideoJanela): void {
+    this.tamanhoQueEspera = null;
+    if (modo === 'normal') {
+      this.bridge.send({ cmd: 'videoWindow', modo });
+      return;
+    }
     if (!this.frente) {
       this.tamanhoQueEspera = modo;
       return;
     }
-    this.tamanhoQueEspera = null;
-    this.bridge.send(modo === 'normal' ? { cmd: 'videoWindow', modo } : { cmd: 'videoWindow', modo, fixo: true });
+    this.bridge.send({ cmd: 'videoWindow', modo, fixo: true });
   }
 
   /**
    * As mensagens do núcleo. O primeiro estado (o do `ready` da janela principal): o `soVoz` de agora, fora do iPhone. A
-   * `janela` diz se a janela principal está na frente; com ela de volta, o tamanho que esperava vai.
+   * `janela` diz se a janela principal está na frente; com ela de volta, o tamanho fixo que esperava vai.
    */
   private daPonte(msg: IncomingMessage): void {
     if (msg.type === 'state') {

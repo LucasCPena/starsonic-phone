@@ -336,6 +336,36 @@ test('o fim da pausa com a janela fora da frente manda o tamanho só quando ela 
   expect(await pagina.marcada()).toBe(true);
 });
 
+test('com a janela fora da frente, o normal vai na hora, e só o tamanho fixo espera a volta', async ({ page }) => {
+  const { pagina } = await naReuniao(page);
+  const normal = { v: 1, cmd: 'videoWindow', modo: 'normal' };
+  // Outra janela na frente, e uma ligação atendida sozinha (o atender automático): a pausa leva a janela ao normal na
+  // hora (o executável segura o normal de uma janela minimizada: o normal nunca a traz de volta).
+  await janelaNaFrente(page, false);
+  await mudarEstado(page, (s) => ({ ...s, ligacao: ligacao(cartao(MARCOS, 'active')) }));
+  await expect(faixaFora(page)).toBeVisible();
+  await expect.poll(() => doTipo(page, 'videoWindow')).toEqual([janelaFixa('grande'), normal]);
+  // A ligação acaba com a janela ainda fora da frente: o retomar vai, e o grande fixo espera.
+  await mudarEstado(page, (s) => ({ ...s, ligacao: null }));
+  await expect.poll(() => pausas(pagina)).toEqual(['pausar', 'retomar']);
+  await depoisDoQueChegou(page);
+  expect(await doTipo(page, 'videoWindow')).toEqual([janelaFixa('grande'), normal]);
+  // Outra ligação atendida sozinha antes de a janela voltar: o normal vai na hora, e o grande que esperava sai (o
+  // pedido mais novo vale). A volta à frente não manda nada.
+  await mudarEstado(page, (s) => ({ ...s, ligacao: ligacao(cartao(ANA, 'active')) }));
+  await expect.poll(() => pausas(pagina)).toEqual(['pausar', 'retomar', 'pausar']);
+  await expect.poll(() => doTipo(page, 'videoWindow')).toEqual([janelaFixa('grande'), normal, normal]);
+  await janelaNaFrente(page, true);
+  await depoisDoQueChegou(page);
+  expect(await janelas(page)).toEqual(['grande', 'normal', 'normal']);
+  // Com a janela na frente, o fim da pausa manda o grande fixo na hora.
+  await mudarEstado(page, (s) => ({ ...s, ligacao: null }));
+  await expect
+    .poll(() => doTipo(page, 'videoWindow'))
+    .toEqual([janelaFixa('grande'), normal, normal, janelaFixa('grande')]);
+  expect(await pagina.marcada()).toBe(true);
+});
+
 test('a ligação que sai da espera por outro caminho tira a espera do Voltar', async ({ page }) => {
   const { pagina } = await naReuniao(page);
   await atendeOMarcos(page);
