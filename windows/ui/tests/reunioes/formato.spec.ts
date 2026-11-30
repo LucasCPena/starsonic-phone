@@ -10,6 +10,7 @@ import {
   fimDoDia,
   inicioPadrao,
   type NovaReuniao,
+  pedacosComReuniao,
   quando,
   quandoPorExtenso,
   textoDoCancelar,
@@ -176,4 +177,44 @@ test('o fim do dia é 23:59:59,999 do dia, no relógio do PC', () => {
   const fim = new Date(fimDoDia(h(2026, 11, 24, 8, 15)));
   expect([fim.getFullYear(), fim.getMonth(), fim.getDate()]).toEqual([2026, 10, 24]);
   expect([fim.getHours(), fim.getMinutes(), fim.getSeconds(), fim.getMilliseconds()]).toEqual([23, 59, 59, 999]);
+});
+
+test('o link de reunião numa mensagem', () => {
+  const base = 'https://chat.exemplo.test';
+  const link = `${base}/r/abcdefghjk`;
+  expect(pedacosComReuniao(`Reunião às 14h: ${link}`, base)).toEqual([
+    { texto: 'Reunião às 14h: ' },
+    { texto: link, codigo: 'abcdefghjk' },
+  ]);
+  // A base sem diferença de maiúsculas, a base com a barra no fim, o link na linha de baixo.
+  expect(pedacosComReuniao('https://CHAT.exemplo.TEST/r/abcdefghjk', base)).toEqual([
+    { texto: 'https://CHAT.exemplo.TEST/r/abcdefghjk', codigo: 'abcdefghjk' },
+  ]);
+  expect(pedacosComReuniao(`oi\n${link}\nfim`, `${base}/`)).toEqual([
+    { texto: 'oi\n' },
+    { texto: link, codigo: 'abcdefghjk' },
+    { texto: '\nfim' },
+  ]);
+  // Duas reuniões na mesma mensagem: dois links.
+  const outro = `${base}/r/22223333aa`;
+  expect(pedacosComReuniao(`${link} ${outro}`, base)).toEqual([
+    { texto: link, codigo: 'abcdefghjk' },
+    { texto: ' ' },
+    { texto: outro, codigo: '22223333aa' },
+  ]);
+  // Só a palavra que é exatamente o link: o resto continua texto, num pedaço só.
+  for (const texto of [
+    `${link}.`,
+    `${link}?x=1`,
+    `(${link})`,
+    `${link}/`,
+    'https://outro.exemplo.test/r/abcdefghjk',
+    `${base}/r/abcdefghj`,
+    `${base}/r/abcdefghjkm`,
+    `${base}/r/abcdefghil`,
+    `veja${link}`,
+    '',
+  ]) {
+    expect(pedacosComReuniao(texto, base)).toEqual(texto === '' ? [] : [{ texto }]);
+  }
 });

@@ -13,6 +13,8 @@
 import { clockTime } from '../../format';
 import { IconAlert, IconArquivo, IconBaixar, IconImagem } from '../../icons';
 import { semSegundoClique } from '../../plataforma';
+import { enderecoDoChat } from '../endereco';
+import { pedacosComReuniao } from '../../reunioes/formato';
 import type { Miniatura } from '../aberta';
 import type { Pendente } from '../envios';
 import { semDirecao, tamanhoDoArquivo, tipoDoArquivo } from '../formato';
@@ -29,6 +31,8 @@ type Props =
       miniatura?: Miniatura;
       onAbrirFoto(arquivo: Arquivo): void;
       onBaixar(arquivo: Arquivo): void;
+      /** (Reuniões) O clique num link de reunião deste chat; sem ele (sem a aba Reuniões), o link é só texto. */
+      onReuniao?(codigo: string): void;
     }
   | { chave: string; pendente: Pendente; onTentarDeNovo(idLocal: string): void };
 
@@ -73,10 +77,39 @@ export function Balao(props: Props) {
           <ArquivoDoBalao arquivo={a} onBaixar={props.onBaixar} />
         )
       ) : (
-        <p class="balao-texto">{m.texto ?? ''}</p>
+        <p class="balao-texto">{textoComLinks(m.texto ?? '', props.onReuniao)}</p>
       )}
       <span class="balao-hora">{clockTime(m.criadaEm)}</span>
     </div>
+  );
+}
+
+/** (Reuniões) O texto do balão; cada link de reunião deste chat é um botão que leva à entrada da reunião. */
+function textoComLinks(texto: string, onReuniao?: (codigo: string) => void) {
+  if (!onReuniao || !texto.includes('/r/')) return texto;
+  return pedacosComReuniao(texto, enderecoDoChat()).map((p, i) =>
+    p.codigo === undefined ? (
+      p.texto
+    ) : (
+      <a
+        key={i}
+        href="#"
+        role="button"
+        class="balao-reuniao"
+        onClick={(e) => {
+          e.preventDefault();
+          onReuniao(p.codigo!);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === ' ') {
+            e.preventDefault();
+            onReuniao(p.codigo!);
+          }
+        }}
+      >
+        {p.texto}
+      </a>
+    ),
   );
 }
 

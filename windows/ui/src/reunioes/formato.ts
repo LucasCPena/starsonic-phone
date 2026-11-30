@@ -117,6 +117,24 @@ export function codigoDoTexto(texto: string, base: string): string | null {
   return CODIGO.test(t) ? t : null;
 }
 
+/** O texto de uma mensagem em pedaços: os links de reunião deste chat (cada palavra que é exatamente
+ *  `<base>/r/<código>`, a base sem diferença de maiúsculas e o código com 10 caracteres do alfabeto) e o resto. */
+export function pedacosComReuniao(texto: string, base: string): Array<{ texto: string; codigo?: string }> {
+  const prefixo = `${base.replace(/\/+$/, '')}/r/`.toLowerCase();
+  const pedacos: Array<{ texto: string; codigo?: string }> = [];
+  for (const [parte] of texto.matchAll(/\S+|\s+/g)) {
+    const codigo = parte.toLowerCase().startsWith(prefixo) ? parte.slice(prefixo.length) : '';
+    if (CODIGO.test(codigo)) {
+      pedacos.push({ texto: parte, codigo });
+    } else if (pedacos.length > 0 && pedacos[pedacos.length - 1].codigo === undefined) {
+      pedacos[pedacos.length - 1].texto += parte;
+    } else {
+      pedacos.push({ texto: parte });
+    }
+  }
+  return pedacos;
+}
+
 /** 23:59:59,999 do dia de `inicio`. */
 export function fimDoDia(inicio: number): number {
   const d = new Date(inicio);

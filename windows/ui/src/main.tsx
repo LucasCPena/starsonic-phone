@@ -379,6 +379,11 @@ function App() {
     }, ESPERA_DO_LINK_MS);
     return () => clearTimeout(relogio);
   }, [vezDoLinkQueEspera]);
+  // O clique num link de reunião numa conversa do chat segue o caminho do link do app: o mesmo `linkDoApp`, servido
+  // uma vez pelo efeito de baixo para a conta do momento (um clique novo toma o lugar do que espera).
+  const entrarPelaConversa = useCallback((codigo: string) => {
+    setLinkDoApp({ codigo, vez: ++contadorDoLink.current, conta: atual.current?.conta?.id ?? null, pronto: false });
+  }, []);
   // O link do app (starsonic://reuniao/<código>) espera o chat responder pela primeira vez e é servido ou largado uma
   // única vez, só para a pessoa de quando chegou (a troca de conta o larga, sem aviso). O app nunca entra sozinho:
   // largado, ele não volta quando a conexão voltar.
@@ -806,6 +811,7 @@ function App() {
       avisar={avisarNaTela}
       onVoltar={o.onVoltar}
       onMembros={o.onMembros ?? (() => {})}
+      onReuniao={abaDasReunioes ? entrarPelaConversa : undefined}
     />
   );
 
