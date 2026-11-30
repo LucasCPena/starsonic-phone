@@ -208,6 +208,7 @@ function principal(): AppState {
       teste: false,
       h264: { cartao: true, pessoa: true, situacao: 'instalado' },
       janela: 'normal',
+      soVoz: false,
     },
   };
 }

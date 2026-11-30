@@ -3,13 +3,17 @@
 // página), esconde a vista e mostra a tela da ligação com a faixa da tela 13; o "Voltar para a reunião" põe a ligação
 // em espera e volta, com o cartão da espera; o fim da ligação tira a pausa e devolve a reunião no tamanho em que ela
 // estava. A reunião é sempre o mesmo documento do iframe (o marcar e o marcada da paginaFalsa). As ligações chegam
-// pelo mudarEstado, e os botões mudam o estado pela ponte falsa (o answer, o hold, o hangup, o reject).
+// pelo mudarEstado, e os botões mudam o estado pela ponte falsa (o answer, o hold, o hangup, o reject). O grande e a
+// tela cheia da reunião vão com o `fixo` (o fim de uma ligação sem pausa não mexe na janela), e o `soVoz` vai ao
+// núcleo enquanto a pessoa está na reunião.
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   capturar,
   comandos,
   depoisDoQueChegou,
+  empurrar,
   esperarComando,
+  estado,
   mudarEstado,
   semViolacoesSerias,
   type Comando,
@@ -92,6 +96,14 @@ const barraDoApp = (page: Page) => page.locator('.win:not(.reuniao) .titlebar');
 const doTipo = async (page: Page, cmd: string): Promise<Comando[]> =>
   (await comandos(page)).filter((c) => c.cmd === cmd);
 const janelas = async (page: Page) => (await doTipo(page, 'videoWindow')).map((c) => c.modo);
+/** O `videoWindow` da reunião: o grande e a tela cheia vão com o `fixo` (o núcleo não os toma de volta). */
+const janelaFixa = (modo: 'grande' | 'telaCheia') => ({ v: 1, cmd: 'videoWindow', modo, fixo: true });
+/** Os `soVoz` que foram ao núcleo, na ordem. */
+const soVoz = async (page: Page) => (await doTipo(page, 'soVoz')).map((c) => c.ligado);
+/** A janela principal sai da frente (minimizada, ou atrás de outra) ou volta a ela: a mensagem `janela` do núcleo. */
+const janelaNaFrente = (page: Page, frente: boolean) => empurrar(page, { v: 1, type: 'janela', frente });
+/** A região que o leitor de tela anuncia: na vista, fora do cartão. */
+const avisoDaLigacao = (page: Page) => page.locator('.reuniao-vista .reuniao-aviso[role="status"]');
 const nomeDoTema = (tema: 'light' | 'dark') => (tema === 'light' ? 'claro' : 'escuro');
 
 type Pagina = Awaited<ReturnType<typeof paginaFalsa>>;
@@ -120,7 +132,7 @@ async function naReuniao(page: Page, o: { fase?: 'naReuniao' | 'entrada'; evento
   await abrirNasReunioes(page, { chave: pessoas[0].chave, ...RECEPCAO });
   if (eventos) await esperarOsEventos(page);
   await linhaDe(page, PLANEJAMENTO).getByRole('button', { name: 'Entrar', exact: true }).click();
-  await esperarComando(page, { cmd: 'videoWindow', modo: 'grande' });
+  await esperarComando(page, janelaFixa('grande'));
   await expect(quadro(page)).toBeVisible();
   await expect.poll(async () => (await tipos(pagina)).filter((t) => t === 'passe').length).toBe(1);
   const fase = o.fase ?? 'naReuniao';
@@ -151,8 +163,14 @@ async function atendeOMarcos(page: Page): Promise<void> {
 
 test('uma ligação que chega mostra o cartão por cima da reunião', async ({ page }) => {
   const { pagina } = await naReuniao(page);
+  // A região que o leitor de tela anuncia fica montada com a vista, vazia sem ligação.
+  await expect(avisoDaLigacao(page)).toHaveCount(1);
+  await expect(avisoDaLigacao(page)).toHaveText('');
   await tocaOMarcos(page);
   const card = cartaoQueToca(page);
+  // O foco está na página da reunião: o leitor de tela ouve quem liga, pela região (fora do cartão).
+  await expect(avisoDaLigacao(page)).toHaveText(`${LIGACAO_DE}, ${TOCANDO}`);
+  await expect(card.locator('[role="status"]')).toHaveCount(0);
   await expect(card.getByText(LIGACAO_DE, { exact: true })).toBeVisible();
   await expect(card.getByText(TOCANDO, { exact: true })).toBeVisible();
   await expect(card.getByText(ATENDER_TIRA, { exact: true })).toBeVisible();
@@ -185,11 +203,16 @@ test('uma ligação que chega mostra o cartão por cima da reunião', async ({ p
   await expect(page.locator('.reuniao-vista').getByText('Ligação de Ana Souza', { exact: true })).toHaveCount(0);
   await expect(card).toBeVisible();
 
-  // O Recusar: o reject. A ligação acaba, o núcleo põe a janela no normal, e a vista manda o tamanho dela de novo.
+  // O Recusar: o reject. A ligação acaba sem pausa: o tamanho da reunião é fixo (o núcleo não o toma de volta), e a
+  // vista não manda nada. O cartão sai com o foco no Recusar: o foco vai para a página, e não para o fundo.
   await card.getByRole('button', { name: 'Recusar', exact: true }).click();
   await esperarComando(page, { cmd: 'reject' });
   await expect(card).toHaveCount(0);
-  await expect.poll(() => janelas(page)).toEqual(['grande', 'grande']);
+  await expect(quadro(page)).toBeFocused();
+  await expect(avisoDaLigacao(page)).toHaveText('');
+  await depoisDoQueChegou(page);
+  expect(await doTipo(page, 'videoWindow')).toEqual([janelaFixa('grande')]);
+  expect((await estado(page)).video.janela).toBe('grande');
   await expect(quadro(page)).toBeVisible();
   expect(await tipos(pagina)).not.toContain('pausar');
   expect(await pagina.marcada()).toBe(true);
@@ -227,15 +250,16 @@ test('o Atender tira a pessoa da reunião enquanto a ligação dura', async ({ p
 test('quando a ligação acaba, a reunião volta como estava', async ({ page }) => {
   const { pagina } = await naReuniao(page);
   await botao(page, 'Tela cheia').click();
-  await esperarComando(page, { cmd: 'videoWindow', modo: 'telaCheia' });
+  await esperarComando(page, janelaFixa('telaCheia'));
   await atendeOMarcos(page);
   await telaDaLigacao(page).getByRole('button', { name: 'Desligar', exact: true }).click();
   await esperarComando(page, { cmd: 'hangup', id: MARCOS.id });
   await expect(quadro(page)).toBeVisible();
   await expect(faixaFora(page)).toHaveCount(0);
   await expect.poll(() => pausas(pagina)).toEqual(['pausar', 'retomar']);
-  // O núcleo põe a janela no normal no fim da ligação; a vista manda o tamanho dela depois, uma vez.
+  // A pausa pôs a janela no normal (a tela da ligação); no fim dela, a vista manda o tamanho dela, fixo, uma vez.
   expect(await janelas(page)).toEqual(['grande', 'telaCheia', 'normal', 'telaCheia']);
+  expect((await doTipo(page, 'videoWindow')).at(-1)).toEqual(janelaFixa('telaCheia'));
   await expect(botao(page, 'Sair da tela cheia')).toBeVisible();
   await expect(page.locator('.tela-de-baixo[inert]')).toHaveCount(1);
   await expect(quadro(page)).toBeFocused();
@@ -256,6 +280,8 @@ test('o Voltar para a reunião põe a ligação em espera', async ({ page }) => 
   await expect(cartaoDaEspera(page).getByText(EM_ESPERA, { exact: true })).toBeVisible();
   await expect(cartaoDaEspera(page).getByRole('button', { name: VOLTAR_A_LIGACAO, exact: true })).toBeVisible();
   await expect(cartaoDaEspera(page).getByRole('button', { name: 'Desligar', exact: true })).toBeVisible();
+  // Só os textos do cartão da espera: o nome em espera e os dois botões, sem a linha do número.
+  await expect(cartaoDaEspera(page).getByText('Ramal 2015')).toHaveCount(0);
   await expect(barraDaVista(page).locator('.account-status-text')).toHaveText(EM_REUNIAO);
   expect(await pagina.marcada()).toBe(true);
 
@@ -268,15 +294,45 @@ test('o Voltar para a reunião põe a ligação em espera', async ({ page }) => 
   await expect.poll(() => pausas(pagina)).toEqual(['pausar', 'retomar', 'pausar']);
   expect(await janelas(page)).toEqual(['grande', 'normal', 'grande', 'normal']);
 
-  // De novo em espera, e o Desligar do cartão: o hangup. A reunião fica, e a vista manda o tamanho dela de novo.
+  // De novo em espera, e o Desligar do cartão: o hangup. A ligação acaba sem pausa (estava em espera): o tamanho da
+  // reunião é fixo, e a vista não manda nada. O cartão sai com o foco no Desligar: o foco vai para a página.
   await faixaFora(page).getByRole('button', { name: VOLTAR, exact: true }).click();
   await expect(cartaoDaEspera(page)).toBeVisible();
   await cartaoDaEspera(page).getByRole('button', { name: 'Desligar', exact: true }).click();
   await esperarComando(page, { cmd: 'hangup', id: MARCOS.id });
   await expect(cartaoDaEspera(page)).toHaveCount(0);
   await expect(quadro(page)).toBeVisible();
-  await expect.poll(() => janelas(page)).toEqual(['grande', 'normal', 'grande', 'normal', 'grande', 'grande']);
+  await expect(quadro(page)).toBeFocused();
+  await depoisDoQueChegou(page);
+  expect(await janelas(page)).toEqual(['grande', 'normal', 'grande', 'normal', 'grande']);
+  expect((await estado(page)).video.janela).toBe('grande');
   expect(await pausas(pagina)).toEqual(['pausar', 'retomar', 'pausar', 'retomar']);
+  expect(await pagina.marcada()).toBe(true);
+});
+
+test('o fim da pausa com a janela fora da frente manda o tamanho só quando ela volta', async ({ page }) => {
+  const { pagina } = await naReuniao(page);
+  await atendeOMarcos(page);
+  expect(await janelas(page)).toEqual(['grande', 'normal']);
+  // A pessoa minimiza a janela (ou põe outra na frente), e a ligação acaba do outro lado: o retomar vai na hora, mas o
+  // tamanho espera a janela voltar à frente (restaurar a janela minimizada seria contra a vontade da pessoa).
+  await janelaNaFrente(page, false);
+  await mudarEstado(page, (s) => ({ ...s, ligacao: null }));
+  await expect.poll(() => pausas(pagina)).toEqual(['pausar', 'retomar']);
+  await expect(quadro(page)).toBeVisible();
+  await depoisDoQueChegou(page);
+  expect(await janelas(page)).toEqual(['grande', 'normal']);
+  // De volta à frente: o tamanho da reunião vai, fixo, uma vez.
+  await janelaNaFrente(page, true);
+  await expect.poll(() => doTipo(page, 'videoWindow')).toEqual([
+    janelaFixa('grande'),
+    { v: 1, cmd: 'videoWindow', modo: 'normal' },
+    janelaFixa('grande'),
+  ]);
+  await janelaNaFrente(page, false);
+  await janelaNaFrente(page, true);
+  await depoisDoQueChegou(page);
+  expect(await janelas(page)).toEqual(['grande', 'normal', 'grande']);
   expect(await pagina.marcada()).toBe(true);
 });
 
@@ -349,6 +405,13 @@ test('numa reunião, a ligação é só de voz', async ({ page }) => {
   const { pagina } = await naReuniao(page);
   await botao(page, 'Telefone').click();
   await expect(regiao(page, NA_REUNIAO)).toBeVisible();
+  // No Telefone, nenhum "Ligar com vídeo": o Teclado e os Contatos ligam só com a voz (a câmera é da reunião).
+  await page.locator('nav.nav button.tab-teclado').click();
+  await expect(page.getByLabel('Número', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ligar com vídeo', exact: true })).toHaveCount(0);
+  await page.locator('nav.nav button.tab-contatos').click();
+  await expect(botao(page, 'Ligar para Atendimento Starsonic')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Ligar com vídeo/ })).toHaveCount(0);
   // No Telefone, a ligação que oferece vídeo toca como sempre, mas sem o Atender com vídeo.
   const comVideo = cartao(MARCOS, 'ringing', { video: { ...SEM_VIDEO, oferece: true } });
   await mudarEstado(page, (s) => ({ ...s, ligacao: ligacao(comVideo) }));
@@ -372,6 +435,69 @@ test('numa reunião, a ligação é só de voz', async ({ page }) => {
   await esperarComando(page, { cmd: 'mute', on: true });
   expect(await doTipo(page, 'camera')).toEqual([]);
   expect(await doTipo(page, 'answer')).toEqual([{ v: 1, cmd: 'answer' }]);
+});
+
+test('no Telefone, a barra diz "em reunião" enquanto a reunião não está em pausa', async ({ page }) => {
+  const { pagina } = await naReuniao(page);
+  await botao(page, 'Telefone').click();
+  await expect(regiao(page, NA_REUNIAO)).toBeVisible();
+  // Uma ligação que toca no Telefone não tira a pessoa da reunião: a faixa da tela 14 fica, nenhum pausar vai, e a
+  // barra continua "Ocupado · em reunião".
+  await mudarEstado(page, (s) => ({ ...s, ligacao: ligacao(cartao(MARCOS, 'ringing')) }));
+  await expect(telaDaLigacao(page).getByRole('button', { name: 'Atender', exact: true })).toBeVisible();
+  await expect(regiao(page, NA_REUNIAO)).toBeVisible();
+  await expect(faixaFora(page)).toHaveCount(0);
+  await expect(barraDoApp(page).locator('.account-status-text')).toHaveText(EM_REUNIAO);
+  await depoisDoQueChegou(page);
+  expect(await tipos(pagina)).not.toContain('pausar');
+  // Atendida: a pausa, com a faixa da tela 13 e "Ocupado · em ligação".
+  await telaDaLigacao(page).getByRole('button', { name: 'Atender', exact: true }).click();
+  await expect(faixaFora(page)).toBeVisible();
+  await expect(regiao(page, NA_REUNIAO)).toHaveCount(0);
+  await expect(barraDoApp(page).locator('.account-status-text')).toHaveText(EM_LIGACAO);
+  await expect.poll(() => pausas(pagina)).toEqual(['pausar']);
+  // Em espera pelo Voltar e, da reunião, o Telefone de novo: a tela da ligação em espera, com a faixa da tela 14 e
+  // "Ocupado · em reunião" (a pessoa está na reunião).
+  await faixaFora(page).getByRole('button', { name: VOLTAR, exact: true }).click();
+  await expect(cartaoDaEspera(page)).toBeVisible();
+  await botao(page, 'Telefone').click();
+  await expect(regiao(page, NA_REUNIAO)).toBeVisible();
+  await expect(telaDaLigacao(page)).toBeVisible();
+  await expect(faixaFora(page)).toHaveCount(0);
+  await expect(barraDoApp(page).locator('.account-status-text')).toHaveText(EM_REUNIAO);
+  expect(await pausas(pagina)).toEqual(['pausar', 'retomar']);
+  expect(await pagina.marcada()).toBe(true);
+});
+
+test('o soVoz vai ao núcleo: ligado na reunião, desligado fora dela', async ({ page }) => {
+  // A janela principal abre com ele desligado (o núcleo guarda o último que recebeu), e a entrada não o liga.
+  const { pagina } = await naReuniao(page, { fase: 'entrada' });
+  expect(await soVoz(page)).toEqual([false]);
+  await pagina.mandar({ tipo: 'estado', fase: 'naReuniao', microfone: true });
+  await expect.poll(() => soVoz(page)).toEqual([false, true]);
+  expect((await estado(page)).video.soVoz).toBe(true);
+  // Escondida pelo Telefone, e na pausa de uma ligação, a pessoa segue na reunião: nada vai.
+  await botao(page, 'Telefone').click();
+  await expect(regiao(page, NA_REUNIAO)).toBeVisible();
+  await mudarEstado(page, (s) => ({ ...s, ligacao: ligacao(cartao(MARCOS, 'active')) }));
+  await expect.poll(() => pausas(pagina)).toEqual(['pausar']);
+  await mudarEstado(page, (s) => ({ ...s, ligacao: null }));
+  await expect.poll(() => pausas(pagina)).toEqual(['pausar', 'retomar']);
+  await depoisDoQueChegou(page);
+  expect(await soVoz(page)).toEqual([false, true]);
+  // A pessoa sai da reunião (a página diz `fora`): desligado.
+  await pagina.mandar({ tipo: 'estado', fase: 'fora', microfone: false });
+  await expect.poll(() => soVoz(page)).toEqual([false, true, false]);
+  expect((await estado(page)).video.soVoz).toBe(false);
+  // De novo na reunião e na entrada; a vista fecha (o Telefone fora da reunião): nada mais vai.
+  await pagina.mandar({ tipo: 'estado', fase: 'naReuniao', microfone: false });
+  await expect.poll(() => soVoz(page)).toEqual([false, true, false, true]);
+  await pagina.mandar({ tipo: 'estado', fase: 'entrada', microfone: false });
+  await expect.poll(() => soVoz(page)).toEqual([false, true, false, true, false]);
+  await botao(page, 'Telefone').click();
+  await expect(quadro(page)).toHaveCount(0);
+  await depoisDoQueChegou(page);
+  expect(await soVoz(page)).toEqual([false, true, false, true, false]);
 });
 
 test('uma ligação feita do Telefone também tira da reunião', async ({ page }) => {

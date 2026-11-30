@@ -7,7 +7,9 @@
 // não é desmontada por uma troca de tela nem pela tela cheia (o documento da reunião fica o mesmo). No "Telefone" a
 // vista fica escondida (`visibility: hidden`, o iframe vivo e a reunião andando), fora do Tab e do leitor de tela; na
 // pausa de uma ligação, também. (Task 6) O cartão da ligação (o `cartao`, do main.tsx) fica no alto e no meio, por
-// cima da página, e antes dela no documento.
+// cima da página, e antes dela no documento; o cartão que sai com o foco dentro dele o manda para a página da reunião
+// (o `focarAPagina`). A região que anuncia a ligação que toca (o `aviso`) fica montada com a vista, fora do cartão e
+// só para o leitor de tela: só o texto troca.
 import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { IconExitFullscreen, IconFullscreen, IconPhone } from '../../icons';
@@ -47,11 +49,14 @@ interface Props {
   plataforma: string | undefined;
   /** O aviso curto do app: a lista fica embaixo da vista, e o aviso tem de aparecer em cima dela. */
   toast: ComponentChildren;
-  /** (Task 6) O cartão da ligação (o que toca, ou o da espera), no alto e no meio, por cima da página. */
-  cartao?: ComponentChildren;
+  /** (Task 6) O cartão da ligação (o que toca, ou o da espera), no alto e no meio, por cima da página. Ele recebe o
+   *  que leva o foco à página: o cartão que sai com o foco dentro dele (o Recusar, o Desligar) o manda para ela. */
+  cartao?: ((focarAPagina: () => void) => ComponentChildren) | null;
+  /** (Task 6) O texto da região que anuncia a ligação que toca ("Ligação de <nome>, <linha · tocando>"); '' sem ela. */
+  aviso: string;
 }
 
-export function Reuniao({ controle, vista, origem, barra, layout, plataforma, toast, cartao }: Props) {
+export function Reuniao({ controle, vista, origem, barra, layout, plataforma, toast, cartao, aviso }: Props) {
   const quadro = useRef<HTMLIFrameElement>(null);
   const titulo = useRef<HTMLHeadingElement>(null);
   const comQuadro = vista.endereco !== null;
@@ -90,6 +95,11 @@ export function Reuniao({ controle, vista, origem, barra, layout, plataforma, to
   useLayoutEffect(() => {
     if (vista.fase === 'naoAbriu') titulo.current?.focus();
   }, [vista.fase === 'naoAbriu']);
+  // O cartão que sai com o foco dentro dele: o foco vai para a página da reunião (com a vista à vista; na pausa, a
+  // faixa da tela 13 o toma), e não para o fundo. A vista do controlador é a de agora: o cartão sai no meio do desenho.
+  const focarAPagina = () => {
+    if (!controle.vista().escondida) quadro.current?.focus();
+  };
 
   const acoes = (
     <>
@@ -113,8 +123,11 @@ export function Reuniao({ controle, vista, origem, barra, layout, plataforma, to
       >
         {barra(acoes)}
         <div class="reuniao-corpo">
+          <p class="reuniao-aviso sr-only" role="status">
+            {aviso}
+          </p>
           {/* Antes da página no documento: os botões do cartão vêm antes dela na ordem do Tab. */}
-          {cartao}
+          {cartao?.(focarAPagina)}
           {comQuadro ? (
             <iframe
               key={vista.quadro}

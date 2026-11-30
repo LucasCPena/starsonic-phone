@@ -133,7 +133,7 @@ test('o campo aceita o link inteiro e só o código', async ({ page }) => {
   // O Enter no campo é o "Entrar" (plano 3b), e não mais o "Abrir no navegador": a reunião abre dentro do app.
   await campo(page).fill(criada.codigo);
   await campo(page).press('Enter');
-  await esperarComando(page, { cmd: 'videoWindow', modo: 'grande' });
+  await esperarComando(page, { cmd: 'videoWindow', modo: 'grande', fixo: true });
   await expect(page.locator('iframe[title="Reunião"]')).toHaveCount(1);
   expect(await doNavegador(page)).toHaveLength(2);
 });

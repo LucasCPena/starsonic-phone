@@ -74,7 +74,7 @@ async function naReuniao(page: Page, o: { fase?: 'naReuniao' | 'entrada' } = {})
   await abrirNasReunioes(page, { chave: pessoas[0].chave, ...RECEPCAO });
   await esperarOsEventos(page);
   await linhaDe(page, PLANEJAMENTO).getByRole('button', { name: 'Entrar', exact: true }).click();
-  await esperarComando(page, { cmd: 'videoWindow', modo: 'grande' });
+  await esperarComando(page, { cmd: 'videoWindow', modo: 'grande', fixo: true });
   await expect(quadro(page)).toBeVisible();
   await expect
     .poll(async () => (await pagina.recebidas()).filter((m) => (m as { tipo?: string }).tipo === 'passe').length)
@@ -143,7 +143,7 @@ test('o Telefone antes de entrar fecha a entrada', async ({ page }) => {
 test('a volta vai ao tamanho em que a reunião estava', async ({ page }) => {
   await naReuniao(page);
   await botao(page, 'Tela cheia').click();
-  await esperarComando(page, { cmd: 'videoWindow', modo: 'telaCheia' });
+  await esperarComando(page, { cmd: 'videoWindow', modo: 'telaCheia', fixo: true });
   await botao(page, 'Telefone').click();
   await esperarComando(page, { cmd: 'videoWindow', modo: 'normal' });
   await botao(page, VOLTAR).click();

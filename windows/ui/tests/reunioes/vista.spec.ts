@@ -108,7 +108,7 @@ test('o Entrar abre a reunião dentro do app, com a página de verdade até a en
   const codigo = await marcarHoje(pessoas[0].api);
   await abrir(page, pessoas[0]);
   await botaoEntrar(page).click();
-  await esperarComando(page, { cmd: 'videoWindow', modo: 'grande' });
+  await esperarComando(page, { cmd: 'videoWindow', modo: 'grande', fixo: true });
 
   await expect(quadro(page)).toHaveAttribute('src', `${baseDoChat()}/r/${codigo}`);
   await expect(quadro(page)).toHaveAttribute('allow', PERMISSOES);
@@ -210,7 +210,7 @@ test('o pronta no meio da reunião ganha um passe novo e não tira a pessoa da r
   await expect(barra(page)).toContainText(OCUPADO);
   // O mesmo documento, e o Entrar não foi refeito (um videoWindow só).
   expect(await pagina.marcada()).toBe(true);
-  expect(await doTipo(page, 'videoWindow')).toEqual([{ v: 1, cmd: 'videoWindow', modo: 'grande' }]);
+  expect(await doTipo(page, 'videoWindow')).toEqual([{ v: 1, cmd: 'videoWindow', modo: 'grande', fixo: true }]);
 });
 
 test('o link do chat da reunião abre no navegador', async ({ page }) => {
@@ -441,9 +441,9 @@ test('o Abrir no navegador que volta depois do Fechar não fecha a vista nova', 
   await page.evaluate(() => fetch('/index.html').then((r) => r.text()));
   await expect(quadro(page)).toBeVisible();
   expect(await doTipo(page, 'videoWindow')).toEqual([
-    { v: 1, cmd: 'videoWindow', modo: 'grande' },
+    { v: 1, cmd: 'videoWindow', modo: 'grande', fixo: true },
     { v: 1, cmd: 'videoWindow', modo: 'normal' },
-    { v: 1, cmd: 'videoWindow', modo: 'grande' },
+    { v: 1, cmd: 'videoWindow', modo: 'grande', fixo: true },
   ]);
 });
 
@@ -492,7 +492,7 @@ test('a tela cheia e a volta não recriam a reunião', async ({ page }) => {
   await pagina.marcar();
 
   await botao(page, 'Tela cheia').click();
-  await esperarComando(page, { cmd: 'videoWindow', modo: 'telaCheia' });
+  await esperarComando(page, { cmd: 'videoWindow', modo: 'telaCheia', fixo: true });
   await expect(botao(page, 'Sair da tela cheia')).toBeVisible();
   await expect(botao(page, 'Tela cheia')).toHaveCount(0);
   await botao(page, 'Sair da tela cheia').click();
@@ -576,7 +576,7 @@ test('com uma reunião na vista, o Entrar de outra é recusado e o da mesma só 
   await clicarNoGuardado(page, 0);
   await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
   expect(passes.pedidos()).toBe(1);
-  expect(await doTipo(page, 'videoWindow')).toEqual([{ v: 1, cmd: 'videoWindow', modo: 'grande' }]);
+  expect(await doTipo(page, 'videoWindow')).toEqual([{ v: 1, cmd: 'videoWindow', modo: 'grande', fixo: true }]);
   await expect(quadro(page)).toHaveCount(1);
 });
 

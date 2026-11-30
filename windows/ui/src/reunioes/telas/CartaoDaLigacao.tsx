@@ -5,8 +5,12 @@
 // enquanto a ligação durar.". Com duas tocando, o cartão é o da de cima. O da ligação que o "Voltar para a reunião" pôs
 // em espera: "<nome ou número> em espera", o "Voltar à ligação" e o "Desligar" (o hangup dela). Cada cartão é uma seção
 // com o nome do título. Os botões mudam a tela: eles ignoram o segundo clique de um clique duplo (o semSegundoClique),
-// como os da tela da ligação (a reunião é só do Windows).
-import type { VNode } from 'preact';
+// como os da tela da ligação (a reunião é só do Windows). Quem liga é dito ao leitor de tela pela região da vista
+// (o avisoDaLigacao, na Reuniao.tsx), fora do cartão: o foco costuma estar na página da reunião. O cartão que sai com
+// o foco dentro dele (o Recusar e o Desligar o tiram com o foco no botão) manda o foco para a página da reunião (o
+// onSaiuComOFoco), e não para o fundo.
+import type { RefObject, VNode } from 'preact';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { contactNumberLine, nameOrNumber } from '../../format';
 import { IconPhone } from '../../icons';
 import { semSegundoClique } from '../../plataforma';
@@ -30,6 +34,20 @@ function aQueToca(l: CallState): CallCard | null {
   return !(l.conference && l.second !== null) && l.secondKind === 'ringing' ? l.second : null;
 }
 
+/** A linha de baixo do cartão que toca: "<ramal ou número> · tocando" (só "tocando" sem o nome). */
+function linhaDoToque(c: CallCard): string {
+  return tocando(c.name ? contactNumberLine(c.number) : null);
+}
+
+/**
+ * O que a região da vista anuncia: "Ligação de <nome ou número>, <a linha de baixo>" com uma ligação tocando no
+ * cartão; '' sem ela (também com o cartão da espera).
+ */
+export function avisoDaLigacao(l: CallState | null): string {
+  const toca = l === null ? null : aQueToca(l);
+  return toca === null ? '' : `${ligacaoDe(nameOrNumber(toca))}, ${linhaDoToque(toca)}`;
+}
+
 interface Props {
   ligacao: CallState;
   /** O id da ligação que o "Voltar para a reunião" pôs em espera, ou null. */
@@ -37,54 +55,92 @@ interface Props {
   send: Send;
   /** O "Voltar à ligação" (o ReuniaoNoApp.voltarALigacao). */
   onVoltarALigacao(): void;
+  /** O cartão saiu do documento com o foco dentro dele: o foco vai para a página da reunião. */
+  onSaiuComOFoco(): void;
 }
 
 /** O cartão de agora por cima da reunião: o da ligação que toca, ou o da ligação em espera; sem os dois, nenhum. */
-export function CartaoDaLigacao({ ligacao: l, emEspera, send, onVoltarALigacao }: Props): VNode | null {
+export function CartaoDaLigacao({ ligacao: l, emEspera, send, onVoltarALigacao, onSaiuComOFoco }: Props): VNode | null {
   const toca = aQueToca(l);
-  if (toca) {
-    const titulo = ligacaoDe(nameOrNumber(toca));
-    return (
-      <section class="cartao-ligacao" aria-label={titulo}>
-        <div class="cartao-ligacao-linha">
-          <Avatar card={toca} />
-          <span class="cartao-ligacao-textos">
-            <span class="cartao-ligacao-titulo">{titulo}</span>
-            <span class="cartao-ligacao-sub">{tocando(toca.name ? contactNumberLine(toca.number) : null)}</span>
-          </span>
-          <button
-            type="button"
-            class="cartao-ligacao-redondo cartao-ligacao-recusar"
-            aria-label={RECUSAR}
-            title={RECUSAR}
-            onClick={semSegundoClique(true, () => send({ cmd: 'reject' }))}
-          >
-            <IconPhone class="ic-hang" />
-          </button>
-          <button
-            type="button"
-            class="cartao-ligacao-redondo cartao-ligacao-atender"
-            aria-label={ATENDER}
-            title={ATENDER}
-            onClick={semSegundoClique(true, () => send({ cmd: 'answer' }))}
-          >
-            <IconPhone />
-          </button>
-        </div>
-        <p class="cartao-ligacao-nota">{ATENDER_TIRA_DA_REUNIAO}</p>
-      </section>
-    );
-  }
+  if (toca) return <CartaoQueToca card={toca} send={send} onSaiuComOFoco={onSaiuComOFoco} />;
   const espera = emEspera === null ? null : ([l.top, l.second].find((c) => c !== null && c.id === emEspera) ?? null);
   if (!espera) return null;
-  const titulo = emEsperaDe(nameOrNumber(espera));
   return (
-    <section class="cartao-ligacao" aria-label={titulo}>
+    <CartaoDaEspera card={espera} send={send} onVoltarALigacao={onVoltarALigacao} onSaiuComOFoco={onSaiuComOFoco} />
+  );
+}
+
+/**
+ * O cartão que sai do documento com o foco dentro dele: o `aoSair` (o foco iria para o fundo). A limpeza do efeito
+ * roda antes de a seção sair do documento, com o foco ainda nela; cada cartão é um componente, e a troca de um pelo
+ * outro também conta.
+ */
+function useFocoQueSai(secao: RefObject<HTMLElement>, aoSair: () => void): void {
+  const saida = useRef(aoSair);
+  saida.current = aoSair;
+  useLayoutEffect(() => {
+    const el = secao.current;
+    return () => {
+      if (el !== null && el.contains(document.activeElement)) saida.current();
+    };
+  }, []);
+}
+
+interface PropsDoCartao {
+  card: CallCard;
+  send: Send;
+  onSaiuComOFoco(): void;
+}
+
+/** O cartão da ligação que toca (o quadro, tela 12). */
+function CartaoQueToca({ card, send, onSaiuComOFoco }: PropsDoCartao): VNode {
+  const secao = useRef<HTMLElement>(null);
+  useFocoQueSai(secao, onSaiuComOFoco);
+  const titulo = ligacaoDe(nameOrNumber(card));
+  return (
+    <section ref={secao} class="cartao-ligacao" aria-label={titulo}>
       <div class="cartao-ligacao-linha">
-        <Avatar card={espera} />
+        <Avatar card={card} />
         <span class="cartao-ligacao-textos">
           <span class="cartao-ligacao-titulo">{titulo}</span>
-          {espera.name && <span class="cartao-ligacao-sub">{contactNumberLine(espera.number)}</span>}
+          <span class="cartao-ligacao-sub">{linhaDoToque(card)}</span>
+        </span>
+        <button
+          type="button"
+          class="cartao-ligacao-redondo cartao-ligacao-recusar"
+          aria-label={RECUSAR}
+          title={RECUSAR}
+          onClick={semSegundoClique(true, () => send({ cmd: 'reject' }))}
+        >
+          <IconPhone class="ic-hang" />
+        </button>
+        <button
+          type="button"
+          class="cartao-ligacao-redondo cartao-ligacao-atender"
+          aria-label={ATENDER}
+          title={ATENDER}
+          onClick={semSegundoClique(true, () => send({ cmd: 'answer' }))}
+        >
+          <IconPhone />
+        </button>
+      </div>
+      <p class="cartao-ligacao-nota">{ATENDER_TIRA_DA_REUNIAO}</p>
+    </section>
+  );
+}
+
+/** O cartão da ligação que o "Voltar para a reunião" pôs em espera: o nome em espera e os dois botões. */
+function CartaoDaEspera(p: PropsDoCartao & { onVoltarALigacao(): void }): VNode {
+  const { card, send, onSaiuComOFoco, onVoltarALigacao } = p;
+  const secao = useRef<HTMLElement>(null);
+  useFocoQueSai(secao, onSaiuComOFoco);
+  const titulo = emEsperaDe(nameOrNumber(card));
+  return (
+    <section ref={secao} class="cartao-ligacao" aria-label={titulo}>
+      <div class="cartao-ligacao-linha">
+        <Avatar card={card} />
+        <span class="cartao-ligacao-textos">
+          <span class="cartao-ligacao-titulo">{titulo}</span>
         </span>
       </div>
       <div class="cartao-ligacao-botoes">
@@ -94,7 +150,7 @@ export function CartaoDaLigacao({ ligacao: l, emEspera, send, onVoltarALigacao }
         <button
           type="button"
           class="cartao-ligacao-desligar"
-          onClick={semSegundoClique(true, () => send({ cmd: 'hangup', id: espera.id }))}
+          onClick={semSegundoClique(true, () => send({ cmd: 'hangup', id: card.id }))}
         >
           {DESLIGAR}
         </button>

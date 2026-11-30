@@ -40,6 +40,22 @@ test('with another call up the notice offers no Atender com vídeo and asks 168'
   await expect.poll(async () => (await alturas(page)).at(-1)).toBe(222);
 });
 
+test('with the soVoz on (a meeting in the app) the notice has no Atender com vídeo and asks 168', async ({ page }) => {
+  await abrir(page, 'video-tocando', 'aviso.html');
+  const comVideo = page.getByRole('button', { name: 'Atender com vídeo', exact: true });
+  await expect(comVideo).toBeVisible();
+  await esperarComando(page, { cmd: 'noticeHeight', altura: 222 });
+  // O núcleo com o soVoz ligado (a reunião aberta dentro do app): as ligações são só de voz, também no aviso.
+  await mudarEstado(page, (s) => ({ ...s, video: { ...s.video, soVoz: true } }));
+  await expect(comVideo).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Atender', exact: true })).toBeVisible();
+  await expect.poll(async () => (await alturas(page)).at(-1)).toBe(168);
+  // Desligado de novo: o botão e os 222 voltam.
+  await mudarEstado(page, (s) => ({ ...s, video: { ...s.video, soVoz: false } }));
+  await expect(comVideo).toBeVisible();
+  await expect.poll(async () => (await alturas(page)).at(-1)).toBe(222);
+});
+
 test('a voice notice keeps 168', async ({ page }) => {
   await abrir(page, 'aviso', 'aviso.html');
   await esperarComando(page, { cmd: 'noticeHeight', altura: 168 });

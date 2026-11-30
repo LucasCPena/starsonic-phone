@@ -106,7 +106,7 @@ test('o Entrar do campo abre a reunião colada, e o Enter é o Entrar', async ({
   await campo(page).fill(criada.link);
   await expect(doCampo(page).getByRole('button')).toHaveText(['Entrar', 'Abrir no navegador']);
   await entrarDoCampo(page).click();
-  await esperarComando(page, { cmd: 'videoWindow', modo: 'grande' });
+  await esperarComando(page, { cmd: 'videoWindow', modo: 'grande', fixo: true });
   await expect(quadro(page)).toHaveAttribute('src', `${baseDoChat()}/r/${criada.codigo}`);
   await expect.poll(async () => (await pagina.recebidas()).length).toBe(1);
   expect(await doTipo(page, 'reuniaoNavegador')).toEqual([]);
@@ -175,7 +175,7 @@ test('o link do app abre a entrada da reunião', async ({ page }) => {
   await expect(campo(page)).toHaveValue(`${baseDoChat()}/r/${criada.codigo}`);
   await expect.poll(() => segurado.pedidos()).toBe(1);
   segurado.soltar();
-  await esperarComando(page, { cmd: 'videoWindow', modo: 'grande' });
+  await esperarComando(page, { cmd: 'videoWindow', modo: 'grande', fixo: true });
   await expect(quadro(page)).toHaveAttribute('src', `${baseDoChat()}/r/${criada.codigo}`);
   await expect.poll(async () => (await pagina.recebidas()).length).toBe(1);
   expect(await doTipo(page, 'reuniaoNavegador')).toEqual([]);

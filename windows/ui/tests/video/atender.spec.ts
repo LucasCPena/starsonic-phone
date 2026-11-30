@@ -26,6 +26,18 @@ test('a call that offers video can be answered with or without your camera', asy
   await esperarComando(page, { cmd: 'answer', video: true });
 });
 
+test('with the soVoz on (a meeting in the app) the ringing screen has no Atender com vídeo', async ({ page }) => {
+  await abrir(page, 'video-tocando');
+  await expect(botao(page, 'Atender com vídeo')).toBeVisible();
+  // O núcleo com o soVoz ligado: as ligações são só de voz, e a tela só tem o Recusar e o Atender.
+  await mudarEstado(page, (s) => ({ ...s, video: { ...s.video, soVoz: true } }));
+  await expect(botao(page, 'Atender com vídeo')).toHaveCount(0);
+  await expect(page.locator('.round-action button.hang')).toHaveCount(2);
+  await botao(page, 'Atender').click();
+  await esperarComando(page, { cmd: 'answer' });
+  expect((await comandos(page)).filter((c) => c.cmd === 'answer' && 'video' in c)).toEqual([]);
+});
+
 test('a call without the video offer keeps two buttons', async ({ page }) => {
   await abrir(page, 'tocando-antes-de-carregar');
   await expect(page.locator('.round-action button.hang')).toHaveCount(2);

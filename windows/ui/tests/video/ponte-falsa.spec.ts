@@ -1,7 +1,7 @@
 // A ponte falsa com o vídeo: o C++ de mentira responde aos comandos do vídeo como o núcleo (docs/ponte-windows.md,
 // "Vídeo (0.3.0)" e "O vídeo na ligação"). Ela é o núcleo de mentira de toda spec da interface.
 import { expect, test, type Page } from '@playwright/test';
-import { abrir, entrarNaAdmin, esperarComando, estado, mudarEstado } from '../helpers';
+import { abrir, comandos, entrarNaAdmin, esperarComando, estado, mudarEstado } from '../helpers';
 
 const mandar = (page: Page, comando: Record<string, unknown>) =>
   page.evaluate((c) => (window as unknown as { __fake: { mandar(c: unknown): void } }).__fake.mandar(c), comando);
@@ -16,6 +16,7 @@ test('the fake core carries the video state of the core', async ({ page }) => {
     teste: false,
     h264: { cartao: true, pessoa: true, situacao: 'instalado' },
     janela: 'normal',
+    soVoz: false,
   });
   await abrir(page, 'video');
   expect((await estado(page)).ligacao.top.video).toEqual({ oferece: false, ativo: true, imagem: true, camera: true, cedo: false, porteiro: false });
@@ -79,6 +80,34 @@ test('the fake core ends the big window with the call', async ({ page }) => {
   await mandar(page, { cmd: 'hangup' });
   await expect.poll(async () => (await estado(page)).ligacao).toBeNull();
   expect((await estado(page)).video.janela).toBe('normal');
+});
+
+test('the fake core keeps a fixed window size at the end of the last call', async ({ page }) => {
+  // (reuniões, 3b) O fixo: um tamanho que nenhuma ligação pediu (o da reunião dentro do app) fica no fim dela.
+  await abrir(page, 'video-grande');
+  await mandar(page, { cmd: 'videoWindow', modo: 'telaCheia', fixo: true });
+  await expect.poll(async () => (await estado(page)).video.janela).toBe('telaCheia');
+  // Um fixo que não é booleano: o comando é recusado, como no núcleo.
+  await mandar(page, { cmd: 'videoWindow', modo: 'grande', fixo: 'sim' });
+  await mandar(page, { cmd: 'hangup' });
+  await expect.poll(async () => (await estado(page)).ligacao).toBeNull();
+  expect((await estado(page)).video.janela).toBe('telaCheia');
+});
+
+test('the fake core keeps the soVoz and answers without video while it is on', async ({ page }) => {
+  await abrir(page, 'video-tocando');
+  expect((await estado(page)).video.soVoz).toBe(false);
+  await mandar(page, { cmd: 'soVoz', ligado: true });
+  await expect.poll(async () => (await estado(page)).video.soVoz).toBe(true);
+  // Um `ligado` que não é booleano não muda nada; o answer com vídeo atende só com a voz.
+  await mandar(page, { cmd: 'soVoz', ligado: 'nao' });
+  await mandar(page, { cmd: 'answer', video: true });
+  await expect.poll(async () => (await estado(page)).ligacao.top.phase).toBe('active');
+  const s = await estado(page);
+  expect(s.video.soVoz).toBe(true);
+  expect(s.ligacao.top.video.camera).toBe(false);
+  await mandar(page, { cmd: 'soVoz', ligado: false });
+  await expect.poll(async () => (await estado(page)).video.soVoz).toBe(false);
 });
 
 test('the fake core turns the camera off and on in the call', async ({ page }) => {
@@ -150,4 +179,9 @@ test('the iPhone fake has no video', async ({ page }) => {
   const s = await estado(page);
   expect(s.video.ligado).toBe(false);
   expect(s.ligacao.top.video).toEqual({ oferece: false, ativo: false, imagem: false, camera: false, cedo: false, porteiro: false });
+  // O soVoz é só do Windows: a interface não o manda ao iPhone, e o iPhone o recusa.
+  expect((await comandos(page)).filter((c) => c.cmd === 'soVoz')).toEqual([]);
+  // O __fake.mandar trata o comando na hora.
+  await mandar(page, { cmd: 'soVoz', ligado: true });
+  expect((await estado(page)).video.soVoz).toBe(false);
 });

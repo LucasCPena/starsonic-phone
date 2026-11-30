@@ -62,7 +62,7 @@ import { podeVoltarDaLigacao, ReuniaoNoApp } from './reunioes/vista';
 import { Aba as AbaReunioes, type LinkDoApp } from './reunioes/telas/Aba';
 import { SEM_CHAT_ENTRE_PELO_NAVEGADOR, SERVIDOR_NAO_RESPONDEU } from './reunioes/textos';
 import { Nova as NovaReuniao } from './reunioes/telas/Nova';
-import { CartaoDaLigacao } from './reunioes/telas/CartaoDaLigacao';
+import { avisoDaLigacao, CartaoDaLigacao } from './reunioes/telas/CartaoDaLigacao';
 import { FaixaDoTelefone, FaixaForaDaReuniao } from './reunioes/telas/Faixas';
 import { Reuniao, useVistaDaReuniao } from './reunioes/telas/Reuniao';
 import { useVistaReunioes } from './reunioes/usarReunioes';
@@ -97,7 +97,7 @@ import { useLayout } from './layout';
 import { applyIphoneViewport, IPHONE_TABS, isIos } from './plataforma';
 import type { Send, Tab, View } from './types';
 import { useColegaDaLigacao } from './video/chatDaLigacao';
-import { videoDoApp } from './video/estado';
+import { soVozDoApp, videoDoApp } from './video/estado';
 import { FaixaDaLigacao } from './video/FaixaDaLigacao';
 import { AvisoOuvindo } from './reunioes/AvisoOuvindo';
 import { AVISOS_DE_5_S } from './video/textos';
@@ -215,8 +215,6 @@ function App() {
   const send = useCallback<Send>((command) => bridge.send(command), []);
   const layout = useLayout();
   const ios = isIos(state);
-  // (vídeo, etapa 2) O Ligar com vídeo das telas: só com o vídeo ligado (neutro no iPhone).
-  const comVideo = state !== null && videoDoApp(state).ligado;
 
   useEffect(() => {
     bridge.onVersionMismatch(() => setReinstalar(true));
@@ -304,6 +302,9 @@ function App() {
   const vistaReunioes = useVistaReunioes(reunioesCliente);
   const vistaDaReuniao = useVistaDaReuniao(reuniaoNoApp);
   const reuniaoAberta = vistaDaReuniao.fase !== 'nenhuma';
+  // (vídeo, etapa 2) O Ligar com vídeo das telas: só com o vídeo ligado (neutro no iPhone). (3b) Com a reunião aberta
+  // dentro do app (e com o soVoz do núcleo), nenhum: as ligações são só de voz, e a câmera é da reunião.
+  const comVideo = state !== null && videoDoApp(state).ligado && !soVozDoApp(state) && !reuniaoAberta;
   // A vista cobre a janela (e a tela de baixo fica inerte) enquanto não está escondida pelo "Telefone".
   const reuniaoCobre = reuniaoAberta && !vistaDaReuniao.escondida;
   const reunioesNaVista =
@@ -604,13 +605,14 @@ function App() {
       : layout === 'compacto'
         ? accountTitle(conta)
         : conta.ramal;
-  // No "Telefone" a barra de título diz "Ocupado · em reunião" e a conta (a tela 14), em qualquer tela do app; a tela
-  // da ligação diz "Ocupado · em ligação" (a tela 13).
+  // No "Telefone" a barra de título diz "Ocupado · em reunião" e a conta (a tela 14), em qualquer tela do app, também
+  // na tela de uma ligação que só toca ou que o Voltar pôs em espera (a pessoa segue na reunião); na pausa, a tela da
+  // ligação diz "Ocupado · em ligação" (a tela 13).
   const daReuniaoEscondida: Omit<Parameters<typeof TitleBar>[0], 'send'> =
     faixaDaReuniao && state?.conta
       ? {
           title: tituloDaConta(state.conta),
-          status: accountDot(state.conta, state.ligacao != null, state.naoPerturbe, true),
+          status: accountDot(state.conta, vistaDaReuniao.pausada, state.naoPerturbe, true),
         }
       : {};
   const barra = (props: Omit<Parameters<typeof TitleBar>[0], 'send'> = {}) => (
@@ -622,6 +624,8 @@ function App() {
   // Na reunião, a barra da vista diz "Ocupado · em reunião", também com a ligação que toca no cartão (a tela 12) ou em
   // espera; antes de a pessoa entrar, "Ocupado · em ligação" com uma ligação, como a tela da ligação.
   const naReuniao = vistaDaReuniao.fase === 'naReuniao';
+  // A ligação do cartão e da região que a anuncia: só com a vista à vista.
+  const ligacaoNaVista = vistaDaReuniao.escondida ? null : ligacaoAgora;
   // (3b) A reunião no app fica fora da raiz de cada tela: a tela de agora é sempre o primeiro filho (a vista, o
   // segundo, não é recriada por uma troca de tela), e inerte enquanto a vista cobre a janela. O aviso curto vai para
   // a vista.
@@ -644,15 +648,19 @@ function App() {
         layout={layout}
         plataforma={plataforma}
         toast={<Toast texto={vistaDaReuniao.escondida ? null : (toast?.texto ?? null)} vez={toast?.vez ?? 0} />}
+        aviso={avisoDaLigacao(ligacaoNaVista)}
         cartao={
-          state.ligacao && !vistaDaReuniao.escondida ? (
-            <CartaoDaLigacao
-              ligacao={state.ligacao}
-              emEspera={vistaDaReuniao.emEspera}
-              send={send}
-              onVoltarALigacao={() => reuniaoNoApp.voltarALigacao()}
-            />
-          ) : null
+          ligacaoNaVista
+            ? (focarAPagina) => (
+                <CartaoDaLigacao
+                  ligacao={ligacaoNaVista}
+                  emEspera={vistaDaReuniao.emEspera}
+                  send={send}
+                  onVoltarALigacao={() => reuniaoNoApp.voltarALigacao()}
+                  onSaiuComOFoco={focarAPagina}
+                />
+              )
+            : null
         }
       />
     ) : null;
@@ -787,10 +795,16 @@ function App() {
         </div>
       );
     }
-    const barraDaLigacao = barra({
-      title: state.conta ? tituloDaConta(state.conta) : undefined,
-      status: state.conta ? accountDot(state.conta, true, state.naoPerturbe) : undefined,
-    });
+    // Com a reunião escondida, a barra é a dela (o daReuniaoEscondida): "em reunião" no Telefone, "em ligação" na
+    // pausa.
+    const barraDaLigacao = barra(
+      faixaDaReuniao
+        ? {}
+        : {
+            title: state.conta ? tituloDaConta(state.conta) : undefined,
+            status: state.conta ? accountDot(state.conta, true, state.naoPerturbe) : undefined,
+          },
+    );
     // (vídeo, etapa 2) A conversa do Chat, no tema do app, embaixo da faixa da ligação.
     if (daLigacao) {
       return comVista(

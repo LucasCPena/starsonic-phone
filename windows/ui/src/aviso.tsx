@@ -8,6 +8,8 @@
 // nenhuma tocando, fica vazio (o executável esconde a janela). O toque é da janela principal: o aviso não toca.
 // Com a imagem do porteiro (`video.cedo`), a vista `porteiro` fica em cima, pela memória da página `aviso`, também com
 // outra ligação em andamento (a exceção do porteiro: a imagem dele chega com outra ligação; o Atender com vídeo, não).
+// (reuniões, 3b) Com o `soVoz` do núcleo ligado (a reunião aberta dentro do app), as ligações são só de voz: sem o
+// Atender com vídeo, e a altura segue (o oferecerAtenderComVideo, nos dois).
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { createBridge } from './bridge';

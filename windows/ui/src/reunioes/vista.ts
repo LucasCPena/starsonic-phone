@@ -23,11 +23,20 @@
 //   e a vista de volta, no tamanho em que ela estava. Enquanto ela dura, o `pausar` vai de novo a cada `estado` em que
 //   a fase passa a `naReuniao`. Antes de a pessoa entrar, a ligação atendida ou feita fecha a vista, sem pausa. O
 //   "Voltar para a reunião" da faixa da tela 13 põe a ligação em espera (o `hold`) e guarda o id dela no `emEspera`;
-//   o "Voltar à ligação" a tira da espera. O núcleo põe a janela no normal quando a última ligação acaba: a vista à
-//   vista manda o tamanho dela de novo.
+//   o "Voltar à ligação" a tira da espera.
+// - O tamanho da janela (o `videoWindow`): o grande e a tela cheia da reunião vão com o `fixo` (nenhuma ligação os
+//   pediu, e o núcleo não os põe no normal quando a última ligação acaba): uma ligação que acaba sem pausa (a que só
+//   tocou, ou a que o Voltar pôs em espera) não mexe na janela. Com a janela fora da frente (a mensagem `janela` com o
+//   `frente` false: minimizada, ou atrás de outra), o tamanho pedido espera a próxima `janela` com o `frente` true: o
+//   fim de uma ligação nunca traz de volta a janela minimizada.
+// - O `soVoz` ao núcleo: ligado enquanto a fase é `naReuniao` (também com a vista escondida pelo Telefone ou pela
+//   pausa), desligado fora dela. Ele vai quando muda e, de novo, no primeiro estado depois do `ready` da janela
+//   principal (o núcleo guarda o último que recebeu); no iPhone, que o recusa, nunca. Com ele ligado, o núcleo atende e
+//   liga sem o vídeo, e as telas (também o aviso do canto) não oferecem o vídeo.
 // Nada da reunião (o código, o passe, o link, o assunto) vai ao console.
 import type { Bridge } from '../bridge';
-import type { CallState } from '../state';
+import { isIos } from '../plataforma';
+import type { CallState, IncomingMessage, VideoJanela } from '../state';
 import type { ReunioesCliente, ResultadoSemPasse } from './cliente';
 import { haPausa } from './pausa';
 import { DESLIGUE_PARA_ENTRAR, SAIA_PARA_ENTRAR_EM_OUTRA, WEBVIEW2_ANTIGO } from './textos';
@@ -128,6 +137,12 @@ export class ReuniaoNoApp {
   private aparelhosAgora: Aparelhos | null = null;
   /** Um estado já mostrou a ligação do `emEspera` em espera: daí em diante, sair dela tira o `emEspera`. */
   private esperaVista = false;
+  /** A janela principal está na frente (a última mensagem `janela`; antes da primeira, false). */
+  private frente = false;
+  /** O tamanho pedido com a janela fora da frente: vai com a próxima `janela` com o `frente` true (o último vale). */
+  private tamanhoQueEspera: VideoJanela | null = null;
+  /** O último `soVoz` que foi ao núcleo; null antes do primeiro estado (e sempre no iPhone). */
+  private soVozMandado: boolean | null = null;
 
   constructor(o: { reunioes: ReunioesCliente; bridge: Bridge; base: string }) {
     this.reunioes = o.reunioes;
@@ -135,6 +150,7 @@ export class ReuniaoNoApp {
     this.base = o.base.replace(/\/+$/, '');
     this.origem = new URL(o.base).origin;
     window.addEventListener('message', (e) => this.aoReceber(e));
+    this.bridge.subscribe((msg) => this.daPonte(msg));
   }
 
   vista(): VistaNoApp {
@@ -185,7 +201,7 @@ export class ReuniaoNoApp {
     if (this.v.reuniao !== null) return SEM_RESULTADO;
     this.passe = r.passe;
     this.abrir(codigo, r.reuniao.assunto ?? '');
-    this.bridge.send({ cmd: 'videoWindow', modo: 'grande' });
+    this.mandarJanela('grande');
     return { ok: true };
   }
 
@@ -239,7 +255,7 @@ export class ReuniaoNoApp {
     this.passeEnviado = false;
     this.esperaVista = false;
     this.mudar({ ...FECHADA });
-    this.bridge.send({ cmd: 'videoWindow', modo: 'normal' });
+    this.mandarJanela('normal');
   }
 
   /** O "Telefone": na reunião, mostra o app de sempre e esconde a vista; antes de entrar, fecha a vista. */
@@ -248,7 +264,7 @@ export class ReuniaoNoApp {
     if (this.v.fase !== 'naReuniao') return this.fechar();
     if (this.v.escondida) return;
     this.mudar({ escondida: true });
-    this.bridge.send({ cmd: 'videoWindow', modo: 'normal' });
+    this.mandarJanela('normal');
   }
 
   /**
@@ -283,7 +299,7 @@ export class ReuniaoNoApp {
 
   telaCheia(ligada: boolean): void {
     if (this.v.fase === 'nenhuma') return;
-    this.bridge.send({ cmd: 'videoWindow', modo: ligada ? 'telaCheia' : 'grande' });
+    this.mandarJanela(ligada ? 'telaCheia' : 'grande');
     this.mudar({ janela: ligada ? 'telaCheia' : 'grande' });
   }
 
@@ -298,15 +314,13 @@ export class ReuniaoNoApp {
 
   /**
    * As ligações de agora (o CallState), a cada estado: o "Entrar" recusa com uma; a pausa começa e acaba com o
-   * haPausa (com o `emEspera`, que some quando a ligação dele sai da espera por outro caminho ou acaba). O núcleo põe a
-   * janela no normal quando a última ligação acaba: a vista à vista manda o tamanho dela de novo.
+   * haPausa (com o `emEspera`, que some quando a ligação dele sai da espera por outro caminho ou acaba). Uma ligação
+   * que acaba sem pausa não mexe na janela: o tamanho da reunião é fixo.
    */
   ligacoes(l: CallState | null): void {
-    const acabou = this.ligacao !== null && l === null;
     this.ligacao = l;
     this.acertarAEspera();
-    const voltou = this.acertarAPausa();
-    if (acabou && !voltou && this.v.fase !== 'nenhuma' && !this.v.escondida) this.mandarOTamanho();
+    this.acertarAPausa();
   }
 
   /** O `emEspera` some quando a ligação dele acaba, ou quando ela sai da espera depois de um estado a mostrar nela. */
@@ -327,32 +341,66 @@ export class ReuniaoNoApp {
    * A pausa segue o haPausa. O começo, com a pessoa na reunião: o `pausar`, a vista escondida e a janela normal (no
    * "Telefone", ela já está); antes de a pessoa entrar (a página carregando, "A reunião não abriu.", a entrada ou o
    * `fora`), a ligação fecha a vista, sem faixa e sem pausa. O fim: o `retomar` e a vista de volta, no tamanho em que
-   * ela estava. Devolve se a vista voltou (e já mandou o tamanho).
+   * ela estava (a janela estava no normal, a da tela da ligação).
    */
-  private acertarAPausa(): boolean {
-    if (this.v.fase === 'nenhuma') return false;
+  private acertarAPausa(): void {
+    if (this.v.fase === 'nenhuma') return;
     const ha = haPausa(this.ligacao, this.v.emEspera);
-    if (ha === this.v.pausada) return false;
+    if (ha === this.v.pausada) return;
     if (ha) {
       if (this.v.fase !== 'naReuniao') {
         this.fechar();
-        return false;
+        return;
       }
       this.postar({ tipo: 'pausar' });
       const jaEscondida = this.v.escondida;
       this.mudar({ pausada: true, escondida: true });
-      if (!jaEscondida) this.bridge.send({ cmd: 'videoWindow', modo: 'normal' });
-      return false;
+      if (!jaEscondida) this.mandarJanela('normal');
+      return;
     }
     this.postar({ tipo: 'retomar' });
     this.mudar({ pausada: false, escondida: false });
     this.mandarOTamanho();
-    return true;
   }
 
   /** O tamanho em que a reunião estava: o grande ou a tela cheia. */
   private mandarOTamanho(): void {
-    this.bridge.send({ cmd: 'videoWindow', modo: this.v.janela });
+    this.mandarJanela(this.v.janela);
+  }
+
+  /**
+   * O tamanho da janela que a vista pede: o grande e a tela cheia com o `fixo`, o normal sem ele. Com a janela fora
+   * da frente, ele espera a próxima `janela` com o `frente` true (o grande restauraria a janela minimizada).
+   */
+  private mandarJanela(modo: VideoJanela): void {
+    if (!this.frente) {
+      this.tamanhoQueEspera = modo;
+      return;
+    }
+    this.tamanhoQueEspera = null;
+    this.bridge.send(modo === 'normal' ? { cmd: 'videoWindow', modo } : { cmd: 'videoWindow', modo, fixo: true });
+  }
+
+  /**
+   * As mensagens do núcleo. O primeiro estado (o do `ready` da janela principal): o `soVoz` de agora, fora do iPhone. A
+   * `janela` diz se a janela principal está na frente; com ela de volta, o tamanho que esperava vai.
+   */
+  private daPonte(msg: IncomingMessage): void {
+    if (msg.type === 'state') {
+      if (this.soVozMandado === null && !isIos(msg.state)) this.mandarSoVoz();
+      return;
+    }
+    if (msg.type !== 'janela') return;
+    this.frente = msg.frente;
+    const modo = this.tamanhoQueEspera;
+    if (msg.frente && modo !== null) this.mandarJanela(modo);
+  }
+
+  /** O `soVoz` de agora ao núcleo: ligado na fase `naReuniao`, e desligado fora dela. */
+  private mandarSoVoz(): void {
+    const ligado = this.v.fase === 'naReuniao';
+    this.soVozMandado = ligado;
+    this.bridge.send({ cmd: 'soVoz', ligado });
   }
 
   /** A vista abre (ou abre de novo): o documento novo, a fase `carregando` e os 15 s. */
@@ -445,6 +493,8 @@ export class ReuniaoNoApp {
     );
     if (igual) return;
     this.v = nova;
+    // O `soVoz` vai quando muda (depois do primeiro, que vai com o primeiro estado).
+    if (this.soVozMandado !== null && (nova.fase === 'naReuniao') !== this.soVozMandado) this.mandarSoVoz();
     for (const f of [...this.ouvintes]) f();
   }
 }
