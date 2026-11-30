@@ -8,6 +8,7 @@ import {
   comandos,
   depoisDoQueChegou,
   empurrar,
+  entrarNaAdmin,
   esperarComando,
   mudarEstado,
   semViolacoesSerias,
@@ -50,6 +51,13 @@ test.afterEach(async ({ page }) => {
 const SEM_VIDEO = { oferece: false, ativo: false, imagem: false, camera: false, cedo: false };
 const ANA = { id: 52, number: '2003', name: 'Ana Souza', incoming: true, held: false };
 
+/** A Ana ligando, tocando. */
+function ligacaoTocando(): Record<string, unknown> {
+  const l = ligacaoAtendida();
+  l.top = { ...ANA, phase: 'ringing', activeSinceMs: 0, video: SEM_VIDEO };
+  return l;
+}
+
 /** Uma ligação atendida com a Ana. */
 function ligacaoAtendida(): Record<string, unknown> {
   return {
@@ -84,8 +92,8 @@ const doTipo = async (page: Page, cmd: string): Promise<Comando[]> =>
   (await comandos(page)).filter((c) => c.cmd === cmd);
 const janelas = async (page: Page) => (await doTipo(page, 'videoWindow')).map((c) => c.modo);
 const soVoz = async (page: Page) => (await doTipo(page, 'soVoz')).map((c) => c.ligado);
-/** Os pedidos que foram ao aviso como os da vista (o `escondida` falso): depois do fim ou da queda, nenhum. */
-const comoDaVista = async (page: Page) => (await doTipo(page, 'reuniaoPedido')).filter((c) => c.escondida === false);
+/** Os pedidos que foram ao aviso (o comando com o `pedido`): depois do fim ou da queda de uma reunião do app, nenhum. */
+const pedidosNoAviso = async (page: Page) => (await doTipo(page, 'reuniaoPedido')).filter((c) => c.pedido !== undefined);
 const nomeDoTema = (tema: 'light' | 'dark') => (tema === 'light' ? 'claro' : 'escuro');
 
 type Pagina = Awaited<ReturnType<typeof paginaFalsa>>;
@@ -100,6 +108,8 @@ interface Aberta {
   pagina: Pagina;
   eventos: Awaited<ReturnType<typeof comEventos>>;
   leituras: () => number;
+  /** O servidor tira este computador do chat (a chave deixa de valer). */
+  desligar: () => Promise<unknown>;
 }
 
 /**
@@ -135,20 +145,23 @@ async function naReuniao(
     await pagina.mandar({ tipo: 'link', url: 'https://exemplo.com/depois-do-estado' });
     await esperarComando(page, { cmd: 'reuniaoLink', url: 'https://exemplo.com/depois-do-estado' });
   }
-  return { codigo, pagina, eventos, leituras: () => lidas };
+  return { codigo, pagina, eventos, leituras: () => lidas, desligar: () => pessoas[0].api.desligar() };
 }
 
 /** A página diz o fim como a de verdade: o `estado` `entrada` primeiro (ela sai de `naReuniao`), e então o `fim`. */
-async function fimDaPagina(page: Page, pagina: Pagina, motivo: string): Promise<void> {
+async function fimDaPagina(page: Page, pagina: Pagina, motivo: string, parado = false): Promise<void> {
   await pagina.mandar({ tipo: 'estado', fase: 'entrada', microfone: false });
-  // O `entrada` não é um fim: nada fecha antes do `fim`.
-  await depoisDoQueChegou(page);
+  // O `entrada` não é um fim: nada fecha antes do `fim`. Com o relógio parado, o `soVoz` desligado diz que o app o
+  // tratou (o depoisDoQueChegou espera um quadro e um relógio que não andam).
+  if (parado) await expect.poll(async () => (await soVoz(page)).at(-1)).toBe(false);
+  else await depoisDoQueChegou(page);
   await expect(quadro(page)).toHaveCount(1);
   await pagina.mandar({ tipo: 'fim', motivo });
 }
 
 test('fechar a janela na reunião pergunta antes', async ({ page }) => {
-  const { pagina } = await naReuniao(page);
+  // O relógio parado: entre o `sair` e o `fim` o teste faz muitas idas e voltas, e o app fecha a vista sozinho em 2 s.
+  const { pagina } = await naReuniao(page, { relogio: true });
   await daBarra(page, FECHAR_A_JANELA).click();
   const p = pergunta(page);
   await expect(p).toBeVisible();
@@ -176,7 +189,7 @@ test('fechar a janela na reunião pergunta antes', async ({ page }) => {
   // O segundo clique no "Sair" não manda um segundo `sair`.
   await botao(page, SAIR).click({ force: true });
   expect((await tipos(pagina)).filter((t) => t === 'sair')).toHaveLength(1);
-  await fimDaPagina(page, pagina, 'saiu');
+  await fimDaPagina(page, pagina, 'saiu', true);
   await expect(quadro(page)).toHaveCount(0);
   await expect(p).toHaveCount(0);
   await esperarComando(page, { cmd: 'closeToTray' });
@@ -234,9 +247,9 @@ test('fechar no Telefone e numa ligação pergunta na camada do app', async ({ p
   await expect(regiao(page, FORA)).toBeVisible();
   await daBarra(page, FECHAR_A_JANELA).click();
   await expect(pergunta(page)).toBeVisible();
+  const resposta = pagina.responderAoSair('saiu');
   await botao(page, SAIR).click();
-  await expect.poll(() => tipos(pagina)).toContain('sair');
-  await pagina.mandar({ tipo: 'fim', motivo: 'saiu' });
+  await resposta;
   await expect(quadro(page)).toHaveCount(0);
   await esperarComando(page, { cmd: 'closeToTray' });
   // A pessoa fica na tela da ligação, sem a faixa; a janela não foi mexida (a vista estava escondida).
@@ -272,7 +285,7 @@ for (const [motivo, texto] of [
     // Um pedido para entrar naquela reunião já não vai ao aviso como o dela.
     await eventos.mandar({ tipo: 'reuniaoParticipantes', reuniao: codigo, participantes: [], pedidos: [MARIA] });
     await depoisDoQueChegou(page);
-    expect(await comoDaVista(page)).toEqual([]);
+    expect(await pedidosNoAviso(page)).toEqual([]);
   });
 }
 
@@ -324,7 +337,7 @@ test('a queda deixa a vista, e a pessoa deixa de estar em reunião', async ({ pa
   // A reunião sai do aviso do canto: o pedido dela não vai como o da vista.
   await eventos.mandar({ tipo: 'reuniaoParticipantes', reuniao: codigo, participantes: [], pedidos: [MARIA] });
   await depoisDoQueChegou(page);
-  expect(await comoDaVista(page)).toEqual([]);
+  expect(await pedidosNoAviso(page)).toEqual([]);
   // O bloqueio não vai mais à página.
   await empurrar(page, { v: 1, type: 'sessao', bloqueada: true });
   await depoisDoQueChegou(page);
@@ -385,6 +398,7 @@ test('a queda com a reunião em pausa fecha a vista e avisa, e a ligação segue
 
 test('a troca de conta tira a pessoa da reunião', async ({ page }) => {
   const { pagina } = await naReuniao(page, { cenario: 'chat-duas-contas' });
+  const resposta = pagina.responderAoSair('saiu');
   await mudarEstado(page, (s) => {
     const conta = s.contas.find((c: { ramal: string }) => c.ramal === CAIXA.ramal);
     return {
@@ -393,11 +407,8 @@ test('a troca de conta tira a pessoa da reunião', async ({ page }) => {
       conta: { ...conta, status: 'conectado', texto: `Conectado · ${conta.servidor}`, internet: true },
     };
   });
-  // O `sair` à página; a vista fica até o `fim`.
-  await expect.poll(() => tipos(pagina)).toContain('sair');
-  await expect(quadro(page)).toBeVisible();
-  await pagina.mandar({ tipo: 'estado', fase: 'entrada', microfone: false });
-  await pagina.mandar({ tipo: 'fim', motivo: 'saiu' });
+  // O `sair` à página (a resposta o confere) e, com o `fim`, a vista fecha.
+  await resposta;
   await expect(quadro(page)).toHaveCount(0);
   await expect(aviso(page, CONTA_MUDOU)).toBeVisible();
   await expect(aviso(page, COMPUTADOR_SAIU)).toHaveCount(0);
@@ -462,10 +473,9 @@ test('o Atualizar agora pergunta antes', async ({ page }) => {
   await expect(atualizacao).toBeVisible();
   expect(await tipos(pagina)).not.toContain('sair');
   await botao(page, 'Atualizar agora').click();
+  const resposta = pagina.responderAoSair('saiu');
   await botao(page, SAIR).click();
-  await expect.poll(() => tipos(pagina)).toContain('sair');
-  expect(await doTipo(page, 'updateNow')).toEqual([]);
-  await fimDaPagina(page, pagina, 'saiu');
+  await resposta;
   await esperarComando(page, { cmd: 'updateNow' });
   await expect(quadro(page)).toHaveCount(0);
   expect(await doTipo(page, 'updateLater')).toEqual([]);
@@ -479,6 +489,115 @@ test('o Depois da atualização não pergunta, com a pessoa na reunião', async 
   await esperarComando(page, { cmd: 'updateLater' });
   await expect(pergunta(page)).toHaveCount(0);
   expect(await tipos(pagina)).not.toContain('sair');
+});
+
+test('o Desligar do chat, com a reunião no Telefone, diz que o computador saiu do chat', async ({ page }) => {
+  const { pagina } = await naReuniao(page);
+  await botao(page, 'Telefone').click();
+  await expect(regiao(page, NA_REUNIAO)).toBeVisible();
+  await entrarNaAdmin(page);
+  const resposta = pagina.responderAoSair('saiu');
+  await page.getByRole('button', { name: 'Desligar do chat' }).click();
+  await resposta;
+  await expect(quadro(page)).toHaveCount(0);
+  await expect(aviso(page, COMPUTADOR_SAIU)).toBeVisible();
+  await expect(aviso(page, CONTA_MUDOU)).toHaveCount(0);
+});
+
+test('a chave recusada tira a pessoa da reunião, com o aviso do computador', async ({ page }) => {
+  const { pagina, desligar } = await naReuniao(page);
+  const resposta = pagina.responderAoSair('saiu');
+  await desligar();
+  await resposta;
+  await expect(quadro(page)).toHaveCount(0);
+  await expect(aviso(page, COMPUTADOR_SAIU)).toBeVisible();
+  await expect(aviso(page, CONTA_MUDOU)).toHaveCount(0);
+});
+
+test('depois da queda, os eventos da reunião deixada só voltam ao aviso quando ela é aberta de novo', async ({ page }) => {
+  const { codigo, pagina, eventos } = await naReuniao(page);
+  await pagina.mandar({ tipo: 'estado', fase: 'fora', microfone: false });
+  await expect.poll(() => soVoz(page)).toEqual([false, true, false]);
+  const comPedido = { tipo: 'reuniaoParticipantes', reuniao: codigo, participantes: [], pedidos: [MARIA] };
+  await eventos.mandar(comPedido);
+  await depoisDoQueChegou(page);
+  expect(await pedidosNoAviso(page)).toEqual([]);
+  // O Telefone fecha a vista; o "Abrir no navegador" abre a reunião de novo, e os pedidos dela voltam ao aviso.
+  await botao(page, 'Telefone').click();
+  await expect(quadro(page)).toHaveCount(0);
+  await page.getByRole('button', { name: /^Mais opções de / }).click();
+  await page.getByRole('menu').getByRole('menuitem', { name: 'Abrir no navegador' }).click();
+  await expect.poll(async () => (await doTipo(page, 'reuniaoNavegador')).length).toBe(1);
+  await eventos.mandar(comPedido);
+  await expect.poll(async () => (await pedidosNoAviso(page)).length).toBeGreaterThan(0);
+});
+
+test('a pergunta que some sozinha deixa o foco numa tela que fica', async ({ page }) => {
+  const { pagina } = await naReuniao(page);
+  await daBarra(page, FECHAR_A_JANELA).click();
+  await expect(pergunta(page)).toBeVisible();
+  await pagina.mandar({ tipo: 'estado', fase: 'fora', microfone: false });
+  await expect(pergunta(page)).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement !== null && document.activeElement !== document.body))
+    .toBe(true);
+});
+
+test('o segundo clique do clique duplo no Continuar não cai na tela de baixo', async ({ page }) => {
+  await naReuniao(page);
+  await botao(page, 'Telefone').click();
+  await expect(regiao(page, NA_REUNIAO)).toBeVisible();
+  await daBarra(page, FECHAR_A_JANELA).click();
+  await expect(pergunta(page)).toBeVisible();
+  await page.evaluate(() => {
+    const w = window as unknown as { foraDoDialogo: number };
+    w.foraDoDialogo = 0;
+    document.addEventListener('click', (e) => {
+      if (!(e.target as Element).closest('dialog')) w.foraDoDialogo += 1;
+    });
+  });
+  await botao(page, CONTINUAR).dblclick();
+  await expect(pergunta(page)).toHaveCount(0);
+  await depoisDoQueChegou(page);
+  expect(await page.evaluate(() => (window as unknown as { foraDoDialogo: number }).foraDoDialogo)).toBe(0);
+  expect(await doTipo(page, 'closeToTray')).toEqual([]);
+});
+
+test('uma ligação que começa a tocar tira a pergunta do caminho do Atender', async ({ page }) => {
+  await naReuniao(page);
+  await daBarra(page, FECHAR_A_JANELA).click();
+  await expect(pergunta(page)).toBeVisible();
+  await mudarEstado(page, (s) => ({ ...s, ligacao: ligacaoTocando() }));
+  await expect(pergunta(page)).toHaveCount(0);
+  await regiao(page, 'Ligação de Ana Souza').getByRole('button', { name: 'Atender', exact: true }).click();
+  await esperarComando(page, { cmd: 'answer' });
+  expect(await doTipo(page, 'closeToTray')).toEqual([]);
+});
+
+test('uma ligação tira a pergunta da atualização, que o núcleo recusaria', async ({ page }) => {
+  await naReuniao(page);
+  await empurrar(page, { v: 1, type: 'update', versao: '9.9.9', notas: '' });
+  await botao(page, 'Atualizar agora').click();
+  await expect(pergunta(page)).toBeVisible();
+  await mudarEstado(page, (s) => ({ ...s, ligacao: ligacaoAtendida() }));
+  await expect(pergunta(page)).toHaveCount(0);
+  expect(await doTipo(page, 'updateNow')).toEqual([]);
+});
+
+test('com o sair no ar, o Continuar e o Esc não fecham a pergunta', async ({ page }) => {
+  const { pagina } = await naReuniao(page, { relogio: true });
+  await daBarra(page, FECHAR_A_JANELA).click();
+  await botao(page, SAIR).click();
+  await expect.poll(() => tipos(pagina)).toContain('sair');
+  await expect(botao(page, CONTINUAR)).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  await botao(page, CONTINUAR).click({ force: true });
+  await expect(pergunta(page)).toBeVisible();
+  // A pessoa sai assim mesmo: a janela vai à bandeja depois do fim.
+  await page.clock.runFor(2_100);
+  await expect(quadro(page)).toHaveCount(0);
+  await expect(pergunta(page)).toHaveCount(0);
+  await esperarComando(page, { cmd: 'closeToTray' });
 });
 
 for (const tema of ['light', 'dark'] as const) {

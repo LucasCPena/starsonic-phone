@@ -46,7 +46,7 @@
 import type { Bridge } from '../bridge';
 import { isIos } from '../plataforma';
 import type { CallState, IncomingMessage, VideoJanela } from '../state';
-import type { ChatCliente } from '../chat/cliente';
+import type { ChatCliente, SituacaoChat } from '../chat/cliente';
 import type { ReunioesCliente, ResultadoSemPasse } from './cliente';
 import { haPausa } from './pausa';
 import {
@@ -186,8 +186,6 @@ export class ReuniaoNoApp {
   private relogioDoSair: ReturnType<typeof setTimeout> | undefined;
   /** A sessão do Windows está bloqueada (a última mensagem `sessao`). */
   private bloqueada = false;
-  /** O computador está ligado ao chat (o último estado): a troca de conta o deixa ligado; o chat desligado, não. */
-  private chatLigado = false;
 
   constructor(o: { reunioes: ReunioesCliente; chat: ChatCliente; bridge: Bridge; base: string }) {
     this.reunioes = o.reunioes;
@@ -196,7 +194,7 @@ export class ReuniaoNoApp {
     this.origem = new URL(o.base).origin;
     window.addEventListener('message', (e) => this.aoReceber(e));
     this.bridge.subscribe((msg) => this.daPonte(msg));
-    o.chat.assinarSessao({ evento: () => {}, conectou: () => {}, parou: () => this.sessaoDoChatParou() });
+    o.chat.assinarSessao({ evento: () => {}, conectou: () => {}, parou: (situacao) => this.sessaoDoChatParou(situacao) });
   }
 
   vista(): VistaNoApp {
@@ -337,10 +335,14 @@ export class ReuniaoNoApp {
     this.reunioes.reler();
   }
 
-  /** A sessão do chat parou (a troca de conta, o chat desligado): com a vista aberta, o `sair` e o aviso do motivo. */
-  private sessaoDoChatParou(): void {
+  /**
+   * A sessão do chat parou: com a vista aberta, o `sair` e o aviso do motivo. O motivo é o da própria parada: o
+   * computador fora do chat (desligado pelo cartão, pela chave recusada, ou com o chat desligado) ou a troca de conta.
+   */
+  private sessaoDoChatParou(situacao: SituacaoChat): void {
     if (this.v.fase === 'nenhuma') return;
-    void this.sairCom(this.chatLigado ? VOCE_SAIU_PORQUE_A_CONTA_MUDOU : COMPUTADOR_SAIU_DO_CHAT);
+    const saiuDoChat = situacao === 'desligado' || situacao === 'fora';
+    void this.sairCom(saiuDoChat ? COMPUTADOR_SAIU_DO_CHAT : VOCE_SAIU_PORQUE_A_CONTA_MUDOU);
   }
 
   /**
@@ -502,7 +504,6 @@ export class ReuniaoNoApp {
    */
   private daPonte(msg: IncomingMessage): void {
     if (msg.type === 'state') {
-      this.chatLigado = msg.state.chat?.ligado === true;
       if (this.soVozMandado === null && !isIos(msg.state)) this.mandarSoVoz();
       return;
     }

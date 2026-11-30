@@ -214,6 +214,12 @@ export async function paginaFalsa(
   mandar(m: object): Promise<void>;
   /** O que o app mandou à página, na ordem. */
   recebidas(): Promise<object[]>;
+  /**
+   * Espera o `sair` do app e responde como a página de verdade: o `estado` `entrada` e o `fim` (o `motivo`), sem
+   * passar pelo teste entre um e outro. Chame antes do clique que manda o `sair`: assim o `fim` não depende do tempo
+   * que o teste leva (o app fecha a vista sozinho em 2 s). Rejeita se a página não recebeu o `sair`.
+   */
+  responderAoSair(motivo: string): Promise<void>;
   /** Põe uma marca no documento de agora. */
   marcar(): Promise<void>;
   /** O documento de agora tem a marca (é o mesmo documento). */
@@ -235,6 +241,22 @@ export async function paginaFalsa(
     },
     async recebidas() {
       return (await quadro()).evaluate(() => (window as unknown as { recebidas: object[] }).recebidas);
+    },
+    async responderAoSair(motivo) {
+      try {
+        await (await quadro()).evaluate(async (motivo) => {
+          const recebidas = (window as unknown as { recebidas: Array<{ tipo?: string }> }).recebidas;
+          for (let i = 0; i < 1000 && !recebidas.some((m) => m.tipo === 'sair'); i++) {
+            await new Promise((r) => setTimeout(r, 10));
+          }
+          if (!recebidas.some((m) => m.tipo === 'sair')) throw new Error('a página não recebeu o sair');
+          parent.postMessage({ starsonic: 1, tipo: 'estado', fase: 'entrada', microfone: false }, '*');
+          parent.postMessage({ starsonic: 1, tipo: 'fim', motivo }, '*');
+        }, motivo);
+      } catch (e) {
+        // A vista fechou com o `fim` antes de a resposta do evaluate voltar: o iframe saiu.
+        if (!/destroyed|detached|closed|navigat/i.test(String(e))) throw e;
+      }
     },
     async marcar() {
       await (await quadro()).evaluate(() => ((window as unknown as { marca: boolean }).marca = true));

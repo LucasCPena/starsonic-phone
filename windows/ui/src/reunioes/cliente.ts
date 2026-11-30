@@ -186,6 +186,11 @@ export class ReunioesCliente {
   private readonly filaDaPausa = new Map<string, Promise<void>>();
   /** A reunião da vista dentro do app (o código e se ela está escondida), ou null. */
   private noApp: { codigo: string; escondida: boolean } | null = null;
+  /**
+   * As reuniões que a pessoa deixou dentro do app (o fim, a queda, qualquer fechar da vista): os eventos delas não as
+   * refazem como reuniões do navegador, até a pessoa abri-las de novo (o Entrar, ou o Abrir no navegador).
+   */
+  private readonly deixadas = new Set<string>();
   private v: VistaReunioes;
 
   constructor(o: { chat: ChatCliente; bridge: Bridge; base: string }) {
@@ -440,6 +445,7 @@ export class ReunioesCliente {
     for (const [codigo, a] of this.abertas) this.lembradas.set(codigo, a.pessoa);
     this.abertas.clear();
     this.pedidos = [];
+    this.deixadas.clear();
     this.conferindo = new Set();
     // Nada mais é mandado da pausa de antes: a de agora recomeça com a primeira reunião que um evento trouxer.
     this.pausa?.enviadas.clear();
@@ -455,6 +461,7 @@ export class ReunioesCliente {
     const info = { assunto: r.assunto ?? '', valeAte: r.valeAte };
     const antes = this.abertas.get(r.codigo);
     this.lembradas.delete(r.codigo);
+    this.deixadas.delete(r.codigo);
     if (antes) antes.info = info;
     else this.abertas.set(r.codigo, { info, dentro: false, pessoa: this.pessoa(), epoca: 0, ...SEM_PAUSA });
   }
@@ -463,6 +470,7 @@ export class ReunioesCliente {
   private daReuniao(codigo: string): Aberta | null {
     let a = this.abertas.get(codigo);
     if (!a) {
+      if (this.deixadas.has(codigo)) return null;
       if (this.lembradas.has(codigo) && this.lembradas.get(codigo) !== this.pessoa()) return null;
       this.lembradas.delete(codigo);
       const da = this.lista?.find((r) => r.codigo === codigo);
@@ -592,7 +600,9 @@ export class ReunioesCliente {
     const antes = this.noApp;
     if (antes?.codigo === r?.codigo && antes?.escondida === r?.escondida) return;
     this.noApp = r;
+    if (r !== null) this.deixadas.delete(r.codigo);
     if (antes !== null && antes.codigo !== r?.codigo) {
+      this.deixadas.add(antes.codigo);
       this.abertas.delete(antes.codigo);
       this.pedidos = this.pedidos.filter((p) => p.reuniao !== antes.codigo);
       this.mudou();

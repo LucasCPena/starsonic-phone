@@ -136,7 +136,9 @@ interface AssinanteDaSessao {
   conectou(): void;
   /** O servidor avisou que vai desligar (a conexão dos eventos fechou com o código 1001). */
   desligando?(): void;
-  parou(): void;
+  /** A sessão parou, e a situação em que a vista ficou: `desligado` e `fora` são o computador fora do chat; `entrando`
+   *  e `precisaConta`, a troca (ou a falta) de conta. */
+  parou(situacao: SituacaoChat): void;
 }
 
 const ehDaReuniao = (e: Evento): e is EventoDaReuniao => e.tipo.startsWith('reuniao');
@@ -427,11 +429,11 @@ export class ChatCliente {
   /** Para tudo e começa a vista de novo, vazia, na situação dada (já nela, nada muda; o `entrando` é sempre outra pessoa). */
   private trocar(situacao: SituacaoChat): void {
     if (situacao !== 'entrando' && this.v.situacao === situacao) return;
-    this.parar();
+    this.parar(situacao);
     this.mudar({ ...VISTA_VAZIA, situacao });
   }
 
-  private parar(): void {
+  private parar(situacao: SituacaoChat): void {
     this.vez++;
     this.ramalDaVez = null;
     this.api = null;
@@ -450,7 +452,7 @@ export class ChatCliente {
     this.envios = null;
     this.lidas.clear();
     for (const acordar of [...this.acordar]) acordar();
-    for (const a of [...this.assinantes]) a.parou();
+    for (const a of [...this.assinantes]) a.parou(situacao);
   }
 
   /** A partida, como a pessoa da conta: até dar certo, até a chave não valer ou até a próxima parada. */

@@ -438,6 +438,18 @@ function App() {
   useLayoutEffect(() => {
     if (pergunta && !pergunta.saindo && vistaDaReuniao.fase !== 'naReuniao') setPergunta(null);
   }, [pergunta, vistaDaReuniao.fase]);
+  // A pergunta dá lugar a uma ligação que começa a tocar (o "Atender" do cartão fica sob a pergunta modal) e, a da
+  // atualização, a qualquer ligação (o núcleo não atualiza com uma). Com o `sair` no ar, ela fica.
+  const tocandoAgora = state?.ligacao?.top.phase === 'ringing';
+  const comLigacao = state?.ligacao != null;
+  const tocavaAntes = useRef(false);
+  useLayoutEffect(() => {
+    const comecouATocar = tocandoAgora && !tocavaAntes.current;
+    tocavaAntes.current = tocandoAgora;
+    if (pergunta && !pergunta.saindo && (comecouATocar || (pergunta.para === 'atualizar' && comLigacao))) {
+      setPergunta(null);
+    }
+  }, [pergunta, tocandoAgora, comLigacao]);
 
   // (0.2.0) A conversa das vistas chatConversa, chatMembros e chatPor, quando a lista já a tem. Uma que não está nela
   // com a lista já lida (o aviso de uma conversa que saiu, ou que não existe; o grupo de que a pessoa saiu ou foi tirada,
@@ -722,11 +734,17 @@ function App() {
       {/* A camada do app: as perguntas modais, fora da tela de baixo e da vista (as duas ficam inertes). A da
           atualização nunca cobre a tela da ligação. */}
       {state && atualizacao && !state.ligacao && (
-        <Atualizacao key={atualizacao.vez} versao={atualizacao.versao} notas={atualizacao.notas} onAnswer={responderAtualizacao} />
+        <Atualizacao
+          key={atualizacao.vez}
+          versao={atualizacao.versao}
+          notas={atualizacao.notas}
+          onAnswer={responderAtualizacao}
+        />
       )}
       {pergunta && (
         <Fechar
           saindo={pergunta.saindo}
+          noWindows={!ios}
           onContinuar={() => setPergunta(null)}
           onSair={() => void sairDaReuniao(pergunta.para)}
         />
