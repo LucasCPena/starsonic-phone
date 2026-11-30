@@ -126,6 +126,7 @@ TEST_CASE("the iPhone state carries the platform and the neutral PC fields") {
     CHECK(state["config"] == json({{"bipeFim", true}, {"bipeTecla", true}}));
     // (0.3.0) o motor do iPhone nao tem video: o bloco existe, neutro.
     CHECK(state["video"] == json({{"ligado", false},
+                                  {"soVoz", false},
                                   {"cameras", json::array()},
                                   {"camera", ""},
                                   {"cameraDesconectada", false},
@@ -1512,7 +1513,7 @@ TEST_CASE("the iPhone state has no chat and the chat commands are refused") {
         CHECK(h.logs == std::vector<std::string>{std::string("comando recusado no modo iPhone: ") + command.name});
     }
 
-    // As quatro das reunioes (a etapa 2), com campos que valem: recusadas do mesmo jeito, sem os campos.
+    // As quatro das reunioes (a etapa 2) e o soVoz, com campos que valem: recusados do mesmo jeito, sem os campos.
     const std::vector<Named> meetingCommands = {
         {"reuniaoNavegador", R"({"v":1,"cmd":"reuniaoNavegador","codigo":"k7q49xwpht",)"
                              R"("passe":"Passe_de-teste-inventado-0123456789-ABCDxyz"})"},
@@ -1520,6 +1521,7 @@ TEST_CASE("the iPhone state has no chat and the chat commands are refused") {
                           R"("assunto":"Planejamento de dezembro"},"escondida":true})"},
         {"reuniaoResposta", R"({"v":1,"cmd":"reuniaoResposta","pedido":"8899aabbccddeeff","resposta":"aceitar"})"},
         {"reuniaoMostrar", R"({"v":1,"cmd":"reuniaoMostrar"})"},
+        {"soVoz", R"({"v":1,"cmd":"soVoz","ligado":true})"},
     };
     for (const Named& command : meetingCommands) {
         INFO(command.name);

@@ -853,6 +853,7 @@ TEST_CASE("toast and ring messages") {
 TEST_CASE("the state serializes the video block, letter by letter, between the company and the chat") {
     BridgeState state;
     state.video.on = true;
+    state.video.voiceOnly = true;
     state.video.cameras = {"Integrated Camera", "USB 2.0 Camera"};
     state.video.camera = "USB 2.0 Camera";
     state.video.cameraDisconnected = true;
@@ -863,7 +864,8 @@ TEST_CASE("the state serializes the video block, letter by letter, between the c
     state.video.window = "telaCheia";
     const std::string text = StateMessage(state);
     const std::string video =
-        R"("video":{"ligado":true,"cameras":["Integrated Camera","USB 2.0 Camera"],"camera":"USB 2.0 Camera",)"
+        R"("video":{"ligado":true,"soVoz":true,"cameras":["Integrated Camera","USB 2.0 Camera"],)"
+        R"("camera":"USB 2.0 Camera",)"
         R"("cameraDesconectada":true,"teste":true,"h264":{"cartao":true,"pessoa":false,"situacao":"falhou"},)"
         R"("janela":"telaCheia"})";
     CHECK(text.find(video) != std::string::npos);
@@ -905,12 +907,40 @@ TEST_CASE("setVideo, cameraTest, videoViews, videoWindow and h264Retry are read 
     const std::optional<Command> window = ParseCommand(R"({"v":1,"cmd":"videoWindow","modo":"grande"})");
     REQUIRE(window);
     CHECK(window->mode == "grande");
+    CHECK(window->fixed == false);
     CHECK_FALSE(ParseCommand(R"({"v":1,"cmd":"videoWindow"})"));
+    // O fixo e opcional e booleano: um tamanho que nenhuma ligacao pediu.
+    const std::optional<Command> fixed = ParseCommand(R"({"v":1,"cmd":"videoWindow","modo":"grande","fixo":true})");
+    REQUIRE(fixed);
+    CHECK(fixed->mode == "grande");
+    CHECK(fixed->fixed == true);
+    CHECK(ParseCommand(R"({"v":1,"cmd":"videoWindow","modo":"normal","fixo":false})")->fixed == false);
+    CHECK_FALSE(ParseCommand(R"({"v":1,"cmd":"videoWindow","modo":"grande","fixo":"sim"})"));
+    CHECK_FALSE(ParseCommand(R"({"v":1,"cmd":"videoWindow","modo":"grande","fixo":1})"));
+    std::string error;
+    CHECK_FALSE(ParseCommand(R"({"v":1,"cmd":"videoWindow","modo":"grande","fixo":null})", &error));
+    CHECK(error.find("fixo") != std::string::npos);
 
     const std::optional<Command> retry = ParseCommand(R"({"v":1,"cmd":"h264Retry"})");
     REQUIRE(retry);
     CHECK(retry->kind == CommandKind::H264Retry);
     CHECK(std::string(CommandName(CommandKind::VideoViews)) == "videoViews");
+}
+
+TEST_CASE("soVoz is read with its required boolean") {
+    const std::optional<Command> on = ParseCommand(R"({"v":1,"cmd":"soVoz","ligado":true})");
+    REQUIRE(on);
+    CHECK(on->kind == CommandKind::VoiceOnly);
+    CHECK(on->on == std::optional<bool>(true));
+    const std::optional<Command> off = ParseCommand(R"({"v":1,"cmd":"soVoz","ligado":false})");
+    REQUIRE(off);
+    CHECK(off->on == std::optional<bool>(false));
+    CHECK(std::string(CommandName(CommandKind::VoiceOnly)) == "soVoz");
+    std::string error;
+    CHECK_FALSE(ParseCommand(R"({"v":1,"cmd":"soVoz"})", &error));
+    CHECK(error.find("ligado") != std::string::npos);
+    CHECK_FALSE(ParseCommand(R"({"v":1,"cmd":"soVoz","ligado":"sim"})"));
+    CHECK_FALSE(ParseCommand(R"({"v":1,"cmd":"soVoz","ligado":1})"));
 }
 
 TEST_CASE("noticeHeight takes a whole height between 168 and 480") {

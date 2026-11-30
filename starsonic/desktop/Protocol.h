@@ -94,6 +94,8 @@ enum class CommandKind {
     MeetingAnswer,   // a resposta da pagina do aviso a esse pedido (reuniaoResposta)
     MeetingShow,     // o clique fora dos botoes do aviso (reuniaoMostrar)
     MeetingLink,     // o link do chat da reuniao, no navegador padrao (reuniaoLink; o campo url; so no Windows)
+    VoiceOnly,       // as ligacoes so de voz enquanto ligado: o answer e o dial sem o video (soVoz; o ligado em
+                     // Command::on; so no Windows)
 };
 
 // Um servidor da lista do administrador (adminSet e o estado): o endereco (UTF-8) e a porta (UDP e TCP).
@@ -165,7 +167,7 @@ struct Command {
     // hangup: o id do cartao (ausente: a ligacao ativa; 0: a feita que ainda nao tem id). salaTirar (0.4.0): o id do
     // convidado (sempre presente, de 1 para cima).
     std::optional<int> callId;
-    // hold e mute (ausente: troca); setDnd e setAutoAnswer (sempre presente).
+    // hold e mute (ausente: troca); setDnd, setAutoAnswer e soVoz (o ligado; sempre presente).
     std::optional<bool> on;
     // setAutoAnswer (ausente: o tempo de agora).
     std::optional<int> seconds;
@@ -201,13 +203,16 @@ struct Command {
     MeetingFields meeting;
     // 0.3.0: o video. video: o dial (tambem com contato) e o answer com video; ausente, false. camera: o on. setVideo:
     // cameraName ("" = a primeira camera) e h264 (a chave da pessoa); ausentes ficam como estao. cameraTest: o on. videoViews: page
-    // ("principal" | "aviso") e views, como vieram. videoWindow: mode, como veio (o nucleo ignora o que nao e dos tres).
+    // ("principal" | "aviso") e views, como vieram. videoWindow: mode, como veio (o nucleo ignora o que nao e dos
+    // tres), e fixed (o fixo; ausente, false): um tamanho que nenhuma ligacao pediu, e o fim da ultima nao o toma de
+    // volta.
     bool video = false;
     std::optional<std::string> cameraName;
     std::optional<bool> h264;
     std::string page;
     std::vector<std::string> views;
     std::string mode;
+    bool fixed = false;
     // noticeHeight: a altura pedida (de 168 a 480, pixels logicos).
     int noticeHeight = 0;
 };
@@ -344,6 +349,7 @@ struct ChatView {                   // chat (0.2.0, so no Windows). A chave nunc
 // video (0.3.0): as escolhas do video e o estado da camera e do modulo H.264. No iPhone, tudo neutro (ligado false).
 struct VideoView {
     bool on = false;                            // ligado: ha algum codec ligado (VideoEnabled, sem olhar o modulo)
+    bool voiceOnly = false;                     // soVoz: as ligacoes so de voz (o ultimo soVoz da interface)
     std::vector<std::string> cameras;           // cameras: os nomes, na ordem do motor
     std::string camera;                         // camera: o nome escolhido ("" = a primeira)
     bool cameraDisconnected = false;            // cameraDesconectada: o nome escolhido nao esta em cameras

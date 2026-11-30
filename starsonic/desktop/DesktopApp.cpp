@@ -131,6 +131,7 @@ CommandPlatform PlatformOf(const Command& command) {
         case CommandKind::MeetingAnswer:
         case CommandKind::MeetingShow:
         case CommandKind::MeetingLink:
+        case CommandKind::VoiceOnly:
             return CommandPlatform::Windows;
         case CommandKind::ContactsOpened:
         case CommandKind::AllowContacts:
@@ -170,12 +171,12 @@ CommandPlatform PlatformOf(const Command& command) {
     return CommandPlatform::Both;
 }
 
-// Os comandos que a interface manda sozinha, sem a pessoa: o ready (a pagina que carregou) e (0.2.0) os do chat que
-// vem do servidor do chat (a chave para conectar, o aviso e o numero de uma mensagem que chegou). Eles nao recomecam os
-// 10 min da area do administrador.
+// Os comandos que a interface manda sozinha, sem a pessoa: o ready (a pagina que carregou), (0.2.0) os do chat que
+// vem do servidor do chat (a chave para conectar, o aviso e o numero de uma mensagem que chegou) e o soVoz (a cada
+// ready e quando a interface muda o valor). Eles nao recomecam os 10 min da area do administrador.
 bool WithoutThePerson(CommandKind kind) {
     return kind == CommandKind::Ready || kind == CommandKind::ChatKey || kind == CommandKind::ChatNotify ||
-           kind == CommandKind::ChatBadge;
+           kind == CommandKind::ChatBadge || kind == CommandKind::VoiceOnly;
 }
 
 // O nome do comando no diagnostico: o do protocolo e, no setSetting, a chave ("setSetting iniciarComWindows").
@@ -364,8 +365,9 @@ public:
                                                          (before.second && before.second->activeSinceMs > 0));
             const bool lastEnded = before.top && !snapshot.top;
             app.call_ = snapshot;
-            // O modo da janela do video volta a normal quando a ultima ligacao acaba.
-            if (lastEnded && !app.quitting_ && app.videoWindow_ != "normal") {
+            // O modo da janela do video volta a normal quando a ultima ligacao acaba, menos o fixo: um tamanho que
+            // nenhuma ligacao pediu (o fixo do videoWindow) nao e tomado de volta.
+            if (lastEnded && !app.quitting_ && app.videoWindow_ != "normal" && !app.videoWindowFixed_) {
                 app.videoWindow_ = "normal";
                 if (app.hooks_.videoWindow) app.hooks_.videoWindow("normal");
             }
@@ -768,15 +770,17 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
         case CommandKind::RemoveAccount:
             RemoveAccount(command.accountId);
             break;
+        // O video so vale com ele ligado (VideoOn) e fora do soVoz: com ele, a ligacao e so de voz, mesmo pedida com o
+        // video.
         case CommandKind::Dial:
             if (command.contact) {
-                controller_->DialContact(command.number, command.video && VideoOn());
+                controller_->DialContact(command.number, command.video && VideoOn() && !voiceOnly_);
             } else {
-                controller_->Dial(command.number, command.video && VideoOn());
+                controller_->Dial(command.number, command.video && VideoOn() && !voiceOnly_);
             }
             break;
         case CommandKind::Answer:
-            controller_->Answer(command.video && VideoOn());
+            controller_->Answer(command.video && VideoOn() && !voiceOnly_);
             break;
         case CommandKind::Reject:
             controller_->Reject();
@@ -1035,8 +1039,15 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
             VideoViews(command);
             break;
         case CommandKind::VideoWindow:
-            VideoWindow(command.mode);
+            VideoWindow(command.mode, command.fixed);
             break;
+        // O soVoz (so no Windows: PlatformOf): o estado o leva; o diagnostico ganha uma linha quando ele muda.
+        case CommandKind::VoiceOnly: {
+            const bool on = command.on.value_or(false);
+            if (on != voiceOnly_) Log(on ? "soVoz: ligado" : "soVoz: desligado");
+            voiceOnly_ = on;
+            break;
+        }
         case CommandKind::H264Retry:
             H264Retry();
             break;
@@ -1713,6 +1724,7 @@ BridgeState DesktopApp::BuildState() const {
         // ainda baixa nao desliga o botao; o aviso da recusa e o HandleVideoRefused.
         VideoView video;
         video.on = VideoOn();
+        video.voiceOnly = voiceOnly_;
         video.cameras = cameras_;
         video.camera = settings.cameraName;
         video.cameraDisconnected = !settings.cameraName.empty() &&

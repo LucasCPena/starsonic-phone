@@ -90,6 +90,7 @@ const Name kNames[] = {
     {CommandKind::MeetingAnswer, "reuniaoResposta"},
     {CommandKind::MeetingShow, "reuniaoMostrar"},
     {CommandKind::MeetingLink, "reuniaoLink"},
+    {CommandKind::VoiceOnly, "soVoz"},
 };
 
 // Os limites dos textos do chat (docs/ponte-windows.md, "Os comandos do chat"), em caracteres.
@@ -665,6 +666,10 @@ std::optional<Command> ParseCommand(const std::string& text, std::string* error)
             break;
         case CommandKind::VideoWindow:
             f.Text("modo", &command.mode, true);
+            f.Flag("fixo", &command.fixed, false);   // opcional; um que nao e booleano recusa o comando
+            break;
+        case CommandKind::VoiceOnly:
+            f.OptionalFlag("ligado", &command.on, true);
             break;
         case CommandKind::NoticeHeight: {
             int64_t height = 0;
@@ -867,6 +872,7 @@ std::string StateMessage(const BridgeState& state) {
         Out cameras = Out::array();
         for (const std::string& camera : state.video.cameras) cameras.push_back(camera);
         s["video"] = Out{{"ligado", state.video.on},
+                         {"soVoz", state.video.voiceOnly},
                          {"cameras", cameras},
                          {"camera", state.video.camera},
                          {"cameraDesconectada", state.video.cameraDisconnected},

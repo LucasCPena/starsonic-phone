@@ -324,7 +324,11 @@ struct DesktopHooks {
 //     (SetWindowOutOfSight) tambem. O OnCameraProblem vira um aviso (toast); no OpenFailed, o texto depende do
 //     hooks.cameraBlocked (vazio: false).
 //   - videoViews e videoWindow so repassam ao executavel (os ganchos); o modo da janela volta a normal quando a ultima
-//     ligacao acaba. O diagnostico nunca leva o nome da camera.
+//     ligacao acaba, menos o fixo (o videoWindow com o fixo: um tamanho que nenhuma ligacao pediu). O diagnostico
+//     nunca leva o nome da camera.
+//   - soVoz: enquanto ligado, o answer e o dial vao ao controlador sem o video, mesmo pedidos com ele (como o video
+//     que vale so com o VideoOn); o estado o leva em video.soVoz. O nucleo guarda o ultimo valor (a interface o manda
+//     de novo a cada ready dela). So no Windows.
 // - 0.4.0: a sala de video em grupo (docs/ponte-windows.md, "A sala de video (0.4.0)"), so no Windows. Os quatro
 //   pedidos vao ao controlador: salaAdicionar (RoomAdd; com o contato, RoomAddContact, pela regra dos contatos),
 //   salaTirar (RoomRemove), salaEncerrar (RoomEnd) e salaVoltar (RoomReturn). O OnRoom vai direto ao controlador, e o
@@ -535,7 +539,7 @@ private:
     void SetVideoChoices(const Command& command);
     void CameraTest(bool on);
     void VideoViews(const Command& command);
-    void VideoWindow(const std::string& mode);
+    void VideoWindow(const std::string& mode, bool fixed);
     void HandleH264State(H264State state);
     void HandleCameraProblem(CameraProblem problem);
     void H264Retry();
@@ -661,12 +665,15 @@ private:
     std::optional<MeetingRequestView> meetingRequest_;
 
     // 0.3.0: o video (so na thread de comandos; so no Windows). As cameras que o motor lista (lidas na abertura e no
-    // RefreshAudioDevices), o teste da camera ligado, a situacao do modulo H.264, o modo da janela do video e as
-    // ultimas escolhas que foram ao motor (so vai de novo o que mudou).
+    // RefreshAudioDevices), o teste da camera ligado, a situacao do modulo H.264, o modo da janela do video (e se ele
+    // e fixo: o fixo do videoWindow, um tamanho que nenhuma ligacao pediu) e as ultimas escolhas que foram ao motor
+    // (so vai de novo o que mudou). O soVoz: as ligacoes so de voz, o ultimo valor que a interface mandou.
     std::vector<std::string> cameras_;
     bool cameraTest_ = false;
     H264State h264State_ = H264State::Off;
     std::string videoWindow_ = "normal";
+    bool videoWindowFixed_ = false;
+    bool voiceOnly_ = false;
     std::optional<VideoSettings> videoSent_;
 
     std::unique_ptr<Executor> executor_;   // por ultimo: parado primeiro (no destrutor)

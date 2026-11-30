@@ -497,6 +497,125 @@ TEST_CASE("videoWindow validates the mode and the window goes back to normal at 
     CHECK(h.windowModes == std::vector<std::string>({"normal"}));
 }
 
+TEST_CASE("a fixed window size survives the end of the last call, and a size without fixo goes back to normal") {
+    Harness h;
+    h.StartRegistered();
+    // Um tamanho fixo (o videoWindow com o fixo): nenhuma ligacao o pediu, e o fim da ultima nao o toma de volta.
+    h.Send(R"({"v":1,"cmd":"videoWindow","modo":"grande","fixo":true})");
+    CHECK(h.windowModes == std::vector<std::string>({"grande"}));
+    CHECK(h.State()["video"]["janela"] == "grande");
+
+    // Uma ligacao que so tocou (a recusada) e uma atendida que acaba: a janela fica.
+    h.app->OnIncomingCall(4, "2002", "Fulano");
+    h.Run();
+    h.Send(R"({"v":1,"cmd":"reject"})");
+    h.app->OnCallState(4, CallState::Disconnected, 0);
+    h.Run();
+    CHECK(h.State()["video"]["janela"] == "grande");
+    CHECK(h.windowModes == std::vector<std::string>({"grande"}));
+    h.app->OnIncomingCall(5, "2002", "Fulano");
+    h.Run();
+    h.Send(R"({"v":1,"cmd":"answer"})");
+    h.app->OnCallState(5, CallState::Confirmed, 200);
+    h.Run();
+    h.app->OnCallState(5, CallState::Disconnected, 0);
+    h.Run();
+    CHECK(h.State()["video"]["janela"] == "grande");
+    CHECK(h.windowModes == std::vector<std::string>({"grande"}));
+
+    // A tela cheia fixa tambem fica.
+    h.Send(R"({"v":1,"cmd":"videoWindow","modo":"telaCheia","fixo":true})");
+    h.app->OnIncomingCall(6, "2002", "Fulano");
+    h.Run();
+    h.app->OnCallState(6, CallState::Disconnected, 0);
+    h.Run();
+    CHECK(h.State()["video"]["janela"] == "telaCheia");
+    CHECK(h.windowModes == std::vector<std::string>({"grande", "telaCheia"}));
+
+    // O mesmo tamanho sem o fixo (o grande da videochamada) e de novo de uma ligacao: o fim da ultima o devolve ao
+    // normal, como sempre.
+    h.Send(R"({"v":1,"cmd":"videoWindow","modo":"grande"})");
+    h.app->OnIncomingCall(7, "2002", "Fulano");
+    h.Run();
+    h.Send(R"({"v":1,"cmd":"answer"})");
+    h.app->OnCallState(7, CallState::Confirmed, 200);
+    h.Run();
+    h.windowModes.clear();
+    h.app->OnCallState(7, CallState::Disconnected, 0);
+    h.Run();
+    CHECK(h.State()["video"]["janela"] == "normal");
+    CHECK(h.windowModes == std::vector<std::string>({"normal"}));
+
+    // Um fixo que veio e depois um normal sem ele: o normal desfaz o fixo, e um grande sem o fixo volta ao normal.
+    h.Send(R"({"v":1,"cmd":"videoWindow","modo":"grande","fixo":true})");
+    h.Send(R"({"v":1,"cmd":"videoWindow","modo":"normal"})");
+    h.Send(R"({"v":1,"cmd":"videoWindow","modo":"grande"})");
+    h.app->OnIncomingCall(8, "2002", "Fulano");
+    h.Run();
+    h.windowModes.clear();
+    h.app->OnCallState(8, CallState::Disconnected, 0);
+    h.Run();
+    CHECK(h.windowModes == std::vector<std::string>({"normal"}));
+}
+
+TEST_CASE("soVoz makes answer and dial voice only while it is on, and the state carries it") {
+    Harness h;
+    h.StartRegistered();
+    CHECK(h.State()["video"]["soVoz"] == false);
+
+    h.Send(R"({"v":1,"cmd":"soVoz","ligado":true})");
+    CHECK(h.State()["video"]["soVoz"] == true);
+    CHECK(h.State()["video"]["ligado"] == true);   // as escolhas do video nao mudam
+    // O dial (tambem com o contato) e o answer com o video vao ao motor sem ele.
+    h.Send(R"({"v":1,"cmd":"dial","numero":"2003","video":true})");
+    CHECK(h.engine.madeVideo == std::vector<bool>({false}));
+    h.app->OnCallState(10, CallState::Disconnected, 0);
+    h.Run();
+    h.Send(R"({"v":1,"cmd":"dial","numero":"2003","contato":true,"video":true})");
+    CHECK(h.engine.madeVideo == std::vector<bool>({false, false}));
+    h.app->OnCallState(11, CallState::Disconnected, 0);
+    h.Run();
+    h.app->OnIncomingCall(20, "2002", "Fulano");
+    h.Run();
+    h.Send(R"({"v":1,"cmd":"answer","video":true})");
+    CHECK(h.engine.answersVideo == std::vector<bool>({false}));
+    h.app->OnCallState(20, CallState::Disconnected, 0);
+    h.Run();
+
+    // Desligado, o video volta a valer.
+    h.Send(R"({"v":1,"cmd":"soVoz","ligado":false})");
+    CHECK(h.State()["video"]["soVoz"] == false);
+    h.Send(R"({"v":1,"cmd":"dial","numero":"2003","video":true})");
+    CHECK(h.engine.madeVideo == std::vector<bool>({false, false, true}));
+    h.app->OnCallState(h.engine.nextCallId - 1, CallState::Disconnected, 0);
+    h.Run();
+    h.app->OnIncomingCall(21, "2002", "Fulano");
+    h.Run();
+    h.Send(R"({"v":1,"cmd":"answer","video":true})");
+    CHECK(h.engine.answersVideo == std::vector<bool>({false, true}));
+
+    // O nucleo guarda o ultimo valor: o ready nao o muda (a interface o manda de novo a cada ready dela).
+    h.Send(R"({"v":1,"cmd":"soVoz","ligado":true})");
+    h.Send(R"({"v":1,"cmd":"ready"})");
+    CHECK(h.State()["video"]["soVoz"] == true);
+}
+
+TEST_CASE("soVoz comes without the person: it does not keep the admin area open, and leaves a line when it changes") {
+    Harness h;
+    h.StartRegistered();
+    OpenAdmin(h);
+    h.time.Advance(DesktopApp::kAdminIdleMs - 1000);
+    h.Run();
+    h.logs.clear();
+    h.Send(R"({"v":1,"cmd":"soVoz","ligado":true})");
+    h.Send(R"({"v":1,"cmd":"soVoz","ligado":true})");
+    h.Send(R"({"v":1,"cmd":"soVoz","ligado":false})");
+    CHECK(h.logs == std::vector<std::string>({"soVoz: ligado", "soVoz: desligado"}));
+    h.time.Advance(1000);
+    h.Run();
+    CHECK(h.State()["admin"]["aberto"] == false);
+}
+
 TEST_CASE("the window mode stays while a second call remains and ends with the last one") {
     Harness h;
     h.StartRegistered();
