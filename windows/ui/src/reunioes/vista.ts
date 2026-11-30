@@ -34,13 +34,32 @@
 //   pausa), desligado fora dela. Ele vai quando muda e, de novo, no primeiro estado depois do `ready` da janela
 //   principal (o núcleo guarda o último que recebeu); no iPhone, que o recusa, nunca. Com ele ligado, o núcleo atende e
 //   liga sem o vídeo, e as telas (também o aviso do canto) não oferecem o vídeo.
+// - (Task 7) As saídas. O `sair` (a pessoa na reunião) manda o `sair` à página e resolve no `fim` dela, ou em SAIR_MS.
+//   O `fim` da página fecha a vista (a janela normal, se ela estava à vista) e guarda o aviso curto do motivo (`fim`:
+//   o texto e uma `vez` nova a cada fim; o `saiu` não diz nada), e a lista é lida de novo. O `estado` `entrada` que a
+//   página manda logo antes de cada `fim` não é um fim. A queda (o `estado` `fora`): com a vista à vista, a página
+//   mostra o "Você saiu da reunião" dela (o main.tsx tira a reunião do app); escondida (o "Telefone" ou a pausa), a
+//   vista fecha com o aviso da conexão que caiu. A sessão do chat que para (a troca de conta, o chat desligado) manda
+//   o `sair` e fecha a vista com o aviso do motivo. A sessão do Windows bloqueada vai à página como o `bloqueio`, na
+//   entrada e na reunião, e de novo a cada fase que passa a `naReuniao` com ela bloqueada.
 // Nada da reunião (o código, o passe, o link, o assunto) vai ao console.
 import type { Bridge } from '../bridge';
 import { isIos } from '../plataforma';
 import type { CallState, IncomingMessage, VideoJanela } from '../state';
+import type { ChatCliente } from '../chat/cliente';
 import type { ReunioesCliente, ResultadoSemPasse } from './cliente';
 import { haPausa } from './pausa';
-import { DESLIGUE_PARA_ENTRAR, SAIA_PARA_ENTRAR_EM_OUTRA, WEBVIEW2_ANTIGO } from './textos';
+import {
+  A_CONEXAO_CAIU,
+  A_REUNIAO_ACABOU,
+  COMPUTADOR_SAIU_DO_CHAT,
+  DESLIGUE_PARA_ENTRAR,
+  LINK_SEM_VALOR,
+  SAIA_PARA_ENTRAR_EM_OUTRA,
+  VOCE_FOI_TIRADO,
+  VOCE_SAIU_PORQUE_A_CONTA_MUDOU,
+  WEBVIEW2_ANTIGO,
+} from './textos';
 
 export type FaseNoApp = 'nenhuma' | 'carregando' | 'naoAbriu' | 'entrada' | 'naReuniao' | 'fora';
 
@@ -63,6 +82,9 @@ export interface VistaNoApp {
   pausada: boolean;
   /** O id da ligação que o "Voltar para a reunião" pôs em espera, ou null. */
   emEspera: number | null;
+  /** O último fim que a tela tem de dizer (o texto do aviso curto; null não diz nada), com uma `vez` nova a cada fim;
+   *  null sem nenhum. Sobrevive ao fechar da vista. */
+  fim: { texto: string | null; vez: number } | null;
 }
 
 /**
@@ -98,7 +120,7 @@ export function versaoDoWebView2(userAgent: string): number | null {
 export type ResultadoDoEntrar = { ok: true } | ResultadoSemPasse;
 
 const SEM_RESULTADO: ResultadoSemPasse = { ok: false, erro: null, outraEmpresa: false };
-const FECHADA: Omit<VistaNoApp, 'quadro'> = {
+const FECHADA: Omit<VistaNoApp, 'quadro' | 'fim'> = {
   fase: 'nenhuma',
   reuniao: null,
   endereco: null,
@@ -112,7 +134,22 @@ const SEM_APARELHOS: Aparelhos = { microfone: '', altoFalante: '', camera: '' };
 const FASES_DA_PAGINA: readonly FaseNoApp[] = ['entrada', 'naReuniao', 'fora'];
 
 /** Os campos de uma mensagem da página, antes de a conferirmos. */
-type Mensagem = { starsonic?: unknown; tipo?: unknown; fase?: unknown; microfone?: unknown; url?: unknown };
+type Mensagem = {
+  starsonic?: unknown;
+  tipo?: unknown;
+  fase?: unknown;
+  microfone?: unknown;
+  url?: unknown;
+  motivo?: unknown;
+};
+
+/** O aviso curto de cada motivo do `fim`: o `saiu` não diz nada. */
+const AVISO_DO_FIM = new Map<string, string | null>([
+  ['saiu', null],
+  ['tirado', VOCE_FOI_TIRADO],
+  ['acabou', A_REUNIAO_ACABOU],
+  ['linkInvalido', LINK_SEM_VALOR],
+]);
 
 export class ReuniaoNoApp {
   private readonly reunioes: ReunioesCliente;
@@ -121,7 +158,7 @@ export class ReuniaoNoApp {
   private readonly base: string;
   private readonly origem: string;
   private readonly ouvintes = new Set<() => void>();
-  private v: VistaNoApp = { ...FECHADA, quadro: 0 };
+  private v: VistaNoApp = { ...FECHADA, quadro: 0, fim: null };
   private elemento: HTMLIFrameElement | null = null;
   /** O passe do Entrar (ou do Tentar de novo), até o primeiro `pronta` que o leva. */
   private passe: string | null = null;
@@ -144,14 +181,22 @@ export class ReuniaoNoApp {
   private tamanhoQueEspera: Exclude<VideoJanela, 'normal'> | null = null;
   /** O último `soVoz` que foi ao núcleo; null antes do primeiro estado (e sempre no iPhone). */
   private soVozMandado: boolean | null = null;
+  /** O `sair` mandado e ainda sem o `fim`: quem espera, o aviso do fim `saiu` e o relógio dos SAIR_MS. */
+  private saindo: { promessa: Promise<void>; resolver: () => void; aviso: string | null } | null = null;
+  private relogioDoSair: ReturnType<typeof setTimeout> | undefined;
+  /** A sessão do Windows está bloqueada (a última mensagem `sessao`). */
+  private bloqueada = false;
+  /** O computador está ligado ao chat (o último estado): a troca de conta o deixa ligado; o chat desligado, não. */
+  private chatLigado = false;
 
-  constructor(o: { reunioes: ReunioesCliente; bridge: Bridge; base: string }) {
+  constructor(o: { reunioes: ReunioesCliente; chat: ChatCliente; bridge: Bridge; base: string }) {
     this.reunioes = o.reunioes;
     this.bridge = o.bridge;
     this.base = o.base.replace(/\/+$/, '');
     this.origem = new URL(o.base).origin;
     window.addEventListener('message', (e) => this.aoReceber(e));
     this.bridge.subscribe((msg) => this.daPonte(msg));
+    o.chat.assinarSessao({ evento: () => {}, conectou: () => {}, parou: () => this.sessaoDoChatParou() });
   }
 
   vista(): VistaNoApp {
@@ -246,17 +291,81 @@ export class ReuniaoNoApp {
 
   /** Fecha a vista sem o `sair` (o "Fechar" de "A reunião não abriu."). A janela volta ao normal. */
   fechar(): void {
+    this.fecharCom(undefined);
+  }
+
+  /**
+   * O "Sair da reunião" com a pessoa na reunião: manda o `sair` e resolve no `fim` da página, ou em SAIR_MS (a vista
+   * fecha assim mesmo). Fora da reunião, só fecha a vista. Um segundo `sair` espera o primeiro.
+   */
+  sair(): Promise<void> {
+    return this.sairCom(null);
+  }
+
+  /**
+   * A sessão do Windows bloqueada ou desbloqueada (a mensagem `sessao`): o `bloqueio` vai à página quando muda, com ela
+   * na entrada ou na reunião; a fase que passa a `naReuniao` com a sessão bloqueada o manda de novo (oEstadoDaPagina).
+   */
+  sessao(bloqueada: boolean): void {
+    if (bloqueada === this.bloqueada) return;
+    this.bloqueada = bloqueada;
+    if (this.v.fase === 'entrada' || this.v.fase === 'naReuniao') this.postar({ tipo: 'bloqueio', ligado: bloqueada });
+  }
+
+  private sairCom(aviso: string | null): Promise<void> {
+    if (this.saindo !== null) return this.saindo.promessa;
+    if (this.v.fase !== 'naReuniao') {
+      this.fecharCom(aviso);
+      return Promise.resolve();
+    }
+    let resolver = () => {};
+    const promessa = new Promise<void>((r) => {
+      resolver = r;
+    });
+    this.saindo = { promessa, resolver, aviso };
+    this.postar({ tipo: 'sair' });
+    this.relogioDoSair = setTimeout(() => this.encerrar(null), SAIR_MS);
+    return promessa;
+  }
+
+  /**
+   * O fim da reunião (o `fim` da página, ou os SAIR_MS sem ele): a vista fecha, com o aviso do motivo (o `saiu` e o
+   * tempo que acaba dizem o do `sair`, se ele pediu um), e a lista é lida de novo.
+   */
+  private encerrar(aviso: string | null): void {
+    this.fecharCom(aviso ?? this.saindo?.aviso ?? null);
+    this.reunioes.reler();
+  }
+
+  /** A sessão do chat parou (a troca de conta, o chat desligado): com a vista aberta, o `sair` e o aviso do motivo. */
+  private sessaoDoChatParou(): void {
     if (this.v.fase === 'nenhuma') return;
+    void this.sairCom(this.chatLigado ? VOCE_SAIU_PORQUE_A_CONTA_MUDOU : COMPUTADOR_SAIU_DO_CHAT);
+  }
+
+  /**
+   * Fecha a vista. O `fim` é o aviso curto que a tela diz (null: o fim não diz nada; sem ele, o último fica). Só a
+   * vista à vista manda a janela ao normal: escondida, a janela já está nele, e a tela por cima é de uma ligação.
+   */
+  private fecharCom(fim: string | null | undefined): void {
+    if (this.v.fase === 'nenhuma') return;
+    const aVista = !this.v.escondida;
     this.abertura += 1;
     this.pedindo = false;
     clearTimeout(this.relogio);
     this.relogio = undefined;
+    clearTimeout(this.relogioDoSair);
+    this.relogioDoSair = undefined;
+    const saindo = this.saindo;
+    this.saindo = null;
     this.passe = null;
     this.jaPronta = false;
     this.passeEnviado = false;
     this.esperaVista = false;
-    this.mudar({ ...FECHADA });
-    this.mandarJanela('normal');
+    const vez = (this.v.fim?.vez ?? 0) + 1;
+    this.mudar({ ...FECHADA, ...(fim === undefined ? {} : { fim: { texto: fim, vez } }) });
+    if (aVista) this.mandarJanela('normal');
+    saindo?.resolver();
   }
 
   /** O "Telefone": na reunião, mostra o app de sempre e esconde a vista; antes de entrar, fecha a vista. */
@@ -393,7 +502,12 @@ export class ReuniaoNoApp {
    */
   private daPonte(msg: IncomingMessage): void {
     if (msg.type === 'state') {
+      this.chatLigado = msg.state.chat?.ligado === true;
       if (this.soVozMandado === null && !isIos(msg.state)) this.mandarSoVoz();
+      return;
+    }
+    if (msg.type === 'sessao') {
+      this.sessao(msg.bloqueada);
       return;
     }
     if (msg.type !== 'janela') return;
@@ -444,6 +558,11 @@ export class ReuniaoNoApp {
       case 'estado':
         this.oEstadoDaPagina(m);
         break;
+      case 'fim':
+        if (typeof m.motivo === 'string' && AVISO_DO_FIM.has(m.motivo)) {
+          this.encerrar(AVISO_DO_FIM.get(m.motivo) ?? null);
+        }
+        break;
       case 'link':
         if (typeof m.url === 'string' && m.url.length <= LINK_MAXIMO && ehHttp(m.url)) {
           this.bridge.send({ cmd: 'reuniaoLink', url: m.url });
@@ -481,8 +600,15 @@ export class ReuniaoNoApp {
     // A página só obedece ao `pausar` na reunião ou entrando nela, e não guarda nada: enquanto a pausa dura, ele vai
     // de novo a cada fase que passa a naReuniao (a página que entrou de novo sozinha, no meio da ligação).
     const entrou = fase === 'naReuniao' && this.v.fase !== 'naReuniao';
+    // A reunião escondida (o "Telefone" ou a pausa) que cai: ninguém vê o "Você saiu da reunião" da página, e o app
+    // diz o que houve. O `entrada` de antes de cada `fim` não é uma queda: só o `fora` é.
+    if (fase === 'fora' && this.v.escondida) {
+      this.fecharCom(A_CONEXAO_CAIU);
+      return;
+    }
     this.mudar({ fase, microfone: m.microfone });
     if (entrou && this.v.pausada) this.postar({ tipo: 'pausar' });
+    if (entrou && this.bloqueada) this.postar({ tipo: 'bloqueio', ligado: true });
   }
 
   private postar(m: object): void {

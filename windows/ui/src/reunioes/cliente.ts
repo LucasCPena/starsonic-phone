@@ -217,6 +217,11 @@ export class ReunioesCliente {
     };
   }
 
+  /** Lê a lista de novo, na hora (o fim de uma reunião do app: ela muda a lista). */
+  reler(): void {
+    void this.ler();
+  }
+
   /** A aba Reuniões entrou na vista (lê a lista na hora, e de novo a cada 30 s) ou saiu dela. */
   abaAVista(aVista: boolean): void {
     if (this.aVista === aVista) return;

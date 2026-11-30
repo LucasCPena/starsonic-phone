@@ -104,3 +104,16 @@ export const VOCE_ESTA_FORA_DA_REUNIAO = 'Você está fora da reunião';
 export const emEsperaDe = (nome: string) => `${nome} em espera`;
 export const VOLTAR_A_LIGACAO = 'Voltar à ligação';
 export const DESLIGAR = 'Desligar';
+
+// (3b, Task 7) O fechar da janela e os fins.
+export const SAIR_DA_REUNIAO_PERGUNTA = 'Sair da reunião?';
+export const FECHAR_TIRA_DA_REUNIAO = 'Fechar a janela tira você da reunião.';
+export const CONTINUAR_NA_REUNIAO = 'Continuar na reunião';
+export const SAIR_DA_REUNIAO = 'Sair da reunião';
+/** Depois do fim, na aba (o "Este link não vale mais" é o LINK_SEM_VALOR). */
+export const VOCE_FOI_TIRADO = 'Você foi tirado da reunião';
+export const A_REUNIAO_ACABOU = 'A reunião acabou';
+/** Os avisos curtos das saídas que o app faz. */
+export const A_CONEXAO_CAIU = 'A conexão com a reunião caiu. Entre de novo pela aba Reuniões.';
+export const VOCE_SAIU_PORQUE_A_CONTA_MUDOU = 'Você saiu da reunião porque a conta mudou.';
+export const COMPUTADOR_SAIU_DO_CHAT = 'Você saiu da reunião porque o computador saiu do chat.';

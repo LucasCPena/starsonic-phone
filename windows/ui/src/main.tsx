@@ -61,6 +61,7 @@ import { ReunioesCliente } from './reunioes/cliente';
 import { podeVoltarDaLigacao, ReuniaoNoApp } from './reunioes/vista';
 import { Aba as AbaReunioes, type LinkDoApp } from './reunioes/telas/Aba';
 import { SEM_CHAT_ENTRE_PELO_NAVEGADOR, SERVIDOR_NAO_RESPONDEU } from './reunioes/textos';
+import { Fechar } from './reunioes/telas/Fechar';
 import { Nova as NovaReuniao } from './reunioes/telas/Nova';
 import { avisoDaLigacao, CartaoDaLigacao } from './reunioes/telas/CartaoDaLigacao';
 import { FaixaDoTelefone, FaixaForaDaReuniao } from './reunioes/telas/Faixas';
@@ -106,7 +107,7 @@ import { criarVideoDaPagina, VideoContexto } from './video/vistas';
 const bridge = createBridge();
 const chatCliente = new ChatCliente({ bridge, base: enderecoDoChat() });
 const reunioesCliente = new ReunioesCliente({ chat: chatCliente, bridge, base: enderecoDoChat() });
-const reuniaoNoApp = new ReuniaoNoApp({ reunioes: reunioesCliente, bridge, base: enderecoDoChat() });
+const reuniaoNoApp = new ReuniaoNoApp({ reunioes: reunioesCliente, chat: chatCliente, bridge, base: enderecoDoChat() });
 const videoDaPagina = criarVideoDaPagina(bridge, 'principal');
 // (0.2.0, R39) Um arquivo arrastado para a janela nunca navega, em lugar nenhum dela: sem isto, o WebView2 abriria o
 // file:// do arquivo (e o núcleo gravaria o caminho dele no diagnóstico). Só a conversa que recebe arquivos (com o
@@ -194,6 +195,9 @@ function App() {
   const [reinstalar, setReinstalar] = useState(false);
   // A pergunta da atualização aberta (o `update` do C++), até a resposta.
   const [atualizacao, setAtualizacao] = useState<{ versao: string; notas: string; vez: number } | null>(null);
+  // (3b) A pergunta "Sair da reunião?" (o fechar da janela e o "Atualizar agora" com a pessoa na reunião): `saindo` é o
+  // `sair` no ar.
+  const [pergunta, setPergunta] = useState<{ para: 'fechar' | 'atualizar'; saindo: boolean } | null>(null);
   // (rc.4) A lista da empresa da última contatosEmpresa (a de `vez` mais alta: uma mais velha que chega atrasada não vale).
   const [daEmpresa, setDaEmpresa] = useState<{ vez: number; contatos: CompanyContact[] }>({ vez: 0, contatos: [] });
   // (iPhone) A agenda da última mensagem `agenda` (a de `vez` mais alta, como a da empresa) e as sugestões dela.
@@ -333,7 +337,9 @@ function App() {
   }, [ligacaoDoEstado, emEsperaNoApp]);
   // A reunião da vista é dita ao cliente das reuniões: os pedidos dela vão ao aviso com o `escondida`, e ela fica
   // fora da pausa do navegador. Um efeito de layout: o useEffect não roda com o relógio da página parado nos testes.
-  const codigoNoApp = vistaDaReuniao.reuniao?.codigo ?? null;
+  // Com a página no `fora` (a queda, a vista à vista), a pessoa deixa de estar na reunião para o app: o aviso do canto
+  // e a pausa do navegador a esquecem.
+  const codigoNoApp = vistaDaReuniao.fase === 'fora' ? null : (vistaDaReuniao.reuniao?.codigo ?? null);
   const escondidaNoApp = vistaDaReuniao.escondida;
   useLayoutEffect(() => {
     reunioesCliente.reuniaoNoApp(codigoNoApp === null ? null : { codigo: codigoNoApp, escondida: escondidaNoApp });
@@ -416,13 +422,22 @@ function App() {
   ]);
   // A vista da reunião fechou: a aba Reuniões (e, com ela de volta à vista, a lista lida de novo). Sem a aba (ela sumiu
   // com a vista aberta), o Teclado: a pessoa não é puxada para a aba quando ela voltar.
+  // (Task 7) A vista que fecha escondida (o fim ou a queda no "Telefone" ou na pausa de uma ligação) deixa a pessoa
+  // onde está, com o aviso curto.
   const reuniaoEstavaAberta = useRef(false);
+  const reuniaoCobriaAntes = useRef(false);
   useLayoutEffect(() => {
-    if (reuniaoEstavaAberta.current && !reuniaoAberta) {
+    if (reuniaoEstavaAberta.current && !reuniaoAberta && reuniaoCobriaAntes.current) {
       setView(abaDasReunioes ? ABA_REUNIOES : { kind: 'tab', tab: 'teclado' });
     }
     reuniaoEstavaAberta.current = reuniaoAberta;
-  }, [reuniaoAberta]);
+    reuniaoCobriaAntes.current = reuniaoCobre;
+  }, [reuniaoAberta, reuniaoCobre]);
+  // A pergunta de sair some se a pessoa deixa a reunião sozinha (o fim, a queda) sem ter escolhido; com o `sair` no ar,
+  // ela fica até ele terminar.
+  useLayoutEffect(() => {
+    if (pergunta && !pergunta.saindo && vistaDaReuniao.fase !== 'naReuniao') setPergunta(null);
+  }, [pergunta, vistaDaReuniao.fase]);
 
   // (0.2.0) A conversa das vistas chatConversa, chatMembros e chatPor, quando a lista já a tem. Uma que não está nela
   // com a lista já lida (o aviso de uma conversa que saiu, ou que não existe; o grupo de que a pessoa saiu ou foi tirada,
@@ -447,6 +462,15 @@ function App() {
       avisarNaTela(aviso.texto);
     }
   }, [vistaReunioes.avisoCurto, avisarNaTela]);
+  // (Task 7) O aviso curto do fim da reunião (cada `vez` nova é um fim; o que não diz nada vem com o texto null).
+  const fimDaReuniao = useRef(vistaDaReuniao.fim?.vez ?? 0);
+  useLayoutEffect(() => {
+    const fim = vistaDaReuniao.fim;
+    if (fim && fim.vez !== fimDaReuniao.current) {
+      fimDaReuniao.current = fim.vez;
+      if (fim.texto !== null) avisarNaTela(fim.texto);
+    }
+  }, [vistaDaReuniao.fim, avisarNaTela]);
   // (vídeo, etapa 2) O chat na ligação: o colega da ligação de cima no chat (o Chat), a ação do Chat (a falha do pedido é
   // o toast das telas do chat), a conversa que ele abriu, com o id da ligação de cima (ela sai quando a de cima muda), e a
   // conversa da ligação na tela no último desenho com a ligação (no fim dela, ela fica).
@@ -572,8 +596,21 @@ function App() {
 
   const mudarNumero = useCallback((update: (atual: string) => string) => setNumero(update), []);
   const responderAtualizacao = useCallback((agora: boolean) => {
+    // (3b) Atualizar tira a pessoa da reunião: pergunta antes, e a pergunta da atualização fica por baixo.
+    if (agora && reuniaoNoApp.vista().fase === 'naReuniao') {
+      setPergunta((p) => p ?? { para: 'atualizar', saindo: false });
+      return;
+    }
     setAtualizacao(null);
     bridge.send({ cmd: agora ? 'updateNow' : 'updateLater' });
+  }, []);
+  // O "Sair da reunião" da pergunta: o `sair` à página e, depois dele (o `fim`, ou os 2 s), o que a pessoa pediu.
+  const sairDaReuniao = useCallback(async (para: 'fechar' | 'atualizar') => {
+    setPergunta((p) => p && { ...p, saindo: true });
+    await reuniaoNoApp.sair();
+    setPergunta(null);
+    if (para === 'atualizar') setAtualizacao(null);
+    bridge.send({ cmd: para === 'fechar' ? 'closeToTray' : 'updateNow' });
   }, []);
   const fecharAdminLogin = useCallback(() => setAdminLogin(false), []);
   const adminAbriu = useCallback(() => {
@@ -584,8 +621,20 @@ function App() {
   // A barra de título do Windows (com as zonas de redimensionar); no iPhone, nenhuma (a de cima é a do próprio iPhone).
   // Antes do primeiro estado a plataforma não se sabe: a janela é a do Windows.
   const plataforma = ios ? 'ios' : undefined;
+  // (3b) O fechar da barra com a pessoa na reunião (também no "Telefone" e na pausa de uma ligação) pergunta antes;
+  // com a vista aberta em outra fase, fecha a vista e vai à bandeja sem perguntar.
+  const sendDaBarra = useCallback<Send>((command) => {
+    if (command.cmd !== 'closeToTray') return bridge.send(command);
+    const fase = reuniaoNoApp.vista().fase;
+    if (fase === 'naReuniao') {
+      setPergunta((p) => p ?? { para: 'fechar', saindo: false });
+      return;
+    }
+    reuniaoNoApp.fechar();
+    bridge.send(command);
+  }, []);
   const barraSemFaixa = (props: Omit<Parameters<typeof TitleBar>[0], 'send'> = {}) =>
-    ios ? null : <TitleBar send={send} {...props} />;
+    ios ? null : <TitleBar send={sendDaBarra} {...props} />;
   // (3b) A reunião escondida: a faixa vai logo abaixo da barra de qualquer tela do app de sempre. Com a pausa de uma
   // ligação (a tela da ligação por cima), a da tela 13, com o "Voltar para a reunião" só com uma ligação, já atendida;
   // no "Telefone", a da tela 14 (também com uma ligação que só toca: a reunião continua ouvindo a pessoa).
@@ -670,6 +719,18 @@ function App() {
         {tela}
       </div>
       {vistaDaJanela}
+      {/* A camada do app: as perguntas modais, fora da tela de baixo e da vista (as duas ficam inertes). A da
+          atualização nunca cobre a tela da ligação. */}
+      {state && atualizacao && !state.ligacao && (
+        <Atualizacao key={atualizacao.vez} versao={atualizacao.versao} notas={atualizacao.notas} onAnswer={responderAtualizacao} />
+      )}
+      {pergunta && (
+        <Fechar
+          saindo={pergunta.saindo}
+          onContinuar={() => setPergunta(null)}
+          onSair={() => void sairDaReuniao(pergunta.para)}
+        />
+      )}
     </>
   );
 
@@ -708,9 +769,6 @@ function App() {
   const avisos = (
     <>
       {toastEl}
-      {atualizacao && !state.ligacao && (
-        <Atualizacao key={atualizacao.vez} versao={atualizacao.versao} notas={atualizacao.notas} onAnswer={responderAtualizacao} />
-      )}
       {adminLogin && !state.ligacao && <AdminLogin entrarAdmin={state.entrarAdmin} send={send} onCancel={fecharAdminLogin} onOpened={adminAbriu} />}
     </>
   );
