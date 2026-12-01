@@ -697,6 +697,7 @@ O celular aparece como um desenho entre os aparelhos da pessoa. **O estado do ra
 - **O que a cópia guarda:** a imagem e, no próprio arquivo, até quando ela vale e quando um PC a pediu pela última vez.
 - **Quanto espaço:** até 1 GiB no total. Passou disso, as imagens menos usadas saem primeiro, antes dos 30 dias.
 - **Quando busca:** só quando um PC marcado pede a imagem. O servidor nunca busca antes.
+- **Quantas busca:** no máximo 4 imagens ao mesmo tempo e 600 por minuto, somando todas as empresas (o servidor de imagens vê um servidor só). As outras esperam a vez, e a espera conta nos 10 segundos que cada busca tem: passou deles, a busca falha (veja o item seguinte). Passadas as 600 do minuto, a imagem que o chat não tem responde `503 mapa` na hora, e a que ele tem vencida sai assim mesmo, sem buscar, até o minuto passar. Isso não é uma falha: não começa os 30 segundos sem busca.
 - **Quando falha:** depois de uma busca que falhou, o servidor não busca nada por 30 segundos. Nesse tempo, as imagens que ele ainda não tem respondem `503 mapa`, e o mapa mostra o fundo sem elas.
 - Se quiser apagar tudo, apague a pasta `<dados>/mapa` com o chat parado; ele a cria de novo.
 

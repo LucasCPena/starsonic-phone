@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/limites"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/tempo"
 )
 
@@ -38,6 +39,11 @@ const (
 	maxImagem      = 2 << 20 // o corpo da resposta de fora: acima disso, a busca falha
 	maxBytesPadrao = 1 << 30
 	prazoBusca     = 10 * time.Second
+	// maxBuscasJuntas é quantas buscas de fora andam de uma vez, somando todas as empresas (o servidor de fora vê um
+	// endereço e um User-Agent só): as outras esperam a vez, dentro dos 10 s de cada uma.
+	maxBuscasJuntas = 4
+	// maxBuscasPorMinuto é quantas buscas de fora começam por minuto, somando todas as empresas, no relógio do Mapa.
+	maxBuscasPorMinuto = 600
 	// pausaDepoisDeFalha é quanto o Mapa não busca nada de fora depois de uma busca que falhou: o servidor de fora
 	// é dividido por todos os clientes, e o mapa não deve esperar 10 s por imagem.
 	pausaDepoisDeFalha = 30 * time.Second
@@ -108,6 +114,8 @@ type Mapa struct {
 	rel      tempo.Relogio
 	// intervalo é de quanto em quanto tempo o Rodar varre as cópias sem uso: o intervaloDaVarredura (o teste encurta).
 	intervalo time.Duration
+	vagas     chan struct{}   // as vagas das buscas de fora (maxBuscasJuntas)
+	porMinuto *limites.Janela // as buscas de fora do último minuto (maxBuscasPorMinuto)
 
 	mu       sync.Mutex
 	indice   map[chave]*entrada // as cópias no disco, lidas uma vez no Novo
@@ -153,7 +161,8 @@ func Novo(c Config) (*Mapa, error) {
 	}
 	m := &Mapa{endereco: c.Endereco, credito: c.Credito, pasta: c.Pasta, versao: c.Versao, max: c.MaxBytes,
 		teste: c.Teste, cliente: c.Cliente, rel: c.Relogio, intervalo: intervaloDaVarredura,
-		indice: map[chave]*entrada{}, buscas: map[chave]*busca{}}
+		vagas: make(chan struct{}, maxBuscasJuntas), indice: map[chave]*entrada{}, buscas: map[chave]*busca{},
+		porMinuto: limites.Nova(maxBuscasPorMinuto, time.Minute, c.Relogio)}
 	if c.Teste {
 		return m, nil
 	}
@@ -286,16 +295,7 @@ func (m *Mapa) buscar(k chave, b *busca) {
 		b.dados = dados
 		return
 	}
-	var novos []byte
-	var vence time.Time
-	err := ErrIndisponivel
-	if !m.pausada() {
-		if novos, vence, err = m.buscarFora(k); err != nil {
-			m.mu.Lock()
-			m.pausaAte = m.rel.Agora().Add(pausaDepoisDeFalha)
-			m.mu.Unlock()
-		}
-	}
+	novos, vence, err := m.buscarFora(k)
 	switch {
 	case err == nil:
 		m.guardar(k, novos, vence)
@@ -438,17 +438,38 @@ func (m *Mapa) total() int64 {
 	return m.soma
 }
 
-// buscarFora busca a imagem no servidor de fora. Só vale um 200 com um PNG de até 2 MiB. O erro nunca leva o
-// endereço (que tem o z, o x e o y); o log leva só um motivo.
+// buscarFora busca a imagem no servidor de fora. Na pausa depois de uma falha, ou passadas as maxBuscasPorMinuto do
+// minuto, nada vai para fora: o ErrIndisponivel volta na hora, e a pausa não começa (não houve falha de fora). A
+// busca espera a vez entre as maxBuscasJuntas, e essa espera conta nos 10 s dela; a pausa que começou nesse meio
+// tempo também vale para ela. Só vale um 200 com um PNG de até 2 MiB; toda falha, também a da espera que passa dos
+// 10 s, começa a pausa. O erro nunca leva o endereço (que tem o z, o x e o y); o log leva só um motivo.
 func (m *Mapa) buscarFora(k chave) (dados []byte, vence time.Time, err error) {
+	if m.pausada() {
+		return nil, time.Time{}, ErrIndisponivel
+	}
+	if ok, _ := m.porMinuto.Usar("fora", 1); !ok {
+		return nil, time.Time{}, ErrIndisponivel
+	}
 	falhou := func(motivo string, extra ...any) ([]byte, time.Time, error) {
 		slog.Warn("mapa: a busca de uma imagem falhou", append([]any{"motivo", motivo}, extra...)...)
+		m.mu.Lock()
+		m.pausaAte = m.rel.Agora().Add(pausaDepoisDeFalha)
+		m.mu.Unlock()
+		return nil, time.Time{}, ErrIndisponivel
+	}
+	ctx, cancela := context.WithTimeout(context.Background(), prazoBusca)
+	defer cancela()
+	select {
+	case m.vagas <- struct{}{}:
+		defer func() { <-m.vagas }() // roda depois do falhou: a pausa começa antes de a vaga passar adiante
+	case <-ctx.Done():
+		return falhou("espera")
+	}
+	if m.pausada() { // uma das que andavam falhou enquanto esta esperava a vez
 		return nil, time.Time{}, ErrIndisponivel
 	}
 	endereco := strings.NewReplacer("{z}", strconv.Itoa(k.z), "{x}", strconv.Itoa(k.x), "{y}", strconv.Itoa(k.y)).
 		Replace(m.endereco)
-	ctx, cancela := context.WithTimeout(context.Background(), prazoBusca)
-	defer cancela()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endereco, nil)
 	if err != nil {
 		return falhou("pedido")

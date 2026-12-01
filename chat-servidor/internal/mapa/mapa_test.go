@@ -38,6 +38,8 @@ type fora struct {
 	segurar   chan struct{} // se não for nil, cada pedido espera ele fechar
 	chegaram  chan struct{}
 	pedidosEm atomic.Int32
+	// abertos são os pedidos que estão no servidor agora, e maxAbertos, o máximo que esteve de uma vez.
+	abertos, maxAbertos atomic.Int32
 }
 
 func novoFora(t *testing.T, resposta func(w http.ResponseWriter, r *http.Request)) *fora {
@@ -45,12 +47,22 @@ func novoFora(t *testing.T, resposta func(w http.ResponseWriter, r *http.Request
 	f := &fora{resposta: resposta, chegaram: make(chan struct{}, 100)}
 	f.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.pedidos.Add(1)
+		// Antes de o manipulador voltar, e por isso antes de a resposta chegar a quem pediu.
+		defer f.abertos.Add(-1)
+		for n, maximo := f.abertos.Add(1), f.maxAbertos.Load(); n > maximo; maximo = f.maxAbertos.Load() {
+			if f.maxAbertos.CompareAndSwap(maximo, n) {
+				break
+			}
+		}
 		f.mu.Lock()
 		f.agentes = append(f.agentes, r.Header.Get("User-Agent"))
 		f.caminhos = append(f.caminhos, r.URL.Path)
 		seg := f.segurar
 		f.mu.Unlock()
-		f.chegaram <- struct{}{}
+		select {
+		case f.chegaram <- struct{}{}:
+		default: // os testes contam só as primeiras chegadas: um teste com mais de 100 pedidos não fica preso aqui
+		}
 		if seg != nil {
 			<-seg
 		}
@@ -874,5 +886,116 @@ func TestMapa_ApagarEmpresaQueFalhaVaiAoLog(t *testing.T) {
 	linhas := log.todas()[antes:]
 	if len(linhas) != 1 || linhas[0] != "mapa: não apaguei as cópias de uma empresa apagada motivo=disco empresa=7" {
 		t.Fatalf("log = %q; queria uma linha só com o motivo e a empresa", linhas)
+	}
+}
+
+// soltarNoFim solta os pedidos presos no servidor de fora, uma vez só: no meio do teste, ou no fim dele, antes de o
+// servidor fechar (o Close espera os pedidos que estão nele).
+func soltarNoFim(t *testing.T, f *fora) func() {
+	t.Helper()
+	soltar := sync.OnceFunc(func() { close(f.segurar) })
+	t.Cleanup(soltar)
+	return soltar
+}
+
+// No máximo 4 buscas de fora andam juntas, somando as empresas: as outras esperam a vez e saem depois.
+func TestMapa_QuatroBuscasJuntas(t *testing.T) {
+	f := novoFora(t, umPNG(""))
+	f.segurar = make(chan struct{})
+	soltar := soltarNoFim(t, f)
+	m := novoMapa(t, f, relogio(), "", 0)
+	erros := make(chan error, 10)
+	for i := range 10 {
+		go func() {
+			_, err := m.Imagem(t.Context(), int64(1+i%2), 4, i, 0) // duas empresas
+			erros <- err
+		}()
+	}
+	for range 4 {
+		<-f.chegaram
+	}
+	time.Sleep(200 * time.Millisecond) // dá tempo de uma quinta chegar, se ela pudesse
+	if n := f.pedidos.Load(); n != 4 {
+		t.Fatalf("pedidos no servidor de fora com ele parado = %d, queria 4", n)
+	}
+	soltar()
+	for range 10 {
+		if err := <-erros; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := f.pedidos.Load(); n != 10 {
+		t.Fatalf("pedidos = %d, queria 10: as que esperaram a vez também saem", n)
+	}
+	if n := f.maxAbertos.Load(); n != 4 {
+		t.Fatalf("o máximo de pedidos abertos de uma vez = %d, queria 4", n)
+	}
+}
+
+// A busca que esperava a vez não vai para fora quando uma das que andavam falha nesse meio tempo: a pausa de 30 s vale
+// também para ela.
+func TestMapa_PausaValeParaQuemEsperavaAVez(t *testing.T) {
+	f := novoFora(t, func(w http.ResponseWriter, r *http.Request) { http.Error(w, "x", 500) })
+	f.segurar = make(chan struct{})
+	soltar := soltarNoFim(t, f)
+	m := novoMapa(t, f, relogio(), "", 0)
+	erros := make(chan error, 5)
+	for x := range 5 {
+		go func() {
+			_, err := m.Imagem(t.Context(), 1, 4, x, 0)
+			erros <- err
+		}()
+	}
+	for range 4 {
+		<-f.chegaram
+	}
+	time.Sleep(100 * time.Millisecond) // a quinta já espera a vez
+	soltar()                           // as quatro falham, e a pausa começa
+	for range 5 {
+		if err := <-erros; !errors.Is(err, ErrIndisponivel) {
+			t.Fatalf("erro = %v; queria ErrIndisponivel", err)
+		}
+	}
+	if n := f.pedidos.Load(); n != 4 {
+		t.Fatalf("pedidos ao servidor de fora = %d, queria 4: a quinta foi para fora na pausa", n)
+	}
+}
+
+// No máximo 600 buscas de fora por minuto, somando as empresas, no relógio do Mapa. Além disso, a imagem sem cópia que
+// vale sai vencida, se houver, ou dá ErrIndisponivel, na hora e sem ir para fora, e a pausa de 30 s não começa.
+func TestMapa_SeiscentasBuscasPorMinuto(t *testing.T) {
+	rel := relogio()
+	f := novoFora(t, umPNG("")) // a validade é a mínima, 7 dias
+	m := novoMapa(t, f, rel, "", 0)
+	ctx := t.Context()
+	if _, err := m.Imagem(ctx, 1, 10, 0, 0); err != nil { // uma cópia que vai vencer
+		t.Fatal(err)
+	}
+	rel.Avancar(8 * 24 * time.Hour) // ela venceu, e o minuto da busca dela já passou
+	// 600 imagens diferentes no mesmo minuto, de duas empresas: todas vão para fora.
+	for i := range 600 {
+		if _, err := m.Imagem(ctx, int64(1+i%2), 10, 1+i, 0); err != nil {
+			t.Fatalf("imagem %d: %v", i+1, err)
+		}
+	}
+	antes := f.pedidos.Load()
+	if antes != 601 {
+		t.Fatalf("pedidos = %d, queria 601", antes)
+	}
+	rel.Avancar(59 * time.Second)
+	if _, err := m.Imagem(ctx, 2, 10, 0, 1); !errors.Is(err, ErrIndisponivel) {
+		t.Fatalf("a 601ª imagem diferente do minuto: %v; queria ErrIndisponivel", err)
+	}
+	if b, err := m.Imagem(ctx, 1, 10, 0, 0); err != nil || !bytes.Equal(b, pngDe(100, 7)) {
+		t.Fatalf("a vencida além do limite: %v; queria a cópia vencida", err)
+	}
+	if n := f.pedidos.Load(); n != antes {
+		t.Fatalf("pedidos = %d, queria %d: além do limite, nada vai para fora", n, antes)
+	}
+	// Um minuto depois das 600 a busca volta. Se o limite tivesse começado a pausa (na 601ª, 2 s antes), ela ainda
+	// duraria 28 s.
+	rel.Avancar(2 * time.Second)
+	if _, err := m.Imagem(ctx, 2, 10, 0, 1); err != nil || f.pedidos.Load() != antes+1 {
+		t.Fatalf("um minuto depois: %v, %d pedidos novos; queria buscar de fora", err, f.pedidos.Load()-antes)
 	}
 }
