@@ -451,9 +451,11 @@ func TestPessoasDaEmpresa_LocalizacaoETipo(t *testing.T) {
 		t.Fatalf("computadores = %+v", p.Computadores)
 	}
 
-	// A primeira página não lê esses campos: voltam zerados (o resto da pessoa vem igual).
+	// A primeira página não lê esses campos: voltam zerados (o resto da pessoa vem igual). Só os computadores
+	// entram: o celular fica de fora, e a última vez da pessoa é a dos computadores.
 	todas, err := b.PessoasDeTodas(ctx)
-	if err != nil || len(todas) != 1 || len(todas[0].Computadores) != 2 {
+	if err != nil || len(todas) != 1 || len(todas[0].Computadores) != 1 || todas[0].Computadores[0].Nome != "PC" ||
+		todas[0].UltimaVez != todas[0].Computadores[0].UltimaVez {
 		t.Fatalf("PessoasDeTodas = %+v, %v", todas, err)
 	}
 	q := todas[0]

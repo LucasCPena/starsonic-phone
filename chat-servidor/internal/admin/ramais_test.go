@@ -189,7 +189,7 @@ func TestEmpresa_Estados(t *testing.T) {
 		"<strong>Sem registro:</strong> o app está aberto, mas o ramal não registra há 1 minuto ou mais. É o caso para olhar.",
 		"<strong>Offline:</strong> o chat perdeu o computador. O app foi fechado, o PC desligou ou a internet caiu.",
 		"<strong>No chat:</strong> o app acabou de abrir e está registrando o ramal, ou é um app antigo, que ainda não diz como está o ramal.",
-		`<span data-so-com-script hidden>Esta página se atualiza sozinha a cada 30 segundos. </span>Um PC que perde a rede pode levar até 2 minutos para aparecer offline. O celular e os aparelhos de mesa não aparecem aqui.`,
+		`<span data-so-com-script hidden>Esta página se atualiza sozinha a cada 30 segundos. </span>Um PC que perde a rede pode levar até 2 minutos para aparecer offline. O estado do ramal vem só dos PCs: o celular e os aparelhos de mesa não entram nele.`,
 	} {
 		if !strings.Contains(corpo, s) {
 			t.Errorf("a página não tem %q", s)

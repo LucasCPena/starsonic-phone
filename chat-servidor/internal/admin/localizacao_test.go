@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -597,5 +598,60 @@ func TestLocalizacao_SemOServico(t *testing.T) {
 	}
 	if empresaDoBanco(t, p, e.ID).Localizacao {
 		t.Fatal("a rota que não devia existir ligou a localização")
+	}
+}
+
+// ligaCelular liga um celular da empresa e entra nele como a pessoa do ramal; o celular nunca abre o canal.
+func ligaCelular(t *testing.T, p *painel, e banco.Empresa, aparelho, ramal, nome string) {
+	t.Helper()
+	resp := p.a.Pedir("", "POST", "/api/v1/computadores",
+		map[string]string{"codigo": e.Codigo, "computador": aparelho, "tipo": "celular"})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("ligar o celular: %d", resp.StatusCode)
+	}
+	chave := apitest.LerJSON[struct {
+		Chave string `json:"chave"`
+	}](t, resp).Chave
+	p.a.Entrar(chave, ramal, nome)
+}
+
+// O estado do ramal vem só dos PCs: o celular não entra nele, nas duas páginas.
+func TestEmpresa_CelularNaoEntraNoEstadoDoRamal(t *testing.T) {
+	p := novoPainel(t)
+	p.a.Relogio.Definir(hoje0943)
+	e := p.a.Empresa("ACME Comércio Ltda")
+	ligadoCom(p, e, "PC-ANA", "2001", "Ana Souza", "conectado", 7200)
+	ligaCelular(t, p, e, "CELULAR-ANA", "2001", "Ana Souza")
+	ligaCelular(t, p, e, "CELULAR-BIA", "2002", "Beatriz Ramos")
+
+	_, corpo := paginaDaEmpresa(t, p, e)
+	// A Ana: o estado do PC, e o chip do celular sem estado nenhum para o leitor de tela.
+	ana := linhaDaPessoa(t, corpo, "Ana Souza")
+	if classe, nome, _ := estadoNaLinha(t, ana); classe != "online" || nome != "Online" {
+		t.Fatalf("a Ana: %s %s; queria online", classe, nome)
+	}
+	if strings.Contains(ana, "CELULAR-ANA</span>\n                <span class=\"so-leitor\"") ||
+		strings.Count(ana, `class="pc pc-`) != 1 {
+		t.Fatalf("o chip do celular tem estado ou bolinha:\n%s", ana)
+	}
+	// A Beatriz só tem o celular: o estado de quem não tem computador, e não a última vez do celular.
+	bia := linhaDaPessoa(t, corpo, "Beatriz Ramos")
+	if classe, nome, detalhe := estadoNaLinha(t, bia); classe != "offline" || nome != "Offline" ||
+		detalhe != "sem computador no chat" {
+		t.Fatalf("a Beatriz: %s %s %q; queria offline, sem computador no chat", classe, nome, detalhe)
+	}
+	if strings.Contains(bia, `class="pc pc-`) {
+		t.Fatalf("o celular da Beatriz tem a bolinha do ramal:\n%s", bia)
+	}
+	if !strings.Contains(corpo, "O estado do ramal vem só dos PCs: o celular e os aparelhos de mesa não entram nele.") ||
+		strings.Contains(corpo, "não aparecem aqui") {
+		t.Fatal("a nota da página não é a nova")
+	}
+
+	// A primeira página: a empresa conta a Ana online e a Beatriz offline.
+	_, primeira := primeiraPagina(t, p)
+	linha := regexp.MustCompile(`(?s)<tr>\s*<td class="forte">ACME.*?</tr>`).FindString(secao(t, primeira, "empresas"))
+	if !strings.Contains(linha, "1 online") || !strings.Contains(linha, "1 offline") {
+		t.Fatalf("as contas da empresa na primeira página:\n%s", linha)
 	}
 }

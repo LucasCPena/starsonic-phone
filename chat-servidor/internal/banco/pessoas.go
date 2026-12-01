@@ -212,7 +212,9 @@ func (b *Banco) PessoasDaEmpresa(ctx context.Context, empresaID int64) ([]Pessoa
 // qual for o número de empresas: é o que a primeira página da administração lê a cada 30 s.
 // Ela não mostra a localização e, sob o -race, cada coluna a mais custa caro: por isso os campos
 // MandaLocalizacao, PausadaEm, PausadaPor, ComputadorVisto.Tipo e ComputadorVisto.MostraMapa
-// voltam com o valor zero. Quem precisa deles lê com o PessoasDaEmpresa.
+// voltam com o valor zero. Quem precisa deles lê com o PessoasDaEmpresa. Só os computadores entram na
+// lista, nunca os celulares (o estado do ramal vem só dos PCs), e a última vez da pessoa é a deles; o
+// PessoasDaEmpresa traz os celulares, com o Tipo.
 func (b *Banco) PessoasDeTodas(ctx context.Context) ([]PessoaComComputadores, error) {
 	return b.pessoasComComputadores(ctx, 0, false)
 }
@@ -223,10 +225,13 @@ func (b *Banco) PessoasDeTodas(ctx context.Context) ([]PessoaComComputadores, er
 func (b *Banco) pessoasComComputadores(
 	ctx context.Context, empresaID int64, comLocalizacao bool,
 ) ([]PessoaComComputadores, error) {
-	colunasPessoa, colunasComputador := "", ""
+	colunasPessoa, colunasComputador, soComputadores := "", "", ""
 	if comLocalizacao {
 		colunasPessoa = ", manda_localizacao, COALESCE(pausada_em, 0), COALESCE(pausada_por, '')"
 		colunasComputador = ", c.tipo, c.mostra_mapa"
+	} else {
+		// Sem ler a coluna na lista, só filtra: a primeira página não conta o celular.
+		soComputadores = " AND c.tipo = '" + TipoComputador + "'"
 	}
 	linhas, err := b.db.QueryContext(ctx,
 		`SELECT id, empresa_id, ramal, nome`+colunasPessoa+`
@@ -260,7 +265,7 @@ func (b *Banco) pessoasComComputadores(
 	linhas, err = b.db.QueryContext(ctx,
 		`SELECT x.pessoa_id, c.id, c.nome, x.ultima_vez`+colunasComputador+`
 		   FROM computador_pessoas x JOIN computadores c ON c.id = x.computador_id
-		  WHERE (?1 = 0 OR c.empresa_id = ?1) AND c.saiu_em IS NULL
+		  WHERE (?1 = 0 OR c.empresa_id = ?1) AND c.saiu_em IS NULL`+soComputadores+`
 		  ORDER BY c.nome, c.id`, empresaID)
 	if err != nil {
 		return nil, err
