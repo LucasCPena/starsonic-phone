@@ -49,7 +49,11 @@ export function situacaoDoH264(s: H264Situacao): string | null {
 export const EM_LIGACAO = 'Em ligação';
 export const ligacaoCom = (nome: string) => `Ligação com ${nome}`;
 
-/** Os seis avisos do vídeo (os toasts do núcleo) que ficam 5 s na tela. */
+/** O aviso do microfone que não abre (0.5.0-rc.2); o texto é o do kNoMicrophone, no núcleo (DesktopAppVideo.cpp). */
+export const NENHUM_MICROFONE =
+  'Não deu para usar o microfone. Confira se ele está conectado e tente de novo. Se continuar, chame o suporte.';
+
+/** Os avisos do vídeo e o do microfone (os toasts do núcleo) que ficam 5 s na tela. */
 export const AVISOS_DE_5_S: ReadonlySet<string> = new Set([
   'A outra ponta não aceitou o vídeo.',
   'A câmera está sendo usada por outro programa.',
@@ -57,4 +61,5 @@ export const AVISOS_DE_5_S: ReadonlySet<string> = new Set([
   'O Windows bloqueou a câmera para este app. Libere em Configurações do Windows → Privacidade e segurança → Câmera.',
   'Este vídeo precisa do H.264, que ainda não foi baixado.',
   NENHUMA_CAMERA,
+  NENHUM_MICROFONE,
 ]);

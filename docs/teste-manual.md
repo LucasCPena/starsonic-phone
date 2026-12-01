@@ -749,6 +749,16 @@ Esta seção confere o app do Windows `0.5.0-rc.1` com as reuniões: marcar, man
 | 31.19 | O Windows bloqueado (a fumaça do Windows não alcança). Com a câmera da reunião ligada, bloqueie o Windows (Win+L), espere uns 30 segundos e desbloqueie. | A câmera da reunião desliga ao bloquear (o Carlos vê o quadro da Ana sem imagem) e volta ao desbloquear, **sem texto novo e sem erro** na tela: a página já mostra a câmera desligada. A reunião continua, e o microfone não muda. | ☐ | ☐ |
 | 31.20 | O diagnóstico. No fim, no app da Ana, abra `Menu → Sobre` e clique em `Enviar diagnóstico` (como na linha 11.3); abra o arquivo no Bloco de Notas e procure o código da reunião, o link, o nome da Maria e o assunto `Teste do app`. | A procura não acha nada: o `diagnostico.log` não tem o código da reunião, o link, o passe, nenhum nome, assunto ou chave. As linhas das reuniões são só `reunioes: link do app`, `reunioes: reuniaoNavegador`, `reunioes: reuniaoPedido`, `reunioes: reuniaoResposta`, `reunioes: reuniaoMostrar` e `reunioes: link aberto: https://<servidor>` (só o esquema e o servidor), mais as linhas do quadro da reunião (`permissao permitida (quadro): …`, `captura de tela permitida (quadro)`). | ☐ | ☐ |
 
+## 32. O microfone que não abre (0.5.0-rc.2)
+
+Esta seção confere o aviso do app do Windows `0.5.0-rc.2` quando nenhum microfone abre (spec `docs/superpowers/specs/2026-12-01-starsonic-phone-microfone-aviso-design.md`). O app tenta os outros microfones; se nenhum abrir, a ligação não sai (ou não é atendida) e aparece, por 5 segundos, o texto: `Não deu para usar o microfone. Confira se ele está conectado e tente de novo. Se continuar, chame o suporte.`
+
+| # | Passo | Resultado esperado | W10 | W11 |
+|---|-------|--------------------|-----|-----|
+| 32.1 | Ligar com o microfone bloqueado. No Windows, vá em Configurações → Privacidade e segurança → Microfone e desligue o acesso dos aplicativos de área de trabalho. No app, ligue para um ramal. | A ligação não sai, e aparece o aviso, com o texto acima, por uns 5 segundos. | | |
+| 32.2 | Receber com o microfone bloqueado. Com o acesso ainda desligado, peça para outro ramal ligar para o app e clique em `Atender` (na tela e, depois, pelo aviso do canto, com a janela atrás de outro programa). | O aviso aparece, com o texto acima, na janela do app. A ligação **continua tocando**, e dá para recusá-la. | | |
+| 32.3 | Liberar o microfone. Ligue o acesso dos aplicativos de área de trabalho de novo e ligue para um ramal. | A ligação sai, e não aparece aviso. | | |
+
 ## Onde cada critério de sucesso é verificado
 
 | Critério (spec da W1, §3) | Automático (a cada build) | Neste roteiro |
@@ -807,4 +817,5 @@ Esta seção confere o app do Windows `0.5.0-rc.1` com as reuniões: marcar, man
 | Reuniões, etapa 2a (§3, critério 8): uma ligação atendida no meio da reunião a põe em pausa e, ao acabar, a reunião volta como estava em até 2 s; o mesmo na reunião do navegador | o Playwright (`ligacao.spec.ts`, `pausa.spec.ts`); o `test_desktop_video.cpp` (o `soVoz` e o `fixo` do `videoWindow`) | 31.7 a 31.12 |
 | Reuniões, etapa 2a (§3, critério 9): o `Compartilhar a tela` funciona de dentro do app | a fumaça do Windows (a captura de tela do quadro da reunião, na primeira tentativa) | 31.6 |
 | Reuniões, etapa 2a (§3, critério 11): o diagnóstico não ganha nome, assunto, código de link, passe nem chave | o Playwright (`vista.spec.ts`: "nada da reunião vai ao console"); o `desktop_tests`; a fumaça do Windows (a busca de vazamento no `diagnostico.log`) | 31.20 |
+| O microfone que não abre (spec do aviso do microfone, §3): se nenhum microfone abre, a ligação não sai (ou não é atendida) e a pessoa vê o aviso com o texto aprovado | o `desktop_tests` (`test_desktop_video.cpp`: "no microphone becomes the friendly toast" e "the iPhone mode ignores the microphone problem"); o Playwright da interface (`tests/video/ligacao.spec.ts`: "the microphone notice stays 5 seconds, not 2") | 32.1 a 32.3 |
 | Tudo passa nos testes automáticos e neste roteiro | os workflows `build`, `android` e `chat` | todo o roteiro |

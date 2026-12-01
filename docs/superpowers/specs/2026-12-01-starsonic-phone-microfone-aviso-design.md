@@ -26,9 +26,9 @@ O mesmo PC tinha um segundo microfone, o do headset USB. Com outro programa, no 
 2. **Nenhum microfone abriu: o aviso.**
    - A ligação não sai (ou não é atendida), como hoje.
    - O app mostra o aviso curto de sempre, o mesmo toast dos avisos da câmera, com o texto aprovado. A pessoa vê a mensagem em vez de uma ligação que some.
-3. **O alto-falante padrão depois de reler os dispositivos.**
-   - Hoje, depois que o motor relê os dispositivos de som, o alto-falante "Padrão do Windows" fica com o número do microfone padrão (`-1`), quando devia ficar com o do alto-falante padrão (`-2`, `PJMEDIA_AUD_DEFAULT_PLAYBACK_DEV`). Está em `SipEngine.cpp`, `IdOf`/`RefreshAudioDevices`.
-   - No PC do cliente isso funcionou por acaso, porque o "Wave mapper" também toca. Em outro PC, pode apontar para um aparelho que só grava.
+3. **O número do alto-falante padrão, depois de reler os dispositivos.**
+   - Hoje, depois que o motor relê os dispositivos de som, o alto-falante "Padrão do Windows" fica com o número do microfone padrão (`-1`), quando devia ficar com `-2` (`PJMEDIA_AUD_DEFAULT_PLAYBACK_DEV`). Está em `SipEngine.cpp`, `IdOf`/`RefreshAudioDevices`.
+   - É só o número certo no motor. A PJSIP já troca o `-1` do alto-falante por `-2` ao abrir o som (`pjsua_aud.c`), então ninguém ouve diferença.
 
 ## O texto (o aviso curto)
 

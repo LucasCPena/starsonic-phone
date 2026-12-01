@@ -19,6 +19,11 @@ const char kCameraBlocked[] =
     "O Windows bloqueou a c\xc3\xa2mera para este app. Libere em Configura\xc3\xa7\xc3\xb5" "es do Windows \xe2\x86\x92 "
     "Privacidade e seguran\xc3\xa7" "a \xe2\x86\x92 C\xc3\xa2mera.";
 
+// 0.5.0-rc.2: o aviso do microfone que nao abre (o OnMicrophoneProblem). O texto e o do windows/ui/src/video/textos.ts.
+const char kNoMicrophone[] =
+    "N\xc3\xa3o deu para usar o microfone. Confira se ele est\xc3\xa1 conectado e tente de novo. "
+    "Se continuar, chame o suporte.";
+
 // 0.3.0: os avisos da recusa do video (o OnVideoRefused do controlador).
 const char kVideoRefusedByPeer[] = "A outra ponta n\xc3\xa3o aceitou o v\xc3\xad" "deo.";
 const char kVideoNeedsH264[] = "Este v\xc3\xad" "deo precisa do H.264, que ainda n\xc3\xa3o foi baixado.";
@@ -215,6 +220,13 @@ void DesktopApp::HandleCameraProblem(CameraProblem problem) {
             cameraTest_ = false;
             break;
     }
+}
+
+// 0.5.0-rc.2: o aviso do microfone (o toast). Nenhum microfone abriu: a ligacao nao saiu ou nao foi atendida.
+void DesktopApp::HandleMicrophoneProblem() {
+    if (IPhone()) return;
+    Log("som: nenhum microfone abriu");
+    Toast(kNoMicrophone);
 }
 
 }  // namespace starsonic
