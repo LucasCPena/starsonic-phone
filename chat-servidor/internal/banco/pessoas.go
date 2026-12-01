@@ -88,12 +88,17 @@ func (b *Banco) EntrarComoPessoa(ctx context.Context, computadorID, empresaID in
 	return p, outros, nil
 }
 
-// Colegas são as pessoas ativas da empresa menos a da vez, na ordem do nome sem acento e
+// Colegas são as pessoas ativas da empresa menos a da vez, sem quem só tem celular (pelo menos um
+// celular ativo e nenhum computador ativo entre os ligados a ela), na ordem do nome sem acento e
 // sem caixa (o nome_busca) e, no empate, do id. Sem ninguém, a lista vem vazia, não nil.
 func (b *Banco) Colegas(ctx context.Context, empresaID, excetoPessoaID int64) ([]Pessoa, error) {
 	linhas, err := b.db.QueryContext(ctx,
 		`SELECT id, ramal, nome FROM pessoas
 		  WHERE empresa_id = ? AND saiu_em IS NULL AND id <> ?
+		    AND NOT (EXISTS (SELECT 1 FROM computador_pessoas x JOIN computadores c ON c.id = x.computador_id
+		                      WHERE x.pessoa_id = pessoas.id AND c.saiu_em IS NULL AND c.tipo = 'celular')
+		             AND NOT EXISTS (SELECT 1 FROM computador_pessoas x JOIN computadores c ON c.id = x.computador_id
+		                      WHERE x.pessoa_id = pessoas.id AND c.saiu_em IS NULL AND c.tipo = 'computador'))
 		  ORDER BY nome_busca, id`, empresaID, excetoPessoaID)
 	if err != nil {
 		return nil, err
@@ -171,9 +176,11 @@ func lerColuna[T any](ctx context.Context, l leitor, consulta string, args ...an
 // pessoa. UltimaVez é a última vez dessa pessoa nele (a do computador_pessoas), não a do
 // computador: um computador de várias pessoas tem uma em cada linha.
 type ComputadorVisto struct {
-	ID        int64
-	Nome      string
-	UltimaVez int64 // ms UTC
+	ID         int64
+	Nome       string
+	UltimaVez  int64  // ms UTC
+	Tipo       string // "computador" ou "celular"
+	MostraMapa bool
 }
 
 // PessoaComComputadores é uma pessoa ativa da empresa, na página de administração, com os
@@ -184,6 +191,10 @@ type PessoaComComputadores struct {
 	Pessoa
 	Computadores []ComputadorVisto
 	UltimaVez    int64
+
+	MandaLocalizacao bool   // a pessoa é motorista: manda a localização
+	PausadaEm        int64  // ms UTC da pausa, ou 0
+	PausadaPor       string // quem pausou
 }
 
 // PessoasDaEmpresa são as pessoas ativas da empresa, em ordem de nome sem acento e sem caixa
@@ -206,7 +217,8 @@ func (b *Banco) PessoasDeTodas(ctx context.Context) ([]PessoaComComputadores, er
 // pessoasComComputadores monta as pessoas com os computadores; empresaID 0 não filtra.
 func (b *Banco) pessoasComComputadores(ctx context.Context, empresaID int64) ([]PessoaComComputadores, error) {
 	linhas, err := b.db.QueryContext(ctx,
-		`SELECT id, empresa_id, ramal, nome FROM pessoas
+		`SELECT id, empresa_id, ramal, nome, manda_localizacao, COALESCE(pausada_em, 0), COALESCE(pausada_por, '')
+		   FROM pessoas
 		  WHERE (?1 = 0 OR empresa_id = ?1) AND saiu_em IS NULL ORDER BY nome_busca, id`,
 		empresaID)
 	if err != nil {
@@ -216,7 +228,8 @@ func (b *Banco) pessoasComComputadores(ctx context.Context, empresaID int64) ([]
 	pos := map[int64]int{}
 	for linhas.Next() {
 		p := PessoaComComputadores{Computadores: []ComputadorVisto{}}
-		if err := linhas.Scan(&p.ID, &p.EmpresaID, &p.Ramal, &p.Nome); err != nil {
+		if err := linhas.Scan(&p.ID, &p.EmpresaID, &p.Ramal, &p.Nome,
+			&p.MandaLocalizacao, &p.PausadaEm, &p.PausadaPor); err != nil {
 			linhas.Close()
 			return nil, err
 		}
@@ -230,7 +243,7 @@ func (b *Banco) pessoasComComputadores(ctx context.Context, empresaID int64) ([]
 	}
 
 	linhas, err = b.db.QueryContext(ctx,
-		`SELECT x.pessoa_id, c.id, c.nome, x.ultima_vez
+		`SELECT x.pessoa_id, c.id, c.nome, x.ultima_vez, c.tipo, c.mostra_mapa
 		   FROM computador_pessoas x JOIN computadores c ON c.id = x.computador_id
 		  WHERE (?1 = 0 OR c.empresa_id = ?1) AND c.saiu_em IS NULL
 		  ORDER BY c.nome, c.id`, empresaID)
@@ -241,7 +254,7 @@ func (b *Banco) pessoasComComputadores(ctx context.Context, empresaID int64) ([]
 	for linhas.Next() {
 		var pessoaID int64
 		var c ComputadorVisto
-		if err := linhas.Scan(&pessoaID, &c.ID, &c.Nome, &c.UltimaVez); err != nil {
+		if err := linhas.Scan(&pessoaID, &c.ID, &c.Nome, &c.UltimaVez, &c.Tipo, &c.MostraMapa); err != nil {
 			return nil, err
 		}
 		i, ok := pos[pessoaID]

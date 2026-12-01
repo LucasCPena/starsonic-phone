@@ -83,7 +83,7 @@ func TestLiberarReunioes(t *testing.T) {
 		t.Fatalf("uma empresa nova nasce sem as reuniões: %+v %+v", acme, outra)
 	}
 	_, hash := segredo.NovaChave()
-	if _, err := b.LigarComputador(ctx, acme.ID, "PC-ANA", hash); err != nil {
+	if _, err := b.LigarComputador(ctx, acme.ID, "PC-ANA", hash, "computador"); err != nil {
 		t.Fatal(err)
 	}
 

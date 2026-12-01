@@ -36,7 +36,7 @@ func bancoComConversa(t *testing.T, dados string, r tempo.Relogio) (b *banco.Ban
 	if err != nil {
 		t.Fatal(err)
 	}
-	pc, err := b.LigarComputador(ctx, e.ID, "PC da Ana", bytes.Repeat([]byte{1}, 32))
+	pc, err := b.LigarComputador(ctx, e.ID, "PC da Ana", bytes.Repeat([]byte{1}, 32), "computador")
 	if err != nil {
 		t.Fatal(err)
 	}

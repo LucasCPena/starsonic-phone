@@ -15,7 +15,7 @@ func TestComputador_LigarAcharDesligar(t *testing.T) {
 	ctx := context.Background()
 	e, _ := b.CriarEmpresa(ctx, "ACME Comércio Ltda")
 	chave, hash := segredo.NovaChave()
-	c, err := b.LigarComputador(ctx, e.ID, "RECEPCAO-01", hash)
+	c, err := b.LigarComputador(ctx, e.ID, "RECEPCAO-01", hash, "computador")
 	if err != nil || c.ID == 0 || c.EmpresaID != e.ID || c.Nome != "RECEPCAO-01" || c.PessoaID != 0 {
 		t.Fatalf("Ligar = %+v, %v", c, err)
 	}
@@ -40,7 +40,7 @@ func TestComputador_UltimaVezUmaPorMinuto(t *testing.T) {
 	ctx := context.Background()
 	e, _ := b.CriarEmpresa(ctx, "ACME")
 	_, hash := segredo.NovaChave()
-	c, _ := b.LigarComputador(ctx, e.ID, "PC", hash)
+	c, _ := b.LigarComputador(ctx, e.ID, "PC", hash, "computador")
 	ultima := func() int64 {
 		var v int64
 		if err := b.db.QueryRow("SELECT ultima_vez FROM computadores WHERE id = ?", c.ID).Scan(&v); err != nil {
@@ -70,7 +70,7 @@ func TestComputadorPessoas_UltimaVez(t *testing.T) {
 	ctx := context.Background()
 	e, _ := b.CriarEmpresa(ctx, "ACME Comércio Ltda")
 	_, hash := segredo.NovaChave()
-	c, err := b.LigarComputador(ctx, e.ID, "RECEPCAO-02", hash)
+	c, err := b.LigarComputador(ctx, e.ID, "RECEPCAO-02", hash, "computador")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,11 +141,11 @@ func TestTirarComputador(t *testing.T) {
 	_, h1 := segredo.NovaChave()
 	_, h2 := segredo.NovaChave()
 	_, h3 := segredo.NovaChave()
-	c1, _ := b.LigarComputador(ctx, acme.ID, "NOTE-ANA", h1)
-	if _, err := b.LigarComputador(ctx, acme.ID, "CASA-ANA", h2); err != nil {
+	c1, _ := b.LigarComputador(ctx, acme.ID, "NOTE-ANA", h1, "computador")
+	if _, err := b.LigarComputador(ctx, acme.ID, "CASA-ANA", h2, "computador"); err != nil {
 		t.Fatal(err)
 	}
-	daOutra, _ := b.LigarComputador(ctx, outra.ID, "PC-ABEL", h3)
+	daOutra, _ := b.LigarComputador(ctx, outra.ID, "PC-ABEL", h3, "computador")
 
 	if err := b.TirarComputador(ctx, acme.ID, c1.ID); err != nil {
 		t.Fatal(err)

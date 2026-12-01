@@ -16,7 +16,7 @@ import (
 func computadorTeste(t *testing.T, b *Banco, empresaID int64, nome string) Computador {
 	t.Helper()
 	_, hash := segredo.NovaChave()
-	c, err := b.LigarComputador(context.Background(), empresaID, nome, hash)
+	c, err := b.LigarComputador(context.Background(), empresaID, nome, hash, "computador")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,12 +296,12 @@ func TestPessoasDaEmpresa(t *testing.T) {
 	want := []PessoaComComputadores{
 		{Pessoa: alvaro, Computadores: []ComputadorVisto{}, UltimaVez: 0},
 		{Pessoa: ana, Computadores: []ComputadorVisto{
-			{ID: noteAna.ID, Nome: "NOTE-ANA", UltimaVez: minuto(1)},
-			{ID: recepcao.ID, Nome: "RECEPCAO-02", UltimaVez: minuto(2)},
+			{ID: noteAna.ID, Nome: "NOTE-ANA", UltimaVez: minuto(1), Tipo: "computador"},
+			{ID: recepcao.ID, Nome: "RECEPCAO-02", UltimaVez: minuto(2), Tipo: "computador"},
 		}, UltimaVez: minuto(2)},
 		{Pessoa: bia, Computadores: []ComputadorVisto{
-			{ID: fin.ID, Nome: "FIN-01", UltimaVez: minuto(4)},
-			{ID: recepcao.ID, Nome: "RECEPCAO-02", UltimaVez: minuto(3)},
+			{ID: fin.ID, Nome: "FIN-01", UltimaVez: minuto(4), Tipo: "computador"},
+			{ID: recepcao.ID, Nome: "RECEPCAO-02", UltimaVez: minuto(3), Tipo: "computador"},
 		}, UltimaVez: minuto(4)},
 	}
 	if len(lista) != len(want) {
@@ -499,5 +499,44 @@ func TestTirarPessoa(t *testing.T) {
 	}
 	if p, _ := b.PessoaPorID(ctx, outra.ID, abel.ID); p.Saiu {
 		t.Fatal("o Abel, da outra empresa, saiu")
+	}
+}
+
+func TestColegas_SoCelularFicaDeFora(t *testing.T) {
+	b := abrirTeste(t)
+	ctx := context.Background()
+	e, _ := b.CriarEmpresa(ctx, "ACME Comércio Ltda")
+	pc := computadorTeste(t, b, e.ID, "PC")
+	cel := celularTeste(t, b, e.ID, "CEL")
+	cel2 := celularTeste(t, b, e.ID, "CEL-2")
+	eu, _ := entrar(t, b, pc, "2000", "Eu")
+	entrar(t, b, cel, "2001", "So Celular")
+	entrar(t, b, cel, "2002", "Celular e PC")
+	entrar(t, b, pc, "2002", "Celular e PC")
+	entrar(t, b, pc, "2003", "So PC")
+	entrar(t, b, computadorTeste(t, b, e.ID, "PC-2"), "2004", "Sem aparelho ativo")
+	exec(t, b, `UPDATE computadores SET saiu_em = 1 WHERE nome = 'PC-2'`)
+	entrar(t, b, cel2, "2005", "Celular Tirado")
+	exec(t, b, `UPDATE computadores SET saiu_em = 1 WHERE id = ?`, cel2.ID)
+
+	nomes := func() []string {
+		lista, err := b.Colegas(ctx, e.ID, eu.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n []string
+		for _, p := range lista {
+			n = append(n, p.Nome)
+		}
+		return n
+	}
+	// Quem só tem celular ativo fica de fora; o celular tirado não conta; sem aparelho ativo vem.
+	if quer := []string{"Celular e PC", "Celular Tirado", "Sem aparelho ativo", "So PC"}; !slices.Equal(nomes(), quer) {
+		t.Fatalf("colegas = %v; queria %v", nomes(), quer)
+	}
+	// Se o computador dele sai, quem tinha celular e computador passa a só celular.
+	exec(t, b, `UPDATE computadores SET saiu_em = 1 WHERE id = ?`, pc.ID)
+	if quer := []string{"Celular Tirado", "Sem aparelho ativo", "So PC"}; !slices.Equal(nomes(), quer) {
+		t.Fatalf("colegas sem o PC = %v; queria %v", nomes(), quer)
 	}
 }

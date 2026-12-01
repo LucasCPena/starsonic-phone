@@ -3,10 +3,12 @@ package banco
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
 
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/expediente"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/regras"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/segredo"
 )
@@ -18,6 +20,34 @@ type Empresa struct {
 	Codigo   string
 	CriadaEm int64
 	Reunioes bool // a empresa tem as reuniões com link liberadas (LiberarReunioes)
+
+	Localizacao bool                   // a empresa liga a localização dos motoristas (LigarLocalizacao)
+	Expediente  *expediente.Expediente // o expediente da empresa; nil enquanto nunca foi gravado
+}
+
+// colunasEmpresa são as colunas da empresa, na ordem do Scan de lerEmpresa; prefixo é o alias da tabela.
+func colunasEmpresa(prefixo string) string {
+	return prefixo + `id, ` + prefixo + `nome, ` + prefixo + `codigo, ` + prefixo + `criada_em, ` +
+		prefixo + `reunioes, ` + prefixo + `localizacao, ` + prefixo + `expediente`
+}
+
+// destinosEmpresa são os destinos do Scan das colunasEmpresa; o expediente vem em texto, e o
+// fim() o põe na empresa.
+func destinosEmpresa(e *Empresa) (destinos []any, fim func() error) {
+	var texto sql.NullString
+	return []any{&e.ID, &e.Nome, &e.Codigo, &e.CriadaEm, &e.Reunioes, &e.Localizacao, &texto},
+		func() error {
+			e.Expediente = nil
+			if !texto.Valid {
+				return nil
+			}
+			var x expediente.Expediente
+			if err := json.Unmarshal([]byte(texto.String), &x); err != nil {
+				return fmt.Errorf("banco: expediente da empresa %d: %w", e.ID, err)
+			}
+			e.Expediente = &x
+			return nil
+		}
 }
 
 // ResumoEmpresa é a empresa na página de administração: as pessoas ativas e os bytes dos
@@ -69,25 +99,31 @@ func (b *Banco) CriarEmpresa(ctx context.Context, nome string) (Empresa, error) 
 // EmpresaPorCodigo acha a empresa pelo código (já no formato STAR-XXXX-XXXX).
 func (b *Banco) EmpresaPorCodigo(ctx context.Context, codigo string) (Empresa, error) {
 	var e Empresa
+	destinos, fim := destinosEmpresa(&e)
 	err := b.db.QueryRowContext(ctx,
-		`SELECT id, nome, codigo, criada_em, reunioes FROM empresas WHERE codigo = ?`, codigo).
-		Scan(&e.ID, &e.Nome, &e.Codigo, &e.CriadaEm, &e.Reunioes)
+		`SELECT `+colunasEmpresa("")+` FROM empresas WHERE codigo = ?`, codigo).Scan(destinos...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Empresa{}, ErrNaoEncontrado
 	}
-	return e, err
+	if err != nil {
+		return Empresa{}, err
+	}
+	return e, fim()
 }
 
 // EmpresaPorID acha a empresa pelo id. Sem ela, ErrNaoEncontrado.
 func (b *Banco) EmpresaPorID(ctx context.Context, id int64) (Empresa, error) {
 	var e Empresa
+	destinos, fim := destinosEmpresa(&e)
 	err := b.db.QueryRowContext(ctx,
-		`SELECT id, nome, codigo, criada_em, reunioes FROM empresas WHERE id = ?`, id).
-		Scan(&e.ID, &e.Nome, &e.Codigo, &e.CriadaEm, &e.Reunioes)
+		`SELECT `+colunasEmpresa("")+` FROM empresas WHERE id = ?`, id).Scan(destinos...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Empresa{}, ErrNaoEncontrado
 	}
-	return e, err
+	if err != nil {
+		return Empresa{}, err
+	}
+	return e, fim()
 }
 
 // TrocarCodigo dá à empresa um código novo; o antigo deixa de valer para ligar computadores.
@@ -141,7 +177,7 @@ func (b *Banco) ResumoDaEmpresa(ctx context.Context, id int64) (ResumoEmpresa, e
 // resumosEmpresas monta os resumos; id 0 não filtra.
 func (b *Banco) resumosEmpresas(ctx context.Context, id int64) ([]ResumoEmpresa, error) {
 	linhas, err := b.db.QueryContext(ctx,
-		`SELECT e.id, e.nome, e.codigo, e.criada_em, e.reunioes, COALESCE(p.n, 0), COALESCE(a.bytes, 0)
+		`SELECT `+colunasEmpresa("e.")+`, COALESCE(p.n, 0), COALESCE(a.bytes, 0)
 		   FROM empresas e
 		   LEFT JOIN (SELECT empresa_id, COUNT(*) AS n FROM pessoas
 		               WHERE saiu_em IS NULL AND (?1 = 0 OR empresa_id = ?1) GROUP BY empresa_id) p
@@ -157,7 +193,11 @@ func (b *Banco) resumosEmpresas(ctx context.Context, id int64) ([]ResumoEmpresa,
 	lista := []ResumoEmpresa{}
 	for linhas.Next() {
 		var r ResumoEmpresa
-		if err := linhas.Scan(&r.ID, &r.Nome, &r.Codigo, &r.CriadaEm, &r.Reunioes, &r.Pessoas, &r.Bytes); err != nil {
+		destinos, fim := destinosEmpresa(&r.Empresa)
+		if err := linhas.Scan(append(destinos, &r.Pessoas, &r.Bytes)...); err != nil {
+			return nil, err
+		}
+		if err := fim(); err != nil {
 			return nil, err
 		}
 		lista = append(lista, r)

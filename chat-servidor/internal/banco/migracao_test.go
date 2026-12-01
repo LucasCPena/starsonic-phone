@@ -11,7 +11,7 @@ import (
 )
 
 // TestMigrar_DaVersao1ComDados abre um chat.db da versão 1 (o esquema da 0001, com uma empresa, uma pessoa
-// e um computador) e confere que o Abrir o leva à versão 2 sem perder nada e sem liberar as reuniões.
+// e um computador) e confere que o Abrir o leva à versão 3 sem perder nada e sem liberar as reuniões.
 func TestMigrar_DaVersao1ComDados(t *testing.T) {
 	caminho := filepath.Join(t.TempDir(), "chat.db")
 	antigo, err := sql.Open("sqlite", "file:"+caminho+"?_pragma=foreign_keys(1)")
@@ -44,8 +44,8 @@ func TestMigrar_DaVersao1ComDados(t *testing.T) {
 	defer b.Fechar()
 
 	var v int
-	if err := b.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 2 {
-		t.Fatalf("user_version = %d, %v; queria 2", v, err)
+	if err := b.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 3 {
+		t.Fatalf("user_version = %d, %v; queria 3", v, err)
 	}
 	e, err := b.EmpresaPorCodigo(context.Background(), "STAR-AAAA-BBBB")
 	if err != nil {
@@ -56,6 +56,17 @@ func TestMigrar_DaVersao1ComDados(t *testing.T) {
 	}
 	if e.Reunioes {
 		t.Fatal("Empresa.Reunioes = true; queria false depois da migração")
+	}
+	if e.Localizacao || e.Expediente != nil {
+		t.Fatalf("a empresa velha veio com a localização: %+v", e)
+	}
+	c, err := b.ComputadorAtivo(context.Background(), 5)
+	if err != nil || c.Tipo != "computador" || c.MostraMapa {
+		t.Fatalf("o computador velho = %+v, %v; queria tipo computador e sem mapa", c, err)
+	}
+	manda, em, por, err := b.MarcasDaPessoa(context.Background(), 7, 3)
+	if err != nil || manda || em != 0 || por != "" {
+		t.Fatalf("as marcas da pessoa velha = %v, %d, %q, %v", manda, em, por, err)
 	}
 	p, err := b.PessoaPorID(context.Background(), 7, 3)
 	if err != nil || p.Nome != "Ana Souza" || p.Ramal != "2001" || p.Saiu {

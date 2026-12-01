@@ -57,7 +57,7 @@ func (s *servidor) ligarComputador(w http.ResponseWriter, r *http.Request) {
 	s.erradas.Devolver(end, 1)
 
 	chave, hash := segredo.NovaChave()
-	if _, err := s.banco.LigarComputador(r.Context(), emp.ID, nome, hash); err != nil {
+	if _, err := s.banco.LigarComputador(r.Context(), emp.ID, nome, hash, "computador"); err != nil {
 		erroServidor(w, err)
 		return
 	}
