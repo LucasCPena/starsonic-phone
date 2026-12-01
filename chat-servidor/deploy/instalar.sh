@@ -335,8 +335,8 @@ mudar_porta() {
 
 # mudar_video <nome do vídeo> <IP interno da VM de vídeo>: liga o repasse da verificação do certificado do vídeo, numa
 # instalação que já existe, sem baixar nada, e reinicia o serviço. Como o mudar_porta: um programa de antes da 0.2.0
-# não conhece o "certificadoDoVideo" e nada muda; um "origens" no config.json faz o comando recusar; e se o serviço não
-# ficar de pé, ou se o comando parar no meio, a configuração de antes volta. A porta fica como está.
+# não conhece o "certificadoDoVideo" e nada muda; um "origens" ou um "mapa" no config.json faz o comando recusar; e se
+# o serviço não ficar de pé, ou se o comando parar no meio, a configuração de antes volta. A porta fica como está.
 mudar_video() {
   local video=$1 video_ip=$2
   conferir_nome_do_video "$video"

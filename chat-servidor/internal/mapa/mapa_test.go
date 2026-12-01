@@ -704,3 +704,107 @@ func TestMapa_PausaNaoMostraACopiaDeOutraEmpresa(t *testing.T) {
 		t.Fatalf("a pausa chamou o servidor de fora")
 	}
 }
+
+func existeCopia(m *Mapa, empresa int64, x int) bool {
+	_, err := os.Stat(filepath.Join(m.pasta, fmt.Sprint(empresa), "4", fmt.Sprint(x), "0.png"))
+	return err == nil
+}
+
+func TestMapa_SemUsoPor30DiasSai(t *testing.T) {
+	rel := relogio()
+	f := novoFora(t, umPNG("max-age=5184000")) // 60 dias: a validade não é o assunto
+	m := novoMapa(t, f, rel, "", 0)
+	ctx := t.Context()
+	pedir := func(x int) {
+		t.Helper()
+		if _, err := m.Imagem(ctx, 1, 4, x, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pedir(0) // usada em t0
+	rel.Avancar(36 * time.Hour)
+	pedir(1)                                                   // usada em t0 + 1 dia e meio
+	rel.Avancar(30*24*time.Hour - 36*time.Hour + 24*time.Hour) // t0 + 31 dias
+	// A 0 está sem uso há 31 dias; a 1, há 29 dias e meio. O pedido de outra imagem faz a varredura.
+	pedir(2)
+	if existeCopia(m, 1, 0) {
+		t.Fatal("a cópia sem uso há 31 dias ficou no disco")
+	}
+	if !existeCopia(m, 1, 1) {
+		t.Fatal("a cópia usada há 29 dias e meio saiu")
+	}
+	if want := 2 * int64(len(pngDe(100, 7))); m.total() != want {
+		t.Fatalf("total = %d, queria %d (a que saiu não conta mais)", m.total(), want)
+	}
+	// Só uma varredura por dia: 13 horas depois a 1 passa dos 30 dias, mas a varredura ainda não volta.
+	rel.Avancar(13 * time.Hour)
+	pedir(3)
+	if !existeCopia(m, 1, 1) {
+		t.Fatal("houve uma varredura com menos de 24 horas da anterior")
+	}
+	rel.Avancar(12 * time.Hour) // 25 horas depois da varredura
+	pedir(4)
+	if existeCopia(m, 1, 1) {
+		t.Fatal("a cópia sem uso há mais de 30 dias ficou depois da varredura do dia")
+	}
+	if !existeCopia(m, 1, 2) || !existeCopia(m, 1, 3) || !existeCopia(m, 1, 4) {
+		t.Fatal("saiu uma cópia usada há pouco")
+	}
+}
+
+func TestMapa_SemUsoPor30DiasSaiNoNovo(t *testing.T) {
+	rel := relogio()
+	f := novoFora(t, umPNG("max-age=5184000"))
+	pasta := filepath.Join(t.TempDir(), "mapa")
+	m := novoMapa(t, f, rel, pasta, 0)
+	for x := range 2 {
+		if _, err := m.Imagem(t.Context(), 1, 4, x, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A 0 fica com o último uso de 31 dias atrás; a 1, de 29.
+	agora := rel.Agora()
+	vence := agora.Add(60 * 24 * time.Hour)
+	if err := os.Chtimes(m.caminho(chave{1, 4, 0, 0}), agora.Add(-31*24*time.Hour), vence); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(m.caminho(chave{1, 4, 1, 0}), agora.Add(-29*24*time.Hour), vence); err != nil {
+		t.Fatal(err)
+	}
+	m2 := novoMapa(t, f, rel, pasta, 0)
+	if existeCopia(m2, 1, 0) || !existeCopia(m2, 1, 1) {
+		t.Fatalf("ao abrir: 0=%v 1=%v", existeCopia(m2, 1, 0), existeCopia(m2, 1, 1))
+	}
+	if m2.total() != int64(len(pngDe(100, 7))) {
+		t.Fatalf("total = %d", m2.total())
+	}
+}
+
+func TestMapa_ApagarEmpresa(t *testing.T) {
+	rel := relogio()
+	f := novoFora(t, umPNG("max-age=864000"))
+	m := novoMapa(t, f, rel, "", 0)
+	for _, emp := range []int64{1, 2} {
+		for x := range 2 {
+			if _, err := m.Imagem(t.Context(), emp, 4, x, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	m.ApagarEmpresa(1)
+	if _, err := os.Stat(filepath.Join(m.pasta, "1")); err == nil {
+		t.Fatal("a pasta da empresa apagada ficou")
+	}
+	if !existeCopia(m, 2, 0) || !existeCopia(m, 2, 1) {
+		t.Fatal("a pasta de outra empresa foi mexida")
+	}
+	if want := 2 * int64(len(pngDe(100, 7))); m.total() != want {
+		t.Fatalf("total = %d, queria %d", m.total(), want)
+	}
+	// Sem cópia no índice, o pedido busca de novo (4 antes + 1 agora = 5 pedidos).
+	if _, err := m.Imagem(t.Context(), 1, 4, 0, 0); err != nil || f.pedidos.Load() != 5 {
+		t.Fatalf("a empresa apagada não buscou de novo: %v, %d pedidos", err, f.pedidos.Load())
+	}
+	var nulo *Mapa
+	nulo.ApagarEmpresa(1) // não derruba
+}

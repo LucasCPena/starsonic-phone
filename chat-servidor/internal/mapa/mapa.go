@@ -43,8 +43,12 @@ const (
 	pausaDepoisDeFalha = 30 * time.Second
 	validadeMinima     = 7 * 24 * time.Hour
 	validadeMaxima     = 30 * 24 * time.Hour
-	prefixoTemp        = ".tmp-"
-	assinaturaPNG      = "\x89PNG\r\n\x1a\n"
+	// semUsoMaximo é quanto uma cópia fica no disco sem nenhum PC a pedir: passado isso, ela sai, qualquer que seja a
+	// validade dela.
+	semUsoMaximo         = 30 * 24 * time.Hour
+	intervaloDaVarredura = 24 * time.Hour
+	prefixoTemp          = ".tmp-"
+	assinaturaPNG        = "\x89PNG\r\n\x1a\n"
 )
 
 var (
@@ -102,11 +106,12 @@ type Mapa struct {
 	cliente  *http.Client
 	rel      tempo.Relogio
 
-	mu       sync.Mutex
-	indice   map[chave]*entrada // as cópias no disco, lidas uma vez no Novo
-	soma     int64              // os bytes de todas as cópias
-	buscas   map[chave]*busca
-	pausaAte time.Time // até quando nenhuma busca vai ao servidor de fora
+	mu        sync.Mutex
+	indice    map[chave]*entrada // as cópias no disco, lidas uma vez no Novo
+	soma      int64              // os bytes de todas as cópias
+	buscas    map[chave]*busca
+	pausaAte  time.Time // até quando nenhuma busca vai ao servidor de fora
+	varridoEm time.Time // a última varredura das cópias sem uso
 }
 
 // ValidarEndereco confere o endereço das imagens: https://, com {z}, {x} e {y}.
@@ -158,6 +163,7 @@ func Novo(c Config) (*Mapa, error) {
 	if err := m.lerPasta(); err != nil {
 		return nil, fmt.Errorf("mapa: ler a pasta: %w", err)
 	}
+	m.varrerSemUso(m.rel.Agora())
 	return m, nil
 }
 
@@ -243,6 +249,7 @@ func (m *Mapa) Imagem(ctx context.Context, empresaID int64, z, x, y int) ([]byte
 	if m.teste {
 		return imagemDeTeste, nil
 	}
+	m.varrerSeHora()
 	k := chave{empresaID, z, x, y}
 	if dados, vencida, ok := m.daCopia(k); ok && !vencida {
 		return dados, nil
@@ -492,4 +499,48 @@ func maxAge(cc string) (int64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// ApagarEmpresa apaga as cópias de uma empresa: a pasta dela, as entradas do índice e os bytes da soma. Nil e o
+// modo de teste não têm nada a apagar.
+func (m *Mapa) ApagarEmpresa(empresaID int64) {
+	if m == nil || m.teste {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, e := range m.indice {
+		if k.empresa == empresaID {
+			m.soma -= e.tamanho
+			delete(m.indice, k)
+		}
+	}
+	os.RemoveAll(filepath.Join(m.pasta, strconv.FormatInt(empresaID, 10)))
+}
+
+// varrerSemUso apaga as cópias que nenhum PC pediu há mais de semUsoMaximo (do disco, do índice e da soma). Roda
+// uma vez no Novo e, depois, no máximo uma vez a cada intervaloDaVarredura, quando um pedido chega: nunca uma volta
+// pela pasta a cada pedido. Com m.mu travado.
+func (m *Mapa) varrerSemUso(agora time.Time) {
+	m.varridoEm = agora
+	for k, e := range m.indice {
+		if agora.Sub(e.uso) <= semUsoMaximo {
+			continue
+		}
+		if err := os.Remove(m.caminho(k)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			continue // não saiu do disco: continua contando
+		}
+		m.soma -= e.tamanho
+		delete(m.indice, k)
+	}
+}
+
+// varrerSeHora faz a varredura do dia, se já passou o intervalo da última.
+func (m *Mapa) varrerSeHora() {
+	agora := m.rel.Agora()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if agora.Sub(m.varridoEm) >= intervaloDaVarredura {
+		m.varrerSemUso(agora)
+	}
 }

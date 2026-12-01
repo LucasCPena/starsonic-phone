@@ -33,6 +33,7 @@ import (
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/eventos"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/limites"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/localizacao"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/mapa"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/regras"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/reunioes"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/tempo"
@@ -112,6 +113,8 @@ type Deps struct {
 	Base string
 	// Localizacao é o serviço da localização dos motoristas, o mesmo da API.
 	Localizacao *localizacao.Servico
+	// Mapa são as cópias das imagens do mapa, as mesmas da API: apagar uma empresa apaga as dela. Nil: nada a apagar.
+	Mapa *mapa.Mapa
 }
 
 type painel struct {
@@ -121,6 +124,7 @@ type painel struct {
 	avisos      *api.Avisador
 	gerente     *reunioes.Gerente
 	localizacao *localizacao.Servico // nil: sem a localização, as saídas não mexem nela
+	mapa        *mapa.Mapa           // nil: sem as cópias do mapa
 	base        string
 	entradas    *limites.Janela // as entradas, por endereço
 	teste       bool
@@ -142,7 +146,7 @@ func Novo(d Deps) http.Handler {
 		panic("admin.Novo: Deps.Gerente é obrigatório, e tem de ser o mesmo da API")
 	}
 	p := &painel{banco: d.Banco, hub: d.Hub, armazem: d.Armazem, avisos: api.NovoAvisador(d.Banco, d.Hub),
-		gerente: d.Gerente, base: d.Base, localizacao: d.Localizacao,
+		gerente: d.Gerente, base: d.Base, localizacao: d.Localizacao, mapa: d.Mapa,
 		entradas: limites.Nova(maxEntradas, periodoEntradas, d.Banco.Relogio()),
 		teste:    d.Teste, telas: map[string]*template.Template{}}
 	for _, nome := range []string{"entrar", "empresas", "nova", "empresa", "apagar", "reunioes", "erro"} {
@@ -571,6 +575,7 @@ func (p *painel) apagarEmpresa(w http.ResponseWriter, r *http.Request, s sessao)
 	if p.localizacao != nil {
 		p.localizacao.Memoria().ApagarEmpresa(e.ID) // sem aviso: os computadores dela já receberam o fora
 	}
+	p.mapa.ApagarEmpresa(e.ID) // nil-safe: as cópias das imagens dela saem do disco
 	falhas := 0
 	for _, id := range arquivos {
 		if err := p.armazem.Apagar(id); err != nil {

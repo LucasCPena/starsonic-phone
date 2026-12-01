@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/apitest"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/localizacao"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/mapa"
 )
 
 type eventoMapa struct {
@@ -107,5 +110,36 @@ func TestSaidas_TirarPessoaEComputador(t *testing.T) {
 	}
 	if _, ok := mem.Dado(outra.ID, 777); !ok {
 		t.Fatal("apagar a empresa apagou a memória de outra")
+	}
+}
+
+// Apagar a empresa apaga as cópias das imagens do mapa dela, e só as dela.
+func TestSaidas_ApagarEmpresaApagaAsCopiasDoMapa(t *testing.T) {
+	pasta := filepath.Join(t.TempDir(), "mapa")
+	m, err := mapa.Novo(mapa.Config{Pasta: pasta, Versao: "9.9.9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := novoPainelCom(t, apitest.ComMapa(m))
+	n := p.logado(t)
+	e := p.a.Empresa("ACME Comércio Ltda")
+	outra := p.a.Empresa("Outra Ltda")
+	copia := func(emp int64) string { return filepath.Join(pasta, fmt.Sprint(emp), "4", "1") }
+	for _, emp := range []int64{e.ID, outra.ID} {
+		if err := os.MkdirAll(copia(emp), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(copia(emp), "2.png"), []byte("\x89PNG\r\n\x1a\nx"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pagina := fmt.Sprintf("/admin/empresas/%d", e.ID)
+	resp, _ := n.acao(pagina+"/apagar", url.Values{"nome": {"ACME Comércio Ltda"}})
+	esperarIr(t, resp, "/admin/")
+	if _, err := os.Stat(filepath.Join(pasta, fmt.Sprint(e.ID))); err == nil {
+		t.Fatal("a pasta das imagens da empresa apagada ficou")
+	}
+	if _, err := os.Stat(copia(outra.ID)); err != nil {
+		t.Fatalf("apagar a empresa mexeu nas imagens de outra: %v", err)
 	}
 }

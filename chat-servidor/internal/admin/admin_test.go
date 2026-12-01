@@ -39,11 +39,14 @@ type painel struct {
 // teste põe o valor no RemoteAddr antes de a página ver o pedido.
 const cabecalhoEndereco = "X-Teste-Endereco"
 
-func novoPainel(t *testing.T) *painel {
+func novoPainel(t *testing.T) *painel { return novoPainelCom(t) }
+
+// novoPainelCom é o novoPainel com opções do ambiente da API (o mapa, por exemplo), as mesmas da página.
+func novoPainelCom(t *testing.T, opcoes ...apitest.Opcao) *painel {
 	t.Helper()
-	a := apitest.Novo(t)
+	a := apitest.Novo(t, opcoes...)
 	h := admin.Novo(admin.Deps{Banco: a.Banco, Hub: a.Hub, Armazem: a.Armazem, Teste: true, Gerente: a.Gerente, Base: a.Base,
-		Localizacao: a.Localizacao})
+		Localizacao: a.Localizacao, Mapa: a.Mapa})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if e := r.Header.Get(cabecalhoEndereco); e != "" {
 			r.RemoteAddr = e

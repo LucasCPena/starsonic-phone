@@ -1,13 +1,20 @@
 package api_test
 
 import (
+	"database/sql"
+	"fmt"
+	"io"
+	"math"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/apitest"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/localizacao"
+
+	_ "modernc.org/sqlite"
 )
 
 const (
@@ -536,5 +543,108 @@ func TestPosicao_ForaDoExpedienteNaHoraDaPosicao(t *testing.T) {
 	a.Relogio.Definir(seg(8, 0, 30))
 	if st := a.Pedir(chave, "PUT", rotaPosicao, map[string]any{"semLocalizacao": true}).StatusCode; st != 204 {
 		t.Fatalf("semLocalizacao 08:00:30: %d", st)
+	}
+}
+
+// Os números de uma posição nunca chegam ao banco (e, portanto, à cópia de segurança, que é uma cópia dele), aos
+// registros do servidor nem ao corpo de uma resposta de erro.
+func TestPosicao_NuncaNoBancoNemNosRegistros(t *testing.T) {
+	a, e, chave, _, pessoa := motoristaDoCelular(t)
+	log := capturarLog(t) // depois do apitest.Novo, que silencia o log
+	const lat, lon, precisao = -23.5505123, -46.6333456, 12.345
+	textos := []string{"23.5505", "46.6333", "12.345"}
+	posicao := map[string]any{"lat": lat, "lon": lon, "precisao": precisao, "idadeMs": 2000}
+
+	if st := a.Pedir(chave, "PUT", rotaPosicao, posicao).StatusCode; st != http.StatusNoContent {
+		t.Fatalf("a posição: status %d", st)
+	}
+	// Para o teste não passar à toa: a posição está mesmo na memória.
+	if d, ok := a.Localizacao.Memoria().Dado(e.ID, pessoa); !ok || d.Posicao == nil || d.Posicao.Lat != lat {
+		t.Fatalf("a memória não guardou a posição: %+v", d)
+	}
+	// Uma recusada: fora do expediente. O corpo do erro não leva os números.
+	a.Relogio.Definir(qua(20, 0, 0))
+	resp := a.Pedir(chave, "PUT", rotaPosicao, posicao)
+	corpo, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(corpo), "foraDoExpediente") {
+		t.Fatalf("a recusada: status %d, corpo %s", resp.StatusCode, corpo)
+	}
+	for _, s := range textos {
+		if strings.Contains(string(corpo), s) {
+			t.Fatalf("o corpo do erro tem %s: %s", s, corpo)
+		}
+	}
+
+	// Os registros: nenhuma linha, em nível nenhum, tem os números.
+	for _, linha := range log.todas() {
+		for _, s := range textos {
+			if strings.Contains(linha, s) {
+				t.Fatalf("o registro tem %s: %s", s, linha)
+			}
+		}
+	}
+
+	// O banco: nenhuma coluna de nenhuma tabela é um desses números, como número ou como texto.
+	db, err := sql.Open("sqlite", "file:"+a.Caminho+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tabelas, err := db.Query(`SELECT name FROM sqlite_master WHERE type = 'table'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nomes []string
+	for tabelas.Next() {
+		var n string
+		if err := tabelas.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		nomes = append(nomes, n)
+	}
+	tabelas.Close()
+	if len(nomes) == 0 {
+		t.Fatal("o banco não tem tabelas")
+	}
+	for _, n := range nomes {
+		linhas, err := db.Query(fmt.Sprintf(`SELECT * FROM "%s"`, n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cols, _ := linhas.Columns()
+		for linhas.Next() {
+			vals := make([]any, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			if err := linhas.Scan(ptrs...); err != nil {
+				t.Fatal(err)
+			}
+			for i, v := range vals {
+				switch x := v.(type) {
+				case float64:
+					for _, n2 := range []float64{lat, lon, precisao} {
+						if math.Abs(x-n2) < 1e-9 {
+							t.Fatalf("%s.%s tem o número %v", n, cols[i], x)
+						}
+					}
+				case string:
+					for _, s := range textos {
+						if strings.Contains(x, s) {
+							t.Fatalf("%s.%s tem %s: %q", n, cols[i], s, x)
+						}
+					}
+				case []byte:
+					for _, s := range textos {
+						if strings.Contains(string(x), s) {
+							t.Fatalf("%s.%s tem %s", n, cols[i], s)
+						}
+					}
+				}
+			}
+		}
+		linhas.Close()
 	}
 }
