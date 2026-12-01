@@ -624,7 +624,7 @@ O `Online` e o `Sem registro` dependem do app do Windows: é a versão do app se
 - Cada pessoa é um ramal. O estado dela vem dos computadores em que ela está agora: com dois computadores, um aberto e registrado e outro fechado, ela aparece `Online`.
 - Um computador que duas pessoas usam conta só para quem está nele agora. Na linha da outra pessoa, ele aparece com o anel cinza.
 - Uma pessoa sem computador nenhum no chat (todos foram tirados) aparece `Offline`, com `sem computador no chat`.
-- O celular e os aparelhos de mesa não aparecem: a página só vê os PCs com o app do Windows ligado ao chat.
+- O celular e os aparelhos de mesa não entram no estado do ramal: a página só conta os PCs com o app do Windows ligado ao chat. Na página da empresa, o celular aparece como um desenho entre os aparelhos da pessoa (passo 14), mas não muda o estado dela. Uma pessoa que só tem o celular fica no estado de quem não tem computador no chat (`Offline`, com `sem computador no chat`).
 - A página mostra o que o app diz. O chat não fala com a central: se o app travar, ele pode continuar dizendo que o ramal está registrado.
 - Um ramal que registra e cai de novo o tempo todo não chega a ficar 1 minuto sem registrar, e por isso não aparece em vermelho: ele fica trocando entre `Online` e `No chat`.
 - O tempo do `Online` e do `Sem registro` é contado pelo app, e recomeça quando o app é aberto de novo. Um ramal registrado há dias aparece `há menos de 1 min` logo depois de a pessoa fechar e abrir o app.
@@ -639,3 +639,63 @@ O `Online` e o `Sem registro` dependem do app do Windows: é a versão do app se
 - A sessão da administração dura 12 horas. Quando ela vence, a página volta sozinha para a entrada: entre de novo. Com várias abas abertas, todas voltam para a entrada, e você pode entrar por qualquer uma delas. Nas outras, é só recarregar a página.
 - Se a página não consegue buscar os dados (a sua internet caiu, ou o chat está fora do ar), ela avisa numa faixa presa embaixo da janela, por exemplo: `Sem atualizar desde as 14:32. A página tenta de novo sozinha.` A faixa continua à vista quando você rola a página, e some na primeira busca que der certo.
 - A página espera, sem trocar nada, em dois casos: enquanto você anda por ela com o teclado (com o foco num botão ou num link), para não tirar você do lugar; e enquanto o ponteiro do mouse está em cima de um `Tirar do chat` ou do `×` de um computador, para as linhas não mudarem de lugar bem na hora do clique. Se a espera passar de uma atualização, o aviso é: `Sem atualizar desde as 14:32: a página espera você sair do campo ou do botão em que está.` Tire o ponteiro de cima do botão, ou clique fora, e ela volta a se atualizar em até 30 segundos.
+
+## 14. A localização do motorista
+
+A partir do chat `0.3.0`, uma empresa pode ligar a localização: o celular Android das pessoas que a empresa marcar manda onde elas estão, só no expediente, e os PCs que a empresa marcar mostram os motoristas num mapa. Está desligada por padrão: com ela desligada, nada muda para ninguém. O protocolo está na seção 13 do `docs/chat-protocolo.md`, e a nota de privacidade, em `docs/privacidade-localizacao.md`. Antes de ligar a localização de uma empresa, confira com o jurídico da Starsonic o contrato com ela: é a empresa quem decide quem é localizado e avisa os motoristas.
+
+**A ordem de instalar: o chat `0.3.0` antes dos apps novos.** Os apps que mandam a posição (o do Android) e os que mostram o mapa (o do Windows) falam com rotas que só o chat `0.3.0` tem. Atualize o chat aqui (passo 7), num horário sem reuniões, e só depois instale os apps novos. O contrário não custa nada: um chat novo com os apps de antes funciona como sempre, com uma mudança só, que vale para todas as empresas: a lista de pessoas do chat (e a de convidados de uma reunião na hora) deixa de ter quem só tem um celular, sem computador.
+
+**Ligar a localização de uma empresa.** Tudo se faz na página da empresa, na administração (`https://<endereço>/admin/`, `Abrir` na lista das empresas). O cartão `LOCALIZAÇÃO` tem o selo `LIGADA` ou `DESLIGADA`.
+
+1. **Ligue:** clique em `Ligar a localização`. Na primeira vez, o expediente vem de segunda a sexta, das 08:00 às 18:00, no fuso de Brasília.
+2. **O expediente.** Marque os dias e escreva o início e o fim de cada um (`08:00`, por exemplo), escolha o fuso da empresa (Brasília, Fernando de Noronha, Manaus ou Rio Branco) e clique em `Guardar o expediente`. Um horário que termina antes de começar vai até o dia seguinte (`22:00` às `06:00`, para o turno da noite). Um horário que não vale (fora do formato `HH:MM`, ou com o início igual ao fim) mostra `Expediente inválido` e não muda nada. **Quem decide se é expediente agora é o servidor, pelo relógio dele:** fora do expediente, o servidor não aceita posição de celular nenhum, e as que tinha somem.
+3. **A marca `Manda a localização`,** na coluna `LOCALIZAÇÃO` da lista de pessoas (aparece com a localização ligada; marque e clique em `Guardar`, se a marca não guardar sozinha): só o celular de quem está marcado manda a posição. Ninguém vem marcado.
+4. **A marca `Mostra o mapa`,** em cada computador da pessoa: só os PCs marcados veem os motoristas e o mapa. Um computador novo nunca vem marcado, e o celular não tem essa marca. Isso vale para o computador, seja quem for a pessoa que está nele. Um PC que o técnico não marcou não vê o mapa nem com o ramal do gerente.
+5. **A pausa.** O gerente pausa um motorista no mapa do PC (para folgas e férias): a posição dele some, e o celular não manda mais nada até a pausa sair. Na página da empresa, a linha da pessoa diz `pausada pelo gerente`.
+6. **Desligue** com `Desligar a localização`: as posições somem na hora.
+
+**O que a página da empresa mostra.** Ela nunca mostra onde uma pessoa está. Na linha de cada pessoa marcada, só há uma destas linhas:
+
+- `posição há <tempo>` (por exemplo, `posição há 2 min`): a última posição chegou há esse tempo;
+- `pausada pelo gerente`;
+- `sem posição`: nenhuma posição chegou, o celular está sem localização, ou é fora do expediente (fora dele, a página sempre diz `sem posição`).
+
+O celular aparece como um desenho entre os aparelhos da pessoa. **O estado do ramal vem só dos PCs** (passo 13): o celular e os aparelhos de mesa não entram nele, e uma pessoa que só tem um celular fica no estado de quem não tem computador no chat.
+
+**O mapa vem de fora, e o servidor o repassa.** O mapa é feito de pequenas imagens, que o chat busca no OpenStreetMap, em `https://tile.openstreetmap.org/{z}/{x}/{y}.png`, e entrega aos PCs marcados. Os PCs e os celulares nunca falam com o OpenStreetMap: só o chat fala.
+
+1. **Libere a saída da VM do chat para `tile.openstreetmap.org`, na porta 443.** Se um firewall ou o roteador limita o que a VM acessa na internet, libere esse nome. Sem isso, o mapa fica sem imagens (a rota do mapa responde `503 mapa`), e o resto da localização funciona.
+2. **O crédito.** O mapa sempre mostra o crédito `© OpenStreetMap`, e isso não se desliga.
+3. **Se o OpenStreetMap bloquear o servidor** (ele pode recusar os pedidos do servidor, e então o mapa fica sem imagens), use outro servidor de imagens, escrevendo a chave `"mapa"` no `/etc/starsonic-chat/config.json`, à mão:
+
+```
+"mapa": {"endereco": "https://<servidor de imagens>/{z}/{x}/{y}.png", "credito": "<o crédito que o servidor de imagens pede>"}
+```
+
+   - O `endereco` tem de começar com `https://` e ter `{z}`, `{x}` e `{y}`.
+   - O `credito` não pode ficar vazio.
+   - Uma chave que não existe dentro do `"mapa"` faz o chat recusar o arquivo e não subir. Faltando o `endereco` ou o `credito`, vale o do OpenStreetMap, e o `"mapa"` pode faltar inteiro.
+   - Reinicie o chat depois (`sudo systemctl restart starsonic-chat`) e confira com o passo 4 que ele subiu.
+   - **Atenção ao `instalar.sh`.** Os comandos `porta` e `video` (passos 1 e 9) gravam o `config.json` de novo, só com o endereço, os dados, a porta e o `certificadoDoVideo`. Um arquivo com mais de uma linha é recusado por eles, com a frase de que foi mudado à mão e que a troca é à mão; um `"mapa"` posto na linha única seria perdido sem aviso. Depois de rodar um dos dois, confira o `config.json` e ponha o `"mapa"` de volta.
+
+**As imagens que o servidor guarda.** Para não buscar a mesma imagem toda hora, o chat guarda uma cópia em disco, em `<dados>/mapa` (por padrão, `/var/lib/starsonic-chat/mapa`), com uma pasta para cada empresa.
+
+- **Fica fora da cópia de segurança** (passo 5): ela leva só as cópias do banco e os arquivos.
+- **Quanto tempo:** cada imagem fica de 7 a 30 dias, seguindo o que o servidor de imagens manda.
+- **Quanto espaço:** até 1 GiB no total. Passou disso, as imagens menos usadas saem primeiro.
+- **Quando busca:** só quando um PC marcado pede a imagem. O servidor nunca busca antes.
+- **Quando falha:** depois de uma busca que falhou, o servidor não busca nada por 30 segundos. Nesse tempo, as imagens que ele ainda não tem respondem `503 mapa`, e o mapa mostra o fundo sem elas.
+- Se quiser apagar tudo, apague a pasta `<dados>/mapa` com o chat parado; ele a cria de novo.
+
+**As posições ficam só na memória.** O chat guarda a última posição de cada pessoa na memória do programa, e em lugar nenhum mais: não vão para o banco, nem para a cópia de segurança, nem para os registros do passo 10, nem para as mensagens de erro, nem para a página de administração. Elas somem no fim do expediente, na pausa, quando a marca é tirada, quando a pessoa ou o celular sai do chat, quando o celular passa para outra conta, quando a empresa desliga a localização ou é apagada, e quando o serviço reinicia. Depois de um reinício (uma atualização, por exemplo), o mapa fica sem posições por até 2 minutos, e os celulares mandam de novo sozinhos.
+
+**O limite.** Cada celular manda até 10 posições por minuto (o celular manda uma a cada minuto ou dois), e cada PC pede até 1.200 imagens do mapa por minuto. Passando disso, o chat responde que há pedidos demais, e o app espera e tenta de novo.
+
+**Se algo não funciona:**
+
+- **O mapa abre, mas sem imagens:** quase sempre é a saída da VM para o `tile.openstreetmap.org` (item 1). Veja os registros do passo 10: uma busca que falhou aparece ali, sem nenhuma posição e sem o pedido.
+- **O PC não vê o mapa:** confira na administração se a localização da empresa está `LIGADA` e se o computador tem a marca `Mostra o mapa`.
+- **O motorista não aparece:** confira se está marcado `Manda a localização`, se não está `pausada pelo gerente`, se é expediente agora (no fuso certo) e se o celular tem a permissão de localização no Android.
+
+O que conferir depois, na administração, está na seção 33 do roteiro de teste (`docs/teste-manual.md`).

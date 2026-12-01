@@ -41,6 +41,11 @@ Um erro vem com o status HTTP e um corpo `{"erro": "<código>"}`, às vezes com 
 | 409 | `jaRespondido` | O pedido para entrar já foi respondido, retirado ou venceu. |
 | 409 | `foraDaReuniao` | A pessoa não está na reunião. |
 | 409 | `muitasReunioes` | A pessoa já tem 100 reuniões marcadas que ainda valem. |
+| 403 | `semMapa` | O computador não pode ver o mapa dos motoristas: a localização da empresa está desligada, o aparelho não é um computador, ou ele não tem a marca "Mostra o mapa" (seção 13). |
+| 409 | `desligada` | A empresa está com a localização desligada (seção 13). |
+| 409 | `naoManda` | A pessoa da vez no celular não tem a marca "Manda a localização" (seção 13). |
+| 409 | `pausada` | O gerente pausou a pessoa da vez no celular (seção 13). |
+| 409 | `foraDoExpediente` | A posição chegou, ou foi tirada, fora do expediente da empresa (seção 13). |
 | 409 | `semLigacao` | O computador não está com o canal dos eventos (seção 7) aberto agora. Só no `PUT /api/v1/computadores/eu/ramal`. |
 | 410 | `expirado` | O arquivo passou de 365 dias e saiu do servidor. |
 | 413 | `grande` | O arquivo passa de 25 MB, a miniatura passa de 200 KiB, ou o JSON passa de 64 KiB. |
@@ -48,6 +53,7 @@ Um erro vem com o status HTTP e um corpo `{"erro": "<código>"}`, às vezes com 
 | 429 | `limite` | Pedidos, mensagens ou arquivos demais deste computador. Vem com `"esperarSegundos": <n>`. |
 | 500 | `servidor` | Um erro do servidor. O pedido pode ser tentado de novo. |
 | 503 | `servidorVideo` | O servidor de vídeo não foi configurado ou não respondeu. O app e a página mostram "O servidor de reuniões não respondeu". |
+| 503 | `mapa` | O servidor do chat não conseguiu a imagem do mapa (seção 13). |
 
 ## 3. As regras dos campos
 - **O código da empresa:**
@@ -658,3 +664,119 @@ https://<endereço do chat>/r/<código>#p=<passe>
 
 - **Uma reunião "acontecendo"** tem ao menos uma pessoa com a câmera nela. Uma "começando" tem a senha de um colega emitida e ainda não usada. As duas contam no limite de reuniões ao mesmo tempo.
 - **As pessoas de uma reunião** são as que estão nela, mais as senhas de pessoa emitidas e ainda não usadas.
+
+## 13. A localização
+A partir do chat `0.3.0`, uma empresa pode ligar a localização (`docs/chat-servidor.md`, passo 14). O celular das pessoas marcadas manda onde elas estão, só no expediente, e os computadores marcados com "Mostra o mapa" veem os motoristas e as imagens do mapa. A posição fica só na memória do servidor: nunca vai ao banco, à cópia de segurança, aos registros nem às mensagens de erro. Com a localização desligada (o padrão), toda rota de antes responde igual.
+
+**Os objetos.** Os instantes (`em`, `muda` e `pausa.em`) são em milissegundos desde 1970, UTC.
+```json
+// Expediente: o índice de "dias" é o dia da semana, e o 0 é o domingo
+{"fuso": "America/Sao_Paulo", "dias": [null, {"inicio": "08:00", "fim": "18:00"}, …(7 itens)…]}
+
+// Motorista
+{"pessoa": <Pessoa>,                                     // {id, ramal, nome, saiu}
+ "posicao": {"lat": -23.55, "lon": -46.63, "precisao": 12, "em": 1793790000000} ou null,
+ "semLocalizacao": false,                                // o celular disse que está sem localização
+ "pausa": {"por": "Ana Souza", "em": 1793790000000} ou null}
+```
+- Uma pessoa pausada vem sempre com `posicao` `null` e `semLocalizacao` falso.
+- `precisao` é em metros. `pausa.por` é o nome da pessoa da vez no PC que pausou; sem pessoa nesse PC, ou se ela não existe mais ou saiu do chat, é o nome do computador.
+- Os fusos aceitos são `America/Noronha`, `America/Sao_Paulo` (o padrão), `America/Manaus` e `America/Rio_Branco`. O expediente da primeira vez que a empresa liga a localização é de segunda a sexta, das 08:00 às 18:00. **Quem diz se é expediente agora é o servidor, pelo relógio dele**, no fuso da empresa.
+
+**O celular.** O `POST /api/v1/computadores` ganha o campo `tipo`: `computador` (o padrão, também sem o campo ou com `null`) ou `celular`. Qualquer outro valor responde `400 invalido`, com `"campo": "tipo"`. O celular nunca ganha a marca "Mostra o mapa".
+
+**As operações.** Todas levam a chave do computador (seção 1) e contam nos 600 pedidos por minuto (seção 8). A empresa vem sempre da chave: um id de outra empresa responde igual a um que não existe.
+
+| Operação | O que faz |
+|---|---|
+| `GET /api/v1/localizacao` | As escolhas da empresa e o estado do aparelho. Precisa da chave, mas não de pessoa. |
+| `PUT /api/v1/localizacao/posicao` | O celular manda a posição, ou diz que está sem localização. |
+| `GET /api/v1/localizacao/motoristas` | A lista dos motoristas, para o mapa. |
+| `POST /api/v1/localizacao/motoristas/{id}/pausa` | Pausa um motorista. |
+| `DELETE /api/v1/localizacao/motoristas/{id}/pausa` | Tira a pausa. |
+| `GET /api/v1/mapa/{z}/{x}/{y}.png` | Uma imagem do mapa. |
+
+**`GET /api/v1/localizacao`** responde `200`:
+```json
+{"ligada": true, "expediente": <Expediente>, "dentro": true, "muda": 1793790000000,
+ "manda": true, "pausada": false, "mostraMapa": false, "creditoMapa": "© OpenStreetMap"}
+```
+- `manda` e `pausada` são da pessoa da vez neste aparelho; sem pessoa, os dois são falsos.
+- `dentro` diz se é expediente agora, e `muda` é o instante em que isso muda (o fim do expediente, ou o começo do próximo), ou `null`.
+- Com a localização desligada, `expediente` é `null`, `dentro` é falso e `muda` é `null`.
+- `creditoMapa` é o texto que o mapa tem de mostrar sempre: vem da chave `"mapa"` do servidor (passo 14 do guia).
+
+**`PUT /api/v1/localizacao/posicao`.** Só o celular manda.
+
+- **O corpo:** `{"lat": -23.55, "lon": -46.63, "precisao": 12, "idadeMs": 3000}` ou `{"semLocalizacao": true}`. Com `semLocalizacao` verdadeiro, o servidor ignora os outros campos, até os que não valem.
+- **Os limites dos campos:**
+  - `lat`, de -90 a 90;
+  - `lon`, de -180 a 180;
+  - `precisao`, de 0 a 100.000 metros;
+  - `idadeMs`, de 0 a 600.000 (10 minutos): há quanto tempo o celular tirou a posição.
+- **O servidor guarda `em = chegada − idadeMs`,** e por isso o relógio do celular não importa.
+- **Os erros, nesta ordem:**
+  1. `401 chave`;
+  2. `429 limite`: 10 posições por minuto por aparelho, além dos 600;
+  3. `409 pessoa`: ninguém entrou neste aparelho, ou a pessoa saiu do chat;
+  4. `403 proibido`: o aparelho não é um celular;
+  5. `400 invalido`, com o `campo` (`lat`, `lon`, `precisao` ou `idadeMs`): faltou ou está fora do limite;
+  6. `409 desligada`;
+  7. `409 naoManda`;
+  8. `409 pausada`;
+  9. `409 foraDoExpediente`: o pedido chegou fora do expediente, ou a posição foi tirada fora dele (`chegada − idadeMs`).
+- **Se deu certo,** responde `204`. O servidor guarda só a última posição de cada pessoa, e só na memória.
+
+**`GET /api/v1/localizacao/motoristas`.** Só o computador marcado com "Mostra o mapa", numa empresa com a localização ligada; a pessoa da vez no PC não importa. Senão, `403 semMapa`. Responde `200` com `Cache-Control: no-store`:
+```json
+{"motoristas": [<Motorista>…], "dentro": true, "muda": 1793790000000, "expediente": <Expediente>}
+```
+- `motoristas` nunca é `null`: sem ninguém, é `[]`. Cada pessoa marcada da empresa aparece, com `posicao`, `semLocalizacao` ou `pausa`; fora do expediente, a `posicao` é `null`.
+- Só conta nos 600 por minuto.
+
+**`POST` e `DELETE /api/v1/localizacao/motoristas/{id}/pausa`.** Quem pode é o mesmo computador do mapa.
+
+- **Os erros, nesta ordem:**
+  1. `401 chave`;
+  2. `429 limite`;
+  3. `403 semMapa`;
+  4. `404 naoEncontrado`: o `id` não é um inteiro positivo, ou é de uma pessoa sem a marca "Manda a localização", que saiu do chat, de outra empresa ou que não existe.
+- **Se deu certo,** responde `204`.
+- **O `POST`** apaga a posição da pessoa e avisa os mapas. O **`DELETE`** só avisa os mapas: a posição volta quando o celular mandar a seguinte.
+
+**`GET /api/v1/mapa/{z}/{x}/{y}.png`.** A imagem do mapa, com `z` de 0 a 19 e `x` e `y` de 0 a 2^z − 1.
+
+- **Os erros, nesta ordem:**
+  1. `401 chave`;
+  2. `429 limite`: 1.200 imagens por minuto por aparelho, numa janela só delas, **fora** dos 600;
+  3. `403 semMapa`, como acima;
+  4. `400 invalido`: uma coordenada que não é um inteiro escrito como o servidor o escreve (só dígitos, sem zero à esquerda), ou que está fora do mapa;
+  5. `503 mapa`: o servidor não conseguiu a imagem.
+- **Se deu certo,** responde `200` com `Content-Type: image/png` e `Cache-Control: private, max-age=86400`.
+- O servidor só busca uma imagem quando um computador marcado a pede, guarda uma cópia por empresa e, depois de uma busca que falhou, não busca nada por 30 segundos (passo 14 do guia). Nada do pedido (o `z`, o `x`, o `y`) vai aos registros.
+
+**Os eventos** (seção 7) vão só aos computadores da empresa marcados com "Mostra o mapa":
+```json
+{"tipo": "motorista", "motorista": <Motorista>}   // a posição, o estado ou a pausa de uma pessoa mudou
+{"tipo": "motoristaSaiu", "pessoa": 12}            // a pessoa não está mais no mapa (saiu do chat, ou perdeu a marca)
+{"tipo": "localizacao"}                            // algo mudou (a localização, o expediente, uma marca, a troca de dentro e fora do expediente): leia a lista de novo
+```
+- O `{"tipo": "localizacao"}` também vai ao computador que acabou de perder a marca "Mostra o mapa".
+
+**O que mudou em rotas de antes**, para a empresa que usa a localização:
+- O `POST /api/v1/pessoas/eu` num celular que troca de pessoa apaga o que ele mandou da pessoa de antes, e avisa os mapas.
+- O `DELETE /api/v1/computadores/eu` apaga o que o aparelho mandou, e avisa os mapas.
+- O `GET /api/v1/pessoas` deixa de fora quem só tem celular (um celular ativo e nenhum computador ativo), e a lista de convidados do `POST /api/v1/reunioes/agora` também. Esta é a única mudança que vale para todas as empresas, mesmo com a localização desligada.
+
+**Os limites da localização**
+
+| O quê | Quanto |
+|---|---|
+| Posições por celular | 10 por minuto, além dos 600 |
+| Imagens do mapa por computador | 1.200 por minuto, numa janela só delas, fora dos 600 |
+| `lat` | de -90 a 90 |
+| `lon` | de -180 a 180 |
+| `precisao` | de 0 a 100.000 metros |
+| `idadeMs` | de 0 a 600.000 (10 minutos) |
+| Posição de uma pessoa | só a última, só na memória do servidor |
+| `z` do mapa | de 0 a 19 |
