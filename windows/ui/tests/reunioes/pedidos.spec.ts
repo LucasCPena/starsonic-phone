@@ -414,6 +414,9 @@ test('a troca de conta esquece a reunião do navegador: os eventos dela só vale
   expect(await dosPedidos(page)).toEqual(dizem(mostrando(MARIA, PLANEJAMENTO), SEM_PEDIDO));
   // De volta à Recepção, a reunião volta como a de um app reaberto: o pedido está no aviso de novo.
   await trocarPara(/Recepção/, 'Recepção · 2001');
+  // O app já leu a lista da Recepção (a linha da reunião está na tela): o assunto do pedido vem dela, e um evento que
+  // chegasse antes a adotaria sem o assunto.
+  await expect(page.locator('.reun-assunto', { hasText: PLANEJAMENTO })).toBeVisible();
   await expect(async () => eventos.mandar(comOsPedidos(codigo, MARIA))).toPass();
   await expect
     .poll(() => dosPedidos(page))
