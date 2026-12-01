@@ -663,6 +663,8 @@ A partir do chat `0.3.0`, uma empresa pode ligar a localização: o celular Andr
 5. **A pausa.** O gerente pausa um motorista no mapa do PC (para folgas e férias): a posição dele some, e o celular não manda mais nada até a pausa sair. Na página da empresa, a linha da pessoa diz `pausada pelo gerente`.
 6. **Desligue** com `Desligar a localização`: as posições somem na hora.
 
+**Depois de ligar os celulares, troque o código da empresa.** Quem tem o código liga um aparelho no chat e entra com qualquer ramal, também com o de um motorista, e um celular que entra assim manda a posição como se fosse ele. Por isso, depois que os celulares dos motoristas estiverem ligados, clique em `Trocar o código`, no cartão `CÓDIGO DE ENTRADA` da página da empresa (ninguém sai do chat: o código novo vale para os próximos aparelhos), e confira os celulares de cada pessoa na coluna `APARELHOS`: um que você não reconhece sai com o `×` dele.
+
 **O que a página da empresa mostra.** Ela nunca mostra onde uma pessoa está. Na linha de cada pessoa marcada, com a localização ligada, só há uma destas linhas:
 
 - `posição há <tempo>` (por exemplo, `posição há 2 min`): a última posição chegou há esse tempo;
