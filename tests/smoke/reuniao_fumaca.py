@@ -1,12 +1,16 @@
-"""O item 13 da fumaça do Windows: a página da reunião num iframe da janela do app instalado, no WebView2 de verdade.
+"""O item 13 da fumaça do Windows: a reunião dentro da janela do app instalado, no WebView2 de verdade.
 
-A fumaça põe o quadro na página do app ela mesma (a vista da reunião é do plano seguinte), com o chat de teste da
-máquina atrás da frente TLS (reuniao_local.py), e confere o que o executável deixa e o que ele recusa pelas linhas do
-diagnostico.log. As partes portáteis (os argumentos, as linhas, o portão e as sondas da página) têm os testes em
+A fumaça não põe mais o quadro na página do app: o app instalado, ligado ao chat de teste da máquina (atrás da frente
+TLS, reuniao_local.py) e com a conta da pessoa, recebe a reunião pelo link starsonic://reuniao/<código> (o registro do
+instalador), e a vista dele põe o quadro. Dentro do quadro, a fumaça confere o que o executável deixa e o que ele
+recusa (pelas linhas do diagnostico.log e pelo que a página do quadro vê), as sondas das regras do quadro (o
+microfone, as mensagens, a janela de cima, a tela cheia) e o "Copiar link" da aba (a área de transferência do
+Windows). As partes portáteis (os argumentos, as linhas, o portão e as sondas da página) têm os testes em
 test_reuniao_fumaca.py; o run_meeting só roda no Windows. Este módulo não importa o windows_smoke: quem o chama passa o
 módulo dele (o smoke). Nada daqui leva o código da reunião, um passe, a chave do computador nem o código de vínculo ao
 registro do teste, ao console ou ao resultado-fumaca.json."""
 import http.client
+import os
 import pathlib
 import re
 import shutil
@@ -14,6 +18,7 @@ import socket
 import ssl
 import subprocess
 import tempfile
+import threading
 import time
 
 import reuniao_local
@@ -35,7 +40,13 @@ CAPTURE_ARGUMENTS = {
 }
 LNA_ARGUMENT = "--enable-features=LocalNetworkAccessChecks,msWebViewAllowLocalNetworkAccessChecks"
 
-FRAME_ID = "reuniao-da-fumaca"
+# O quadro da vista da reunião (o iframe do windows/ui/src/reunioes/telas/Reuniao.tsx: o title é o "Reunião").
+FRAME_SELECTOR = 'iframe[title="Reunião"]'
+LINK_COPIED = "Link copiado"
+NOT_OPENED = "A reunião não abriu."
+ACTION_ID = "sonda-do-quadro"
+OPEN_URL = "https://exemplo.com.br/aberta"
+TOP_URL = "https://exemplo.org/topo"
 REFUSED_ID = "recusado-da-fumaca"
 BLANK_ID = "vazio-da-fumaca"
 SCREEN_BUTTON_ID = "sonda-da-tela"
@@ -45,15 +56,21 @@ LEFT_WAIT_MS = 3000
 # O começo de cada linha do diagnostico.log ("AAAA-MM-DD HH:MM:SS.mmm ") e as linhas das regras do quadro.
 LOG_TIME = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} ")
 LOG_PREFIXES = ("permissao ", "captura de tela", "navegacao ", "o quadro nao carregou", "quadro fora da regra",
-                "mensagem ignorada", "quadro sem o evento do conteudo")
+                "mensagem ignorada", "quadro sem o evento do conteudo", "reunioes: ", "janela nova bloqueada",
+                "pedido para sair")
+BRIDGE_QUIT = "pedido para sair (interface)"
 # As linhas que o portão procura, cada uma inteira e no diagnóstico da abertura que tem de escrevê-la: a linha de outra
 # abertura não responde por esta. A principal: o quadro da reunião navegou, ganhou a câmera e a tela, e a página do
 # app pediu a câmera depois dele e não levou.
 MAIN_LINES = [
+    "reunioes: link do app",
     "navegacao do quadro permitida: https://chat.starcloud-starsonic.com.br",
     "permissao permitida (quadro): 2 https://chat.starcloud-starsonic.com.br",
+    "permissao permitida (quadro): 1 https://chat.starcloud-starsonic.com.br",
     "captura de tela permitida (quadro)",
     "permissao negada: 2 https://app.starsonic.local",
+    "janela nova bloqueada: https://exemplo.com.br",
+    "navegacao bloqueada: https://exemplo.org",
 ]
 # A das recusas: a câmera e a tela da página do app, e os quadros do chat que não entram.
 REFUSAL_LINES = [
@@ -61,6 +78,9 @@ REFUSAL_LINES = [
     "navegacao bloqueada: https://chat.starcloud-starsonic.com.br",
     "captura de tela cancelada",
 ]
+# E o microfone do quadro que não é de reunião (o do quadro vazio do app): negado pela regra do quadro, com uma linha
+# (procurada pelo começo: o documento do quadro vazio é "(sem documento)").
+BLANK_MICROPHONE_LINE = ("permissao negada (quadro): 1 ", True)
 # As que faltam só quando o quadro deixou a reunião (o "saiu" com o navegou), na abertura das recusas: ele pediu e não
 # levou. (a linha, procurada pelo começo)
 LEFT_MEETING_LINES = [
@@ -71,34 +91,20 @@ TRACKS = ["audio:live", "video:live"]
 
 # ---- os scripts da página ----
 
-# O estado da fumaça na página do app: as mensagens do quadro e as recusas da regra de segurança. Fica de uma abertura
-# do quadro para a outra (o mesmo documento).
-STATE_SCRIPT = """() => {
+# O estado da fumaça na página do app: as mensagens da página do quadro (as que a vista recebe: da origem do chat, com
+# o starsonic: 1) e as recusas da regra de segurança. Fica de uma abertura do quadro para a outra (o mesmo documento).
+# A fumaça só ouve: quem responde à página é a vista.
+STATE_SCRIPT = """(origin) => {
   if (window.__reuniao) return;
   const state = { mensagens: [], csp: [] };
   window.__reuniao = state;
   document.addEventListener('securitypolicyviolation',
     (e) => state.csp.push(e.violatedDirective + ' ' + e.blockedURI));
-}"""
-
-# O quadro da reunião: o endereço e o allow juntos, antes de o quadro entrar no documento; fixo, do tamanho da janela,
-# por cima de tudo. Só vale a mensagem do quadro, da origem do chat, com o starsonic: 1.
-OPEN_SCRIPT = """([id, origin, code, allow]) => {
-  const state = window.__reuniao;
-  const frame = document.createElement('iframe');
-  frame.id = id;
-  frame.title = 'Reunião';
-  frame.allow = allow;
-  frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483647;background:#fff';
-  frame.src = origin + '/r/' + code;
   addEventListener('message', (e) => {
-    if (e.source !== frame.contentWindow || e.origin !== origin) return;
     const m = e.data;
-    if (m === null || typeof m !== 'object' || m.starsonic !== 1) return;
+    if (e.origin !== origin || m === null || typeof m !== 'object' || m.starsonic !== 1) return;
     state.mensagens.push(m);
   });
-  state.mandar = (tipo, campos) => frame.contentWindow.postMessage({ ...campos, starsonic: 1, tipo }, origin);
-  document.body.append(frame);
 }"""
 
 READ_SCRIPT = """() => {
@@ -110,8 +116,6 @@ READ_SCRIPT = """() => {
                                                     microfone: typeof m.microfone === 'boolean' ? m.microfone : null })),
            csp: state.csp.slice() };
 }"""
-
-PASS_SCRIPT = "(passe) => window.__reuniao.mandar('passe', { passe, aparelhos: {} })"
 
 REMOVE_SCRIPT = "(id) => { const e = document.getElementById(id); if (e) e.remove(); }"
 
@@ -191,10 +195,61 @@ BLANK_SCRIPT = """(id) => {
   document.body.append(frame);
 }"""
 
-# O quadro da reunião manda uma mensagem ao executável (o WebMessageReceived da janela só aceita a da página do app).
-WEB_MESSAGE_SCRIPT = """() => {
-  try { window.chrome && window.chrome.webview && window.chrome.webview.postMessage('fumaca'); } catch (e) {}
+# O quadro da reunião manda ao executável o comando que fecha o app (o WebMessageReceived da janela só aceita a página
+# do app). Devolve se o quadro tem o chrome.webview.
+QUIT_MESSAGE_SCRIPT = """() => {
+  const has = !!(window.chrome && window.chrome.webview);
+  try { if (has) window.chrome.webview.postMessage({ v: 1, cmd: 'quit' }); } catch (e) { return false; }
+  return has;
 }"""
+
+# O comando da ponte que o "Ligar ao chat" da interface usa depois de a API ligar o computador.
+CHAT_LINK_SCRIPT = """([chave, empresa]) =>
+  window.chrome.webview.postMessage({ v: 1, cmd: 'chatLink', chave, empresa })"""
+
+# O que o iframe da vista tem: o allow e o endereço (sem o passe), como o executável os viu.
+ATTRIBUTES_SCRIPT = """([selector, allow, address]) => {
+  const frame = document.querySelector(selector);
+  if (!frame) return null;
+  return { allow: frame.getAttribute('allow') === allow, endereco: frame.getAttribute('src') === address,
+           titulo: frame.title === 'Reunião',
+           ativo: document.activeElement === frame };
+}"""
+
+# As telas à vista da página da reunião (section[data-tela] sem o hidden).
+SCREENS_SCRIPT = """() => Array.from(document.querySelectorAll('section[data-tela]'))
+  .filter((s) => !s.hidden).map((s) => s.dataset.tela)"""
+
+AGENT_SCRIPT = "() => ({ agente: navigator.userAgent, foco: document.hasFocus() })"
+
+# Um botão no quadro da reunião para o clique de verdade (o gesto do usuário que a janela nova, a navegação da janela de
+# cima e a tela cheia pedem): a janela nova, a janela de cima ou a tela cheia.
+ACTION_SCRIPT = """([id, kind, openUrl, topUrl]) => {
+  window.__acao = null;
+  const b = document.createElement('button');
+  b.id = id;
+  b.textContent = 'sonda';
+  b.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;width:80px;height:40px';
+  b.addEventListener('click', async () => {
+    try {
+      if (kind === 'nova') {
+        const w = window.open(openUrl, '_blank');
+        window.__acao = { aberta: w !== null };
+      } else if (kind === 'topo') {
+        window.top.location.href = topUrl;
+        window.__acao = { tentou: true };
+      } else {
+        try {
+          await document.documentElement.requestFullscreen();
+          window.__acao = { entrou: true };
+        } catch (e) { window.__acao = { entrou: false, erro: e.name }; }
+      }
+    } catch (e) { window.__acao = { erro: e.name }; }
+  });
+  document.body.append(b);
+}"""
+
+ACTION_READ_SCRIPT = "() => window.__acao || null"
 
 
 def meeting_arguments(base: str, capture: str | None = None, lna: bool = False) -> str:
@@ -237,18 +292,19 @@ def _has(page, label):
     return label in read_messages(page)["mensagens"]
 
 
-def open_meeting(page, origin: str, code: str, meeting_pass: str, pump, timeout: float = 30) -> dict:
-    """Põe o quadro da reunião, espera o "pronta", manda o passe (com "aparelhos": {}) e espera o primeiro estado da
-    entrada. Devolve o read_messages(page) mais o "quadro": o Frame do Playwright da reunião, ou None."""
-    page.evaluate(STATE_SCRIPT)
-    page.evaluate(OPEN_SCRIPT, [FRAME_ID, origin, code, ALLOW])
-    deadline = time.monotonic() + timeout
-    if _wait(lambda: _has(page, "pronta"), deadline, pump):
-        page.evaluate(PASS_SCRIPT, meeting_pass)
-        _wait(lambda: _has(page, "estado:entrada"), deadline, pump)
-    said = read_messages(page)
-    said["quadro"] = _frame_of(page, origin + "/r/")
-    return said
+def listen(page, origin: str) -> None:
+    """Começa a ouvir as mensagens da página do quadro e as recusas da regra de segurança (uma vez por documento)."""
+    page.evaluate(STATE_SCRIPT, origin)
+
+
+def wait_for_frame(page, origin: str, pump, timeout: float = 40):
+    """O quadro da vista (o Frame do Playwright da página da reunião), ou None se ele não veio no prazo."""
+    return _wait(lambda: _frame_of(page, origin + "/r/"), time.monotonic() + timeout, pump)
+
+
+def wait_for_entry(page, pump, timeout: float = 40) -> bool:
+    """Espera o primeiro estado da entrada que a página do quadro manda (a vista já lhe deu o passe)."""
+    return bool(_wait(lambda: _has(page, "estado:entrada"), time.monotonic() + timeout, pump))
 
 
 def _wait(condition, deadline, pump, interval_ms=250):
@@ -258,11 +314,6 @@ def _wait(condition, deadline, pump, interval_ms=250):
         if value or time.monotonic() >= deadline:
             return value
         pump(interval_ms)
-
-
-def close_meeting(page) -> None:
-    """Tira o quadro da reunião da página."""
-    page.evaluate(REMOVE_SCRIPT, FRAME_ID)
 
 
 def probe_entry(frame, pump, timeout: float = 15) -> dict:
@@ -284,6 +335,36 @@ def probe_speaker(frame) -> dict:
     return frame.evaluate(SPEAKER_SCRIPT)
 
 
+HANG_SECONDS = 45
+
+
+def bounded(seconds: float, on_hang, action, what: str = "a sonda"):
+    """Roda action() com um vigia: se ela não voltar em `seconds` (uma chamada ao CDP que o Playwright não corta, como
+    o clique que a janela de escolha da tela segura), o vigia chama on_hang() (o app é morto, e a chamada presa cai com
+    um erro) e o resultado é {"erro": "sem resposta em N s", "preso": <o que ficou preso>}; o smoke segue e desfaz o
+    que mudou. Uma action que levanta antes do prazo levanta de novo."""
+    fired = threading.Event()
+
+    def hang():
+        fired.set()
+        try:
+            on_hang()
+        except Exception:   # noqa: BLE001 - o vigia nunca derruba o smoke
+            pass
+
+    timer = threading.Timer(seconds, hang)
+    timer.daemon = True
+    timer.start()
+    try:
+        return action()
+    except Exception as error:   # noqa: BLE001
+        if fired.is_set():
+            return {"erro": "sem resposta em %d s" % seconds, "preso": "%s: %s" % (what, type(error).__name__)}
+        raise
+    finally:
+        timer.cancel()
+
+
 def probe_screen(target, pump, timeout: float = 15) -> dict:
     """O getDisplayMedia no clique de verdade num botão posto no documento; o botão sai no fim. {"faixa",
     "superficie"}, {"erro": ...} ou, sem resposta no prazo (a janela de escolha aberta), {"erro": "sem resposta"}."""
@@ -292,14 +373,17 @@ def probe_screen(target, pump, timeout: float = 15) -> dict:
         target.locator("#" + SCREEN_BUTTON_ID).click(timeout=int(timeout * 1000))
         answer = _wait(lambda: target.evaluate(SCREEN_READ_SCRIPT), time.monotonic() + timeout, pump)
     finally:
-        target.evaluate(REMOVE_SCRIPT, SCREEN_BUTTON_ID)
+        try:
+            target.evaluate(REMOVE_SCRIPT, SCREEN_BUTTON_ID)
+        except Exception:   # noqa: BLE001 - o documento preso ou o app morto pelo vigia: nada a tirar
+            pass
     return answer or {"erro": "sem resposta"}
 
 
 def probe_refused_frames(page, origin: str, code: str, pump) -> dict:
     """Os três quadros que não entram, um de cada vez: 3 s depois, "carregou" é haver um quadro da página com aquele
     endereço. {"administracao", "consulta", "de_fora"}."""
-    page.evaluate(STATE_SCRIPT)
+    page.evaluate(STATE_SCRIPT, origin)
     loaded = {}
     for name, src in (("administracao", origin + "/admin/entrar"),
                       ("consulta", origin + "/r/" + code + "?x=1"),
@@ -314,37 +398,159 @@ def probe_refused_frames(page, origin: str, code: str, pump) -> dict:
 
 
 def probe_blank_frame(page, pump) -> dict:
-    """Um quadro do app sem endereço pede a câmera (só o vídeo) e a tela: {"camera", "tela"}, como o probe_media e o
-    probe_screen. Se o documento do quadro não se alcança, {"erro": "sem o quadro"}. O quadro sai no fim."""
+    """Um quadro do app sem endereço pede a câmera (só o vídeo), o microfone (só o áudio) e a tela: {"camera",
+    "microfone", "tela"}, como o probe_media e o probe_screen. Se o documento do quadro não se alcança, {"erro": "sem o
+    quadro"}. O quadro sai no fim."""
     page.evaluate(BLANK_SCRIPT, BLANK_ID)
     try:
         frame = page.locator("#" + BLANK_ID).element_handle().content_frame()
         if frame is None:
             return {"erro": "sem o quadro"}
-        return {"camera": probe_media(frame, audio=False, video=True), "tela": probe_screen(frame, pump)}
+        return {"camera": probe_media(frame, audio=False, video=True),
+                "microfone": probe_media(frame, audio=True, video=False), "tela": probe_screen(frame, pump)}
     finally:
         page.evaluate(REMOVE_SCRIPT, BLANK_ID)
 
 
-def post_web_message(frame) -> None:
-    """O documento do quadro manda uma mensagem ao executável, se o WebView2 der o chrome.webview a ele."""
-    frame.evaluate(WEB_MESSAGE_SCRIPT)
+def post_quit_message(frame) -> bool:
+    """O documento do quadro manda ao executável o comando quit, se o WebView2 der o chrome.webview a ele. Devolve se
+    o quadro tem o chrome.webview."""
+    return bool(frame.evaluate(QUIT_MESSAGE_SCRIPT))
+
+
+def bridge_acted(log_text: str) -> bool:
+    """O núcleo recebeu da interface o pedido para sair (o quit que a ponte aceitou); o --sair do teste é outra."""
+    return any(line.endswith(BRIDGE_QUIT) for line in log_text.splitlines())
+
+
+def probe_attributes(page, origin: str, code: str) -> dict:
+    """O iframe da vista: o allow com a origem do chat, o endereço sem o passe e o title: {"allow", "endereco",
+    "titulo", "ativo"} (o ativo: o quadro é o document.activeElement da página do app), ou {} sem o quadro."""
+    return page.evaluate(ATTRIBUTES_SCRIPT, [FRAME_SELECTOR, ALLOW, origin + "/r/" + code]) or {}
+
+
+def probe_action(frame, pump, kind: str, timeout: float = 10) -> dict:
+    """O clique de verdade num botão posto no quadro da reunião, que pede a janela nova (kind "nova"), a navegação da
+    janela de cima ("topo") ou a tela cheia ("telaCheia"). O que o quadro viu: {"aberta"}, {"tentou"}, {"entrou",
+    "erro"} ou {"erro": ...}; sem resposta no prazo, {"erro": "sem resposta"}. O botão sai no fim."""
+    frame.evaluate(ACTION_SCRIPT, [ACTION_ID, kind, OPEN_URL, TOP_URL])
+    try:
+        frame.locator("#" + ACTION_ID).click(timeout=int(timeout * 1000))
+        answer = _wait(lambda: frame.evaluate(ACTION_READ_SCRIPT), time.monotonic() + timeout, pump)
+    finally:
+        try:
+            frame.evaluate(REMOVE_SCRIPT, ACTION_ID)
+        except Exception:   # noqa: BLE001 - o documento que saiu (a navegação passou) não tem o botão a tirar
+            pass
+    return answer or {"erro": "sem resposta"}
+
+
+def probe_after_enter(page, frame, pump, timeout: float = 10) -> dict:
+    """O clique de verdade no "Entrar" da página do quadro e o que ela mostra depois: {"clicou", "telas", "mensagens"}.
+    As telas são as de section[data-tela] à vista, na ordem em que apareceram, olhadas a cada meio segundo até o
+    prazo (o servidor de vídeo não existe na fumaça: a página não entra na ligação, e se lê o que ela diz no lugar)."""
+    answer = {"clicou": False, "telas": []}
+    frame.locator('button[data-botao="entrar"]').click(timeout=15000)
+    answer["clicou"] = True
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            now = frame.evaluate(SCREENS_SCRIPT)
+        except Exception:   # noqa: BLE001 - o documento mudou: o que se viu até aqui fica
+            break
+        answer["telas"] += [screen for screen in now if screen not in answer["telas"]]
+        if time.monotonic() >= deadline:
+            break
+        pump(500)
+    answer["mensagens"] = read_messages(page)["mensagens"]
+    return answer
+
+
+def copied_link_is_meeting_link(text, code: str) -> bool:
+    """O texto da área de transferência é só o link da reunião: https, o servidor, /r/ e o código, sem o passe, sem
+    caminho, consulta ou fragmento a mais."""
+    if not isinstance(text, str):
+        return False
+    return re.fullmatch(r"https://[^/\s?#]+/r/%s" % re.escape(code), text.strip()) is not None
+
+
+def read_clipboard():
+    """O texto da área de transferência do Windows (CF_UNICODETEXT), ou None sem texto."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.GetClipboardData.argtypes = [wintypes.UINT]
+    user32.GetClipboardData.restype = wintypes.HANDLE
+    user32.CloseClipboard.restype = wintypes.BOOL
+    kernel32.GlobalLock.argtypes = [wintypes.HANDLE]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [wintypes.HANDLE]
+    for _ in range(20):   # outro programa pode estar com a área aberta por um instante
+        if user32.OpenClipboard(None):
+            try:
+                handle = user32.GetClipboardData(13)   # CF_UNICODETEXT
+                if not handle:
+                    return None
+                pointer = kernel32.GlobalLock(handle)
+                if not pointer:
+                    return None
+                try:
+                    return ctypes.wstring_at(pointer)
+                finally:
+                    kernel32.GlobalUnlock(handle)
+            finally:
+                user32.CloseClipboard()
+        time.sleep(0.1)
+    return None
+
+
+def clear_clipboard() -> bool:
+    """Esvazia a área de transferência (o link copiado leva o código da reunião). True se esvaziou."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.OpenClipboard.restype = wintypes.BOOL
+    for _ in range(20):
+        if user32.OpenClipboard(None):
+            try:
+                return bool(user32.EmptyClipboard())
+            finally:
+                user32.CloseClipboard()
+        time.sleep(0.1)
+    return False
+
+
+def link_registration(exe) -> dict:
+    """O registro do esquema starsonic: ... (o instalador): {"comando": há um comando, "do_app": ele abre este exe}.
+    Só para o diagnóstico de um link que não chegou; nada de reunião."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\starsonic\shell\open\command") as key:
+            command = winreg.QueryValueEx(key, "")[0]
+    except OSError:
+        return {"comando": False, "do_app": False}
+    return {"comando": True, "do_app": os.path.normcase(str(exe)) in os.path.normcase(command)}
 
 
 # O quadro da reunião mandado para outro endereço (o src do elemento).
-LEAVE_SCRIPT = "([id, src]) => { document.getElementById(id).src = src; }"
+LEAVE_SCRIPT = "([selector, src]) => { document.querySelector(selector).src = src; }"
 HREF_SCRIPT = "() => location.href"
 
 
 def probe_left_meeting(page, origin: str, code: str, pump) -> dict:
-    """Com o quadro da reunião aberto (open_meeting): manda esse quadro para o endereço da reunião com mais coisa
+    """Com o quadro da reunião aberto (o da vista): manda esse quadro para o endereço da reunião com mais coisa
     (?x=1), espera 3 s e lê o location.href do documento que ele mostra. {"navegou", "camera", "tela"}: com o
     navegou, a câmera (só o vídeo) e a tela pedidas por esse documento; sem ele (o quadro continuou na reunião), None.
     Se o documento do quadro não se alcança, {"erro": "sem o quadro"} (o portão conta como não visto)."""
     meeting = origin + "/r/" + code
-    page.evaluate(LEAVE_SCRIPT, [FRAME_ID, meeting + "?x=1"])
+    page.evaluate(LEAVE_SCRIPT, [FRAME_SELECTOR, meeting + "?x=1"])
     pump(LEFT_WAIT_MS)
-    frame = page.locator("#" + FRAME_ID).element_handle().content_frame()
+    frame = page.locator(FRAME_SELECTOR).element_handle().content_frame()
     if frame is None:
         return {"erro": "sem o quadro"}
     try:
@@ -411,7 +617,33 @@ def problems_of(record: dict) -> list[str]:
     if "pronta" not in messages or "estado:entrada" not in messages:
         problems.append("a pagina do quadro nao mandou o pronta e o estado:entrada (%s)" % messages)
     if main.get("quadro") is not True:
-        problems.append("a pagina da reuniao nao ficou no quadro")
+        problems.append("a pagina da reuniao nao ficou no quadro da vista (etapas: %s)" % (main.get("etapas"),))
+    for name, text in sorted((main.get("erros") or {}).items()) if isinstance(main.get("erros"), dict) else []:
+        problems.append("a sonda %s quebrou: %s" % (name, text))
+    copied = _part(main, "copiar")
+    if copied.get("link") is not True:
+        problems.append("o Copiar link da aba nao deixou o link da reuniao na area de transferencia (%s)" % (copied,))
+    attributes = _part(main, "atributos")
+    if attributes.get("allow") is not True:
+        problems.append("o allow do quadro da vista nao e o das cinco permissoes so para a origem do chat")
+    if attributes.get("endereco") is not True:
+        problems.append("o endereco do quadro da vista nao e o do chat com a reuniao e mais nada (sem o passe)")
+    if _part(main, "janela").get("grande") is not True:
+        problems.append("a janela nao foi ao tamanho grande depois do Entrar da aba (%s)" % (_part(main, "janela"),))
+    bridge = _part(main, "mensagem_do_quadro")
+    if bridge.get("app_aberto") is not True or bridge.get("agiu") is not False:
+        problems.append("a mensagem do quadro ao executavel (quit) fechou o app ou a ponte agiu (%s)" % (bridge,))
+    acting = _part(main, "janela_do_quadro")
+    if _part(acting, "topo").get("ficou") is not True:
+        problems.append("a navegacao da janela de cima pelo quadro tirou a janela do app da interface (%s)"
+                        % (_part(acting, "topo"),))
+    fullscreen = _part(acting, "tela_cheia")
+    if fullscreen.get("entrou") is not False or fullscreen.get("janela_igual") is not True:
+        problems.append("o requestFullscreen do quadro levou a janela para a tela cheia (%s)" % (fullscreen,))
+    after = _part(main, "depois_do_entrar")
+    if after.get("clicou") is not True or not _list(after, "telas"):
+        problems.append("o Entrar da pagina da reuniao nao foi clicado, ou ela nao mostrou tela nenhuma depois (%s)"
+                        % (after,))
     entry = _part(main, "entrada")
     if entry.get("nome") != PERSON:
         problems.append("a entrada nao mostrou o nome da pessoa (%s)" % entry.get("nome"))
@@ -445,11 +677,17 @@ def problems_of(record: dict) -> list[str]:
         if refused.get(name) is not False:
             problems.append("um quadro recusado carregou (ou nao foi visto): %s" % name)
     blank = _part(refusals, "vazio")
-    for what, name in (("camera", "a camera"), ("tela", "a tela")):
+    window_lines = [line for line in _list(refusals, "diagnostico") if line.startswith("permissao deixada (janela)")]
+    for what, name in (("camera", "a camera"), ("microfone", "o microfone"), ("tela", "a tela")):
         answer = _part(blank, what)
         if not str(answer.get("erro", "")).startswith("NotAllowedError"):
-            problems.append("o quadro vazio do app pediu %s e nao levou um NotAllowedError: %s"
-                            % (name, blank.get(what, blank)))
+            cause = ""
+            if what == "microfone":
+                # Quem deixou o microfone passar: a regra da janela (a linha dela) ou ninguém (a permissão do perfil).
+                cause = (" (a regra da janela deixou: %s)" % "; ".join(window_lines) if window_lines
+                         else " (sem linha da regra da janela: ninguem foi consultado)")
+            problems.append("o quadro vazio do app pediu %s e nao levou um NotAllowedError: %s%s"
+                            % (name, blank.get(what, blank), cause))
     for part, name in ((main, "principal"), (refusals, "das recusas")):
         if part.get("fechou") is not True:
             problems.append("a abertura %s nao fechou com o --sair (%s)" % (name, part.get("fechou")))
@@ -472,6 +710,8 @@ def problems_of(record: dict) -> list[str]:
         problems.append("o hosts nao voltou ao que era")
     if undone.get("certificado") is not True:
         problems.append("o certificado da fumaca ficou na lista do Windows")
+    if undone.get("area_de_transferencia") is not True:
+        problems.append("a area de transferencia ficou com o link da reuniao")
     # A tentativa da tela é da abertura principal: as linhas dela (uma parte das da principal) contam lá.
     main_lines = _list(main, "diagnostico")
     attempts = screen.get("tentativas")
@@ -480,7 +720,8 @@ def problems_of(record: dict) -> list[str]:
             main_lines += _list(attempt, "diagnostico")
     refusal_lines = _list(refusals, "diagnostico")
     wanted = [("principal", [(line, False) for line in MAIN_LINES], main_lines),
-              ("das recusas", [(line, False) for line in REFUSAL_LINES] + left_lines, refusal_lines)]
+              ("das recusas", [(line, False) for line in REFUSAL_LINES] + [BLANK_MICROPHONE_LINE] + left_lines,
+               refusal_lines)]
     for name, needed_lines, where in wanted:
         for needed, by_start in needed_lines:
             if not any(line.startswith(needed) if by_start else line == needed for line in where):
@@ -501,6 +742,11 @@ def _certutil(*arguments) -> int:
     return subprocess.run(["certutil", *arguments], capture_output=True, timeout=60).returncode
 
 
+def _must(value, what):
+    if not value:
+        raise RuntimeError(what)
+
+
 def _captured(answer) -> bool:
     return isinstance(answer, dict) and answer.get("faixa") == "live"
 
@@ -508,8 +754,8 @@ def _captured(answer) -> bool:
 class _Item:
     """O estado do item 13: o chat, a frente, os segredos (só para tirá-los do que sai) e a abertura de agora."""
 
-    def __init__(self, smoke, pw, exe, capturas, result, problems, record):
-        self.smoke, self.pw, self.exe, self.capturas = smoke, pw, exe, capturas
+    def __init__(self, smoke, pw, win, exe, capturas, result, problems, record):
+        self.smoke, self.pw, self.win, self.exe, self.capturas = smoke, pw, win, exe, capturas
         self.result, self.problems, self.record = result, problems, record
         self.chat = self.front = None
         self.key = self.code = None
@@ -532,12 +778,6 @@ class _Item:
         path = pathlib.Path(tempfile.mkdtemp(prefix=prefix))
         self.folders.append(path)
         return path
-
-    def new_pass(self):
-        # O passe vale uma vez e 120 s: um novo logo antes de cada abertura do quadro.
-        one = self.chat.meeting_pass(self.key, self.code)
-        self.passes.append(one)
-        return one
 
     def close(self):
         """browser.close() e o --sair; se o --sair falhar, o app é morto. True se o --sair fechou o app com 0."""
@@ -562,6 +802,7 @@ class _Item:
         smoke = self.smoke
         part["argumentos"] = meeting_arguments(smoke.browser_arguments(), capture, lna)
         data_dir = self.folder(LAUNCH_FOLDER_PREFIX)
+        self.current["data_dir"] = data_dir
         lines = []
         try:
             try:
@@ -580,7 +821,6 @@ class _Item:
                 page.locator("#entrar-servidor").wait_for(timeout=60000)
                 page.on("console", lambda message: lines.append("%s: %s" % (message.type, message.text)))
                 page.on("pageerror", lambda error: lines.append("pageerror: %s" % error))
-                # O app abre na tela Entrar e ninguém entra: o quadro vai por cima dela.
                 body(page, page.wait_for_timeout)
             finally:
                 part.setdefault("fechou", self.close())
@@ -606,22 +846,99 @@ class _Item:
         print(self.clean(text) if text else "(sem o log)", flush=True)
         print("--- fim do diagnostico.log ---", flush=True)
 
-    def open_frame(self, page, pump, part, before=None):
-        """O quadro da reunião, com um passe novo. Um quadro que carregou sem a frente ver uma ligação fecha o app e
-        para o item: a página não veio do chat da fumaça. before: a contagem da frente de antes do primeiro quadro do
-        chat desta abertura (o navegador guarda a ligação aberta e a usa de novo no quadro seguinte); sem ele, a de
-        agora."""
-        if before is None:
-            before = self.front.connections
-        opened = open_meeting(page, CHAT_ORIGIN, self.code, self.new_pass(), pump)
-        frame = opened.pop("quadro")
-        if frame is not None and self.front.connections <= before:
+    def step(self, part, name, action) -> bool:
+        """Uma etapa do caminho até a reunião: o nome vai em part["etapas"], com "falhou" se ela quebrou (e o caminho
+        para aí). O erro vai ao registro sem o que é segredo."""
+        stages = part.setdefault("etapas", [])
+        try:
+            action()
+        except Exception as error:   # noqa: BLE001 - a etapa que quebra diz até onde o app chegou
+            first = (str(error).splitlines() or [""])[0][:200]
+            stages.append("%s: falhou (%s)" % (name, type(error).__name__))
+            self.say("etapa %s falhou: %s: %s" % (name, type(error).__name__, first))
+            return False
+        stages.append(name)
+        return True
+
+    def probe(self, part, key, name, action, default=None):
+        """part[key] = o que a sonda deu; uma sonda que quebra fica em part["erros"][name] e não derruba as outras."""
+        try:
+            part[key] = self.clean(action())
+        except Exception as error:   # noqa: BLE001
+            text = self.clean("%s: %s" % (type(error).__name__, (str(error).splitlines() or [""])[0][:200]))
+            part.setdefault("erros", {})[name] = text
+            self.say("a sonda %s quebrou: %s" % (name, text))
+            if default is not None:
+                part[key] = default
+        return part.get(key)
+
+    def screen(self, target, pump):
+        """O probe_screen com o vigia: preso por HANG_SECONDS (a janela de escolha da tela, o clique que o CDP não
+        devolve), o app é morto e o resultado diz {"erro": "sem resposta em N s", "preso": ...}."""
+        app = self.current.get("app")
+        return bounded(HANG_SECONDS, app.kill if app is not None else (lambda: None),
+                       lambda: probe_screen(target, pump), "a tela")
+
+    # --- o caminho do app até a vista -----------------------------------------------------------------------------
+
+    def sign_in(self, page):
+        smoke = self.smoke
+        page.locator("#entrar-servidor").fill(smoke.SERVER)
+        page.locator("#entrar-ramal").fill(smoke.RAMAL)
+        page.locator("#entrar-senha").fill(smoke.SENHA)
+        page.locator("#entrar-nome").fill(PERSON)
+        page.locator("form button[type=submit]").click()
+        page.get_by_text(smoke.CONNECTED).first.wait_for(timeout=40000)
+
+    def link_chat(self, page):
+        # O comando da ponte que o "Ligar ao chat" da interface usa; a chave é a do computador da fumaça.
+        page.evaluate(CHAT_LINK_SCRIPT, [self.key, COMPANY])
+
+    def open_tab(self, page):
+        tab = page.locator("nav.nav button", has_text="Reuniões")
+        tab.wait_for(timeout=60000)
+        tab.click()
+
+    def wait_row(self, page):
+        page.get_by_text(SUBJECT, exact=True).first.wait_for(timeout=40000)
+
+    def copy_link(self, page, pump, part):
+        # A instância única traz a janela para a frente: o clipboard.writeText pede a página com o foco.
+        subprocess.run([str(self.exe)], timeout=30)
+        page.bring_to_front()
+        page.locator("button", has_text="Copiar link").first.click(timeout=20000)
+        shown = bool(_wait(lambda: page.get_by_text(LINK_COPIED).count() > 0, time.monotonic() + 10, pump))
+        part["copiar"] = {"linha": shown, "link": copied_link_is_meeting_link(read_clipboard(), self.code)}
+
+    def open_by_link(self, part):
+        part["registro"] = link_registration(self.exe)
+        os.startfile("starsonic://reuniao/%s" % self.code)
+
+    def reach_meeting(self, page, pump, part, copy=False, frame_wait=40):
+        """Da página do app sem conta até o quadro da vista: a conta, o chat, a aba, a linha, (o Copiar link), o link do
+        app e o quadro. Devolve o Frame ou None; part["etapas"] diz até onde chegou."""
+        listen(page, CHAT_ORIGIN)
+        for name, action in (("conta", lambda: self.sign_in(page)), ("chat", lambda: self.link_chat(page)),
+                             ("aba", lambda: self.open_tab(page)), ("linha", lambda: self.wait_row(page))):
+            if not self.step(part, name, action):
+                return None
+        if copy:
+            self.step(part, "copiar", lambda: self.copy_link(page, pump, part))
+        if not self.step(part, "link do app", lambda: self.open_by_link(part)):
+            return None
+        frame = wait_for_frame(page, CHAT_ORIGIN, pump, frame_wait)
+        if frame is None:
+            part["etapas"].append("quadro: nao veio")
+            return None
+        part["etapas"].append("quadro")
+        if self.front.connections == 0:
             part["fechou"] = self.close()
             raise self.smoke.SmokeFailure(NOT_THROUGH_FRONT)
-        said = self.clean(opened)
-        self.say("quadro %s; mensagens %s; microfone %s; csp %s"
-                 % ("aberto" if frame is not None else "ausente", said["mensagens"], said["microfone"], said["csp"]))
-        return frame, said
+        self.step(part, "entrada", lambda: _must(wait_for_entry(page, pump), "sem o estado da entrada"))
+        said = self.clean(read_messages(page))
+        self.say("quadro aberto; mensagens %s; microfone %s; csp %s"
+                 % (said["mensagens"], said["microfone"], said["csp"]))
+        return frame
 
     # --- os passos ------------------------------------------------------------------------------------------------
 
@@ -698,73 +1015,133 @@ class _Item:
         self.say("a empresa, o computador, a pessoa e a reuniao estao no chat de teste")
 
     def run_main(self):
-        """4. A abertura principal: o quadro, a entrada, a mídia, a câmera pedida depois pela página do app, a mensagem
-        do quadro ao executável, o alto-falante, a captura e, por último, a tela (a única tentativa que capturou no
-        WebView2 de verdade)."""
+        """4. A abertura principal: a reunião pelo link do app na vista, o Copiar link da aba, a entrada, a mídia, a
+        câmera pedida depois pela página do app, o alto-falante, a mensagem do quadro à ponte, a captura e a tela, o
+        quadro mexendo na janela e o Entrar da página."""
         main, screen = self.record["principal"], self.record["tela"]
         attempt = {"captura": "pedaco"}
         screen["tentativas"].append(attempt)
+        smoke = self.smoke
 
         def body(page, pump):
-            frame, said = self.open_frame(page, pump, main)
+            frame = self.reach_meeting(page, pump, main, copy=True)
             main["quadro"] = frame is not None
+            said = self.clean(read_messages(page))
             main.update({"mensagens": said["mensagens"], "microfone": said["microfone"], "csp": said["csp"]})
             if frame is None:
                 return
-            main["entrada"] = self.clean(probe_entry(frame, pump))
-            self.say("entrada: %s" % main["entrada"])
-            said = self.clean(read_messages(page))
-            main.update({"mensagens": said["mensagens"], "microfone": said["microfone"], "csp": said["csp"]})
-            main["midia"] = self.clean(probe_media(frame))
-            self.say("camera e microfone: %s" % main["midia"])
+            hwnd = smoke.main_window(self.win, self.current["app"].process.pid)
+            self.probe(main, "janela", "janela", lambda: self.measure_window(page, hwnd, pump))
+            self.probe(main, "atributos", "atributos", lambda: self.attributes(page, frame, main))
+            self.probe(main, "entrada", "entrada", lambda: probe_entry(frame, pump))
+            self.say("entrada: %s" % main.get("entrada"))
+            self.probe(main, "midia", "midia", lambda: probe_media(frame))
+            self.say("camera e microfone: %s" % main.get("midia"))
             # A página do app pede a câmera depois de o quadro tê-la ganho: a dele não vale para ela.
-            main["do_app"] = {"camera": self.clean(probe_media(page, audio=False, video=True))}
-            self.say("a pagina do app pediu a camera depois do quadro: %s" % main["do_app"])
-            # O vazou julga o diagnóstico: a linha "mensagem ignorada", se vier, fica no record.
-            post_web_message(frame)
-            main["alto_falante"] = self.clean(probe_speaker(frame))
-            self.say("alto-falante: %s" % main["alto_falante"])
-            self.smoke.screenshot(page, self.capturas, SCREENSHOT, self.result)
-            # A tela por último: uma janela de escolha que ficasse aberta não atrapalha o resto.
-            attempt["resultado"] = self.clean(probe_screen(frame, pump))
+            self.probe(main, "do_app", "do_app",
+                        lambda: {"camera": probe_media(page, audio=False, video=True)})
+            self.probe(main, "alto_falante", "alto_falante", lambda: probe_speaker(frame))
+            self.say("alto-falante: %s" % main.get("alto_falante"))
+            self.probe(main, "mensagem_do_quadro", "mensagem_do_quadro",
+                        lambda: self.frame_message(page, frame, pump))
+            self.say("a mensagem do quadro ao executavel: %s" % main.get("mensagem_do_quadro"))
+            self.attempt_screenshot(page, SCREENSHOT)
+            # A tela depois das outras: uma janela de escolha que ficasse aberta não atrapalha o resto.
+            attempt["resultado"] = self.clean(self.screen(frame, pump))
             self.say("tela (pedaco): %s" % attempt["resultado"])
+            self.probe(main, "janela_do_quadro", "janela_do_quadro",
+                        lambda: self.frame_acting(page, frame, hwnd, pump))
+            self.say("o quadro mexendo na janela: %s" % main.get("janela_do_quadro"))
+            self.probe(main, "depois_do_entrar", "depois_do_entrar", lambda: probe_after_enter(page, frame, pump))
+            self.say("depois do Entrar da pagina: %s" % main.get("depois_do_entrar"))
+            self.attempt_screenshot(page, "reuniao-depois-do-entrar.png")
 
         self.launch("principal", main, "pedaco", False, body, console=True)
         attempt["diagnostico"] = [line for line in main.get("diagnostico", []) if line.startswith("captura de tela")]
         if _captured(attempt.get("resultado")):
             screen["ok"] = "pedaco"
 
+    def attempt_screenshot(self, page, name):
+        try:
+            self.smoke.screenshot(page, self.capturas, name, self.result)
+        except Exception as error:   # noqa: BLE001 - a captura é só para quem lê o resultado
+            self.say("a captura %s nao saiu: %s" % (name, type(error).__name__))
+
+    def measure_window(self, page, hwnd, pump):
+        """O tamanho da janela depois do Entrar: espera até 15 s a janela passar do normal (400 de largura lógica)."""
+        deadline = time.monotonic() + 15
+        while True:
+            info = self.smoke.measure(self.win, hwnd, page)
+            wide = info["logicos"][0] > self.smoke.LOGICAL_SIZE[0]
+            if wide or time.monotonic() >= deadline:
+                return {"logicos": info["logicos"], "grande": wide}
+            pump(500)
+
+    def attributes(self, page, frame, main):
+        """O allow, o endereço e o title do iframe, o foco, e a versão do WebView2 que a página do quadro vê."""
+        found = probe_attributes(page, CHAT_ORIGIN, self.code)
+        seen = frame.evaluate(AGENT_SCRIPT)
+        edg = re.search(r"\bEdg/(\d+)", seen.get("agente") or "")
+        main["foco"] = {"quadro_ativo": found.get("ativo"), "documento": seen.get("foco")}
+        main["agente"] = {"edg": int(edg.group(1)) if edg else None}
+        return {key: found.get(key) for key in ("allow", "endereco", "titulo")}
+
+    def frame_message(self, page, frame, pump):
+        """O quadro manda o quit ao executavel: 2 s depois o app está aberto e o núcleo não recebeu o pedido."""
+        has = post_quit_message(frame)
+        pump(2000)
+        open_now = self.current["app"].process.poll() is None
+        if open_now:
+            open_now = page.evaluate("() => 1") == 1
+        return {"tem_ponte": has, "app_aberto": open_now,
+                "agiu": bridge_acted(self.smoke.read_log(self.current["data_dir"]))}
+
+    def frame_acting(self, page, frame, hwnd, pump):
+        """A janela nova, a tela cheia e a janela de cima pedidas pelo quadro (cada uma num clique de verdade)."""
+        out = {"nova": probe_action(frame, pump, "nova")}
+        before = tuple(self.win.rect(hwnd))
+        out["tela_cheia"] = probe_action(frame, pump, "telaCheia")
+        pump(1000)
+        out["tela_cheia"]["janela_igual"] = tuple(self.win.rect(hwnd)) == before
+        out["topo"] = probe_action(frame, pump, "topo")
+        pump(2000)
+        href = page.evaluate("() => location.href")
+        out["topo"]["ficou"] = isinstance(href, str) and href.startswith(reuniao_local.APP_ORIGIN + "/")
+        return out
+
     def run_local_network(self):
-        """5. A proteção Local Network Access ligada: o quadro e as mensagens, só para registrar."""
+        """5. A proteção Local Network Access ligada: o caminho até a vista e o quadro, só para registrar."""
         part = self.record["lna"]
 
         def body(page, pump):
-            frame, said = self.open_frame(page, pump, part)
+            frame = self.reach_meeting(page, pump, part, frame_wait=20)
             part["quadro"] = frame is not None
-            part["mensagens"] = said["mensagens"]
+            part["mensagens"] = self.clean(read_messages(page))["mensagens"]
+            if frame is None:
+                part["nao_abriu"] = bool(_wait(lambda: page.get_by_text(NOT_OPENED).count() > 0,
+                                               time.monotonic() + 30, pump))
 
         self.launch("lna", part, "pedaco", True, body, console=True)
 
     def run_refusals(self):
         """6. Por último: o que a página do app pede e não leva, os três quadros que não entram, o quadro do app sem
-        endereço e o quadro que deixa a reunião."""
+        endereço (a câmera, o microfone e a tela) e, com a vista aberta pelo link, o quadro que deixa a reunião."""
         part = self.record["recusas"]
 
         def body(page, pump):
-            # Antes dos quadros do chat desta abertura: o da reunião, depois deles, pode vir por uma ligação deles.
-            before = self.front.connections
+            listen(page, CHAT_ORIGIN)
             part["do_app"] = {}
             part["do_app"]["camera"] = self.clean(probe_media(page, audio=False, video=True))
-            part["do_app"]["tela"] = self.clean(probe_screen(page, pump))
+            part["do_app"]["tela"] = self.clean(self.screen(page, pump))
             self.say("a pagina do app pediu: %s" % part["do_app"])
             part["recusados"] = probe_refused_frames(page, CHAT_ORIGIN, self.code, pump)
             part["csp"] = self.clean(read_messages(page)["csp"])
             self.say("quadros recusados (carregou?): %s; csp %s" % (part["recusados"], part["csp"]))
-            # Um quadro do próprio app, sem endereço: não é uma reunião, e não ganha a câmera nem a tela.
+            # Um quadro do próprio app, sem endereço: não é uma reunião, e não ganha a câmera, o microfone nem a tela.
             part["vazio"] = self.clean(probe_blank_frame(page, pump))
             self.say("o quadro vazio do app pediu: %s" % part["vazio"])
             # O quadro que deixa a reunião: só um documento de reunião ganha a câmera e a tela.
-            frame, _ = self.open_frame(page, pump, part, before)
+            frame = self.reach_meeting(page, pump, part)
             part["saiu"] = (self.clean(probe_left_meeting(page, CHAT_ORIGIN, self.code, pump)) if frame is not None
                             else {"erro": "sem o quadro"})
             self.say("o quadro que deixa a reuniao: %s" % part["saiu"])
@@ -775,7 +1152,9 @@ class _Item:
         """7. O que vazou para os diagnósticos (no texto cru), pelo rótulo."""
         found = []
         for label, values in (("codigo", [self.code]), ("passe", self.passes), ("chave", [self.key]),
-                              ("pessoa", [PERSON]), ("empresa", [COMPANY]), ("assunto", [SUBJECT])):
+                              ("pessoa", [PERSON]), ("empresa", [COMPANY]), ("assunto", [SUBJECT]),
+                              ("link", [CHAT_ORIGIN + "/r/" + str(self.code),
+                                        "starsonic://reuniao/" + str(self.code)])):
             if any(leaks(text, [value for value in values if value]) for text in self.raw_logs):
                 found.append(label)
         self.record["vazou"] = found
@@ -801,6 +1180,14 @@ class _Item:
                 self.say("desfazer %s falhou: %s" % (name, type(error).__name__))
         undone = self.record["desfeito"]
         try:
+            text = read_clipboard()
+            if text and self.code and self.code in text:
+                clear_clipboard()
+                text = read_clipboard()
+            undone["area_de_transferencia"] = not (text and self.code and self.code in text)
+        except Exception:   # noqa: BLE001
+            undone["area_de_transferencia"] = False
+        try:
             undone["hosts"] = (not getattr(self, "hosts_written", False)
                                or smoke.HOSTS_FILE.read_bytes() == self.original_hosts)
         except OSError:
@@ -819,8 +1206,8 @@ def run_meeting(smoke, pw, win, exe, capturas, result, problems, chat_binary) ->
     abertura (o chat, a frente, a conferência do nome) e a página que não veio pela frente levantam SmokeFailure."""
     record = result["reuniao"] = {"endereco": None, "webview2": None, "principal": {},
                                   "tela": {"tentativas": [], "ok": None}, "lna": {}, "recusas": {}, "vazou": None,
-                                  "desfeito": {"hosts": None, "certificado": None}}
-    item = _Item(smoke, pw, exe, capturas, result, problems, record)
+                                  "desfeito": {"hosts": None, "certificado": None, "area_de_transferencia": None}}
+    item = _Item(smoke, pw, win, exe, capturas, result, problems, record)
     try:
         try:
             item.start(chat_binary)

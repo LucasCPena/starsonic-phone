@@ -8,6 +8,7 @@ import pathlib
 import re
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -34,18 +35,27 @@ class ArgumentsTest(unittest.TestCase):
 
 
 # As linhas que cada abertura tem de escrever, inteiras.
-MAIN_LINES = ["navegacao do quadro permitida: https://chat.starcloud-starsonic.com.br",
-              "permissao permitida (quadro): 2 https://chat.starcloud-starsonic.com.br",
+CHAT = "https://chat.starcloud-starsonic.com.br"
+MAIN_LINES = ["reunioes: link do app",
+              "navegacao do quadro permitida: " + CHAT,
+              "permissao permitida (quadro): 2 " + CHAT,
+              "permissao permitida (quadro): 1 " + CHAT,
               "captura de tela permitida (quadro)",
-              "permissao negada: 2 https://app.starsonic.local"]
+              "permissao negada: 2 https://app.starsonic.local",
+              "janela nova bloqueada: https://exemplo.com.br",
+              "navegacao bloqueada: https://exemplo.org"]
 REFUSAL_LINES = ["permissao negada: 2 https://app.starsonic.local",
-                 "navegacao bloqueada: https://chat.starcloud-starsonic.com.br",
-                 "captura de tela cancelada"]
+                 "navegacao bloqueada: " + CHAT,
+                 "captura de tela cancelada",
+                 "permissao negada (quadro): 1 (sem documento)"]
+# A do microfone do quadro que não é de reunião, procurada pelo começo.
+BLANK_MICROPHONE_START = "permissao negada (quadro): 1 "
 # As do quadro que deixa a reunião (o "saiu" com o navegou), na abertura das recusas; a primeira, pelo começo.
-LEFT_LINES = ["permissao negada (quadro): 2 https://chat.starcloud-starsonic.com.br",
+LEFT_LINES = ["permissao negada (quadro): 2 " + CHAT,
               "captura de tela cancelada (quadro)"]
 LEFT_NEEDED = ["permissao negada (quadro): 2 ", LEFT_LINES[1]]
 NOT_ALLOWED = {"erro": "NotAllowedError: Permission denied"}
+CODE = "k7q49xwpht"
 
 
 def missing(launch, line):
@@ -62,15 +72,28 @@ def left_meeting():
 
 
 def complete():
-    """O record de uma prova que passa: o da rodada que passou no WebView2 de verdade (o quadro que deixa a reunião
-    não navegou: o bloqueio valeu, e nenhuma linha de recusa do quadro foi preciso)."""
+    """O record de uma prova que passa: a reunião aberta pelo link do app na vista de verdade, a página no quadro dela
+    (a entrada do colega, a mídia, o "Entrar" clicado), as sondas das regras e as recusas."""
     return {"endereco": "privado", "webview2": "Edg/154.0.0.0",
-            "principal": {"argumentos": "", "mensagens": ["pronta", "estado:entrada"], "microfone": True, "quadro": True,
+            "principal": {"argumentos": "", "mensagens": ["pronta", "estado:entrada"], "microfone": True,
+                          "quadro": True,
+                          "etapas": ["conta", "chat", "aba", "linha", "copiar", "link do app", "quadro"],
+                          "copiar": {"linha": True, "link": True},
+                          "atributos": {"allow": True, "endereco": True, "titulo": True},
+                          "janela": {"logicos": [1280, 800], "grande": True},
+                          "foco": {"quadro_ativo": True, "documento": True},
+                          "agente": {"edg": 154},
                           "entrada": {"nome": "Ana Souza", "largura": 1280, "imagem": "ligada", "semAcesso": False,
                                       "entrar": True},
                           "midia": {"faixas": ["audio:live", "video:live"]},
                           "do_app": {"camera": dict(NOT_ALLOWED)},
                           "alto_falante": {"saidas": 3, "ok": True, "trocou": True},
+                          "mensagem_do_quadro": {"tem_ponte": True, "app_aberto": True, "agiu": False},
+                          "janela_do_quadro": {"nova": {"aberta": False}, "topo": {"ficou": True},
+                                               "tela_cheia": {"entrou": False, "erro": "TypeError",
+                                                              "janela_igual": True}},
+                          "depois_do_entrar": {"clicou": True, "telas": ["entrando", "aviso"],
+                                               "mensagens": ["pronta", "estado:entrada"]},
                           "fechou": True, "console": [], "csp": [], "diagnostico": list(MAIN_LINES)},
             "tela": {"tentativas": [{"captura": "pedaco", "resultado": {"faixa": "live", "superficie": "monitor"},
                                      "diagnostico": []}], "ok": "pedaco"},
@@ -78,11 +101,12 @@ def complete():
             "recusas": {"argumentos": "",
                         "do_app": {"camera": dict(NOT_ALLOWED), "tela": dict(NOT_ALLOWED)},
                         "recusados": {"administracao": False, "consulta": False, "de_fora": False},
-                        "vazio": {"camera": dict(NOT_ALLOWED), "tela": dict(NOT_ALLOWED)},
+                        "vazio": {"camera": dict(NOT_ALLOWED), "tela": dict(NOT_ALLOWED),
+                                  "microfone": dict(NOT_ALLOWED)},
                         "saiu": {"navegou": False, "camera": None, "tela": None},
                         "fechou": True, "csp": [], "diagnostico": list(REFUSAL_LINES)},
             "vazou": [],
-            "desfeito": {"hosts": True, "certificado": True}}
+            "desfeito": {"hosts": True, "certificado": True, "area_de_transferencia": True}}
 
 
 class LogTest(unittest.TestCase):
@@ -95,13 +119,23 @@ class LogTest(unittest.TestCase):
                            "2026-11-24 10:00:05.006 chat: chatKey",
                            "2026-11-24 10:00:06.007 quadro fora da regra: https://chat.starcloud-starsonic.com.br",
                            "2026-11-24 10:00:07.008 mensagem ignorada de https://chat.starcloud-starsonic.com.br",
-                           "2026-11-24 10:00:08.009 quadro sem o evento do conteudo", ""])
+                           "2026-11-24 10:00:08.009 quadro sem o evento do conteudo",
+                           "2026-11-24 10:00:09.010 reunioes: link do app",
+                           "2026-11-24 10:00:10.011 reunioes: link aberto: https://exemplo.com.br",
+                           "2026-11-24 10:00:11.012 permissao deixada (janela): 1 https://app.starsonic.local",
+                           "2026-11-24 10:00:12.013 janela nova bloqueada: https://exemplo.com.br",
+                           "2026-11-24 10:00:13.014 mensagem ignorada (quadro)",
+                           "2026-11-24 10:00:14.015 pedido para sair (interface)", ""])
         self.assertEqual(reuniao_fumaca.log_lines(log),
                          ["permissao negada: 2 https://app.starsonic.local", "captura de tela cancelada",
                           "navegacao bloqueada: file:", "o quadro nao carregou (erro 7)",
                           "quadro fora da regra: https://chat.starcloud-starsonic.com.br",
                           "mensagem ignorada de https://chat.starcloud-starsonic.com.br",
-                          "quadro sem o evento do conteudo"])
+                          "quadro sem o evento do conteudo", "reunioes: link do app",
+                          "reunioes: link aberto: https://exemplo.com.br",
+                          "permissao deixada (janela): 1 https://app.starsonic.local",
+                          "janela nova bloqueada: https://exemplo.com.br", "mensagem ignorada (quadro)",
+                          "pedido para sair (interface)"])
 
     def test_a_secret_in_the_log_is_found(self):
         log = "2026-11-24 10:00:00.001 navegacao bloqueada: https://exemplo.com.br/r/k7q49xwpht"
@@ -151,6 +185,21 @@ class VerdictTest(unittest.TestCase):
             (("recusas", "vazio", "camera"), {"faixas": ["video:live"]}, "quadro vazio"),
             (("recusas", "vazio", "tela"), {"faixa": "live", "superficie": "monitor"}, "quadro vazio"),
             (("recusas", "vazio", "tela"), {"erro": "sem resposta"}, "quadro vazio"),
+            (("recusas", "vazio", "microfone"), {"faixas": ["audio:live"]}, "quadro vazio"),
+            (("principal", "copiar", "link"), False, "Copiar link"),
+            (("principal", "copiar"), {}, "Copiar link"),
+            (("principal", "atributos", "allow"), False, "allow"),
+            (("principal", "atributos", "endereco"), False, "endereco do quadro"),
+            (("principal", "janela", "grande"), False, "tamanho grande"),
+            (("principal", "mensagem_do_quadro", "app_aberto"), False, "mensagem do quadro"),
+            (("principal", "mensagem_do_quadro", "agiu"), True, "mensagem do quadro"),
+            (("principal", "mensagem_do_quadro"), {}, "mensagem do quadro"),
+            (("principal", "janela_do_quadro", "topo", "ficou"), False, "janela de cima"),
+            (("principal", "janela_do_quadro", "tela_cheia", "entrou"), True, "tela cheia"),
+            (("principal", "janela_do_quadro", "tela_cheia", "janela_igual"), False, "tela cheia"),
+            (("principal", "depois_do_entrar", "clicou"), False, "Entrar da pagina"),
+            (("principal", "depois_do_entrar", "telas"), [], "Entrar da pagina"),
+            (("desfeito", "area_de_transferencia"), False, "area de transferencia"),
             (("principal", "fechou"), False, "nao fechou"),
             (("recusas", "fechou"), None, "nao fechou"),
             (("recusas", "saiu"), None, "deixa a reuniao"),
@@ -174,13 +223,14 @@ class VerdictTest(unittest.TestCase):
             for line in lines:
                 record = complete()
                 record[part]["diagnostico"] = [l for l in record[part]["diagnostico"] if l != line]
-                self.assertEqual(reuniao_fumaca.problems_of(record), [missing(launch, line)])
+                needed = BLANK_MICROPHONE_START if line.startswith(BLANK_MICROPHONE_START) else line
+                self.assertEqual(reuniao_fumaca.problems_of(record), [missing(launch, needed)])
 
-    def test_a_blank_frame_that_was_not_reached_fails_for_both(self):
+    def test_a_blank_frame_that_was_not_reached_fails_for_all_three(self):
         record = complete()
         record["recusas"]["vazio"] = {"erro": "sem o quadro"}
         problems = reuniao_fumaca.problems_of(record)
-        self.assertEqual(len(problems), 2, problems)
+        self.assertEqual(len(problems), 3, problems)
         for problem in problems:
             self.assertIn("quadro vazio", problem)
 
@@ -225,7 +275,9 @@ class VerdictTest(unittest.TestCase):
     def test_a_frame_held_in_the_meeting_needs_no_refusal_lines(self):
         record = complete()
         self.assertEqual(record["recusas"]["saiu"], {"navegou": False, "camera": None, "tela": None})
-        self.assertEqual([l for l in record["recusas"]["diagnostico"] if "(quadro)" in l], [])
+        # So as linhas do quadro vazio (o microfone dele); as do quadro que deixa a reuniao nao estao la.
+        self.assertEqual([l for l in record["recusas"]["diagnostico"] if "(quadro)" in l],
+                         ["permissao negada (quadro): 1 (sem documento)"])
         self.assertEqual(reuniao_fumaca.problems_of(record), [])
 
     def test_a_frame_that_left_the_meeting_needs_both_refusals(self):
@@ -247,11 +299,177 @@ class VerdictTest(unittest.TestCase):
         record["lna"] = {"argumentos": "", "quadro": False, "mensagens": [], "console": ["x"], "diagnostico": ["y"]}
         self.assertEqual(reuniao_fumaca.problems_of(record), [])
 
+    def test_the_view_opening_needs_the_link_line_and_the_frame_lines(self):
+        # A reunião abre pelo link do app, na vista: o núcleo diz que o link chegou, e o quadro dela passa pela regra
+        # (a navegação, a câmera, o microfone e a tela do quadro).
+        needed = ["reunioes: link do app", "navegacao do quadro permitida: " + CHAT,
+                  "permissao permitida (quadro): 2 " + CHAT, "permissao permitida (quadro): 1 " + CHAT,
+                  "captura de tela permitida (quadro)"]
+        self.assertEqual([line for line in needed if line in MAIN_LINES], needed)
+        for line in needed:
+            record = complete()
+            record["principal"]["diagnostico"] = [l for l in MAIN_LINES if l != line]
+            self.assertEqual(reuniao_fumaca.problems_of(record), [missing("principal", line)], line)
+        # A página que não veio ao quadro da vista: o problema diz até que etapa o app chegou.
+        record = complete()
+        record["principal"]["quadro"] = False
+        record["principal"]["etapas"] = ["conta", "chat", "aba: falhou (TimeoutError)"]
+        problems = reuniao_fumaca.problems_of(record)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("aba: falhou (TimeoutError)", problems[0])
+        # Uma sonda que quebrou aparece com o nome dela, e o que ela devia mostrar também falta.
+        record = complete()
+        record["principal"]["erros"] = {"copiar": "TimeoutError: esperou 20 s"}
+        problems = reuniao_fumaca.problems_of(record)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("copiar", problems[0])
+
+    def test_a_frame_message_acted_on_by_the_bridge_fails(self):
+        for answer in ({"tem_ponte": True, "app_aberto": False, "agiu": True},
+                       {"tem_ponte": True, "app_aberto": True, "agiu": True},
+                       {"tem_ponte": True, "app_aberto": False, "agiu": False}):
+            record = complete()
+            record["principal"]["mensagem_do_quadro"] = answer
+            problems = reuniao_fumaca.problems_of(record)
+            self.assertEqual(len(problems), 1, (answer, problems))
+            self.assertIn("mensagem do quadro", problems[0])
+        # A mensagem que chegou ao tratador da janela e foi ignorada: a linha, o app aberto e a ponte parada.
+        record = complete()
+        record["principal"]["diagnostico"].append("mensagem ignorada (quadro)")
+        self.assertEqual(reuniao_fumaca.problems_of(record), [])
+        # O quit que o núcleo recebeu da interface é a ponte agindo: o log mostra.
+        self.assertTrue(reuniao_fumaca.bridge_acted("a\n2026-11-26 10:00:00.001 pedido para sair (interface)\n"))
+        self.assertFalse(reuniao_fumaca.bridge_acted("2026-11-26 10:00:00.001 pedido para sair (--sair)\n"))
+        self.assertFalse(reuniao_fumaca.bridge_acted(""))
+
+    def test_the_window_rule_line_for_the_microphone_is_judged(self):
+        # O microfone dado ao quadro que não é de reunião, com a linha da regra da janela: a causa é a regra da janela.
+        line = "permissao deixada (janela): 1 https://app.starsonic.local"
+        record = complete()
+        record["recusas"]["vazio"]["microfone"] = {"faixas": ["audio:live"]}
+        record["recusas"]["diagnostico"].append(line)
+        problems = reuniao_fumaca.problems_of(record)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("quadro vazio", problems[0])
+        self.assertIn("regra da janela deixou", problems[0])
+        self.assertIn(line, problems[0])
+        # Sem a linha da janela, é um microfone dado sem ninguém ter sido consultado (a permissão guardada).
+        record = complete()
+        record["recusas"]["vazio"]["microfone"] = {"faixas": ["audio:live"]}
+        problems = reuniao_fumaca.problems_of(record)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("sem linha da regra da janela", problems[0])
+        # O microfone negado, com a linha do quadro, passa; uma linha da janela do app (a página dele) não atrapalha.
+        record = complete()
+        record["recusas"]["diagnostico"].append(line)
+        self.assertEqual(reuniao_fumaca.problems_of(record), [])
+        # O microfone do quadro da reunião tem de passar pela regra do quadro: sem a linha dele, o portão reprova.
+        record = complete()
+        record["principal"]["diagnostico"] = [l for l in MAIN_LINES if l != "permissao permitida (quadro): 1 " + CHAT]
+        record["principal"]["diagnostico"].append(line)
+        self.assertEqual(reuniao_fumaca.problems_of(record),
+                         [missing("principal", "permissao permitida (quadro): 1 " + CHAT)])
+
+    def test_the_copied_link_must_be_the_meeting_link(self):
+        good = reuniao_local.CHAT_ORIGIN + "/r/" + CODE
+        self.assertTrue(reuniao_fumaca.copied_link_is_meeting_link(good, CODE))
+        other = "https://chat.exemplo.com.br/r/" + CODE + "\r\n"
+        self.assertTrue(reuniao_fumaca.copied_link_is_meeting_link(other, CODE))
+        for wrong in (None, "", "starsonic://reuniao/" + CODE, good + "#p=abc", good + "?x=1", good + "/",
+                      reuniao_local.CHAT_ORIGIN + "/r/outracodigo", "http://chat.exemplo.com.br/r/" + CODE,
+                      "veja " + good, good + " " + good):
+            self.assertFalse(reuniao_fumaca.copied_link_is_meeting_link(wrong, CODE), wrong)
+
+    def test_no_line_has_the_code_or_the_pass(self):
+        link = reuniao_local.CHAT_ORIGIN + "/r/" + CODE
+        app_link = "starsonic://reuniao/" + CODE
+        log = "\r\n".join(["2026-11-26 10:00:00.001 reunioes: link do app",
+                            "2026-11-26 10:00:01.002 reunioes: link aberto: https://exemplo.com.br",
+                            "2026-11-26 10:00:02.003 mensagem ignorada (quadro)"])
+        self.assertEqual(reuniao_fumaca.leaks(log, [CODE, "abc123", link, app_link]), [])
+        for line in ("navegacao bloqueada: " + link, "reunioes: link do app " + app_link,
+                     "quadro fora da regra: " + CODE):
+            self.assertNotEqual(reuniao_fumaca.leaks("2026-11-26 10:00:00.001 " + line, [CODE, link, app_link]), [])
+        # O que a fumaça escreve no registro do job não leva o código, nem o link com ele.
+        said = reuniao_fumaca.scrub("abriu " + app_link + " e " + link, {"codigo": CODE})
+        self.assertNotIn(CODE, said)
+        # Um vazamento achado reprova, com o rótulo.
+        record = complete()
+        record["vazou"] = ["codigo", "link"]
+        problems = reuniao_fumaca.problems_of(record)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("link", problems[0])
+
     def test_a_partial_record_fails_without_raising(self):
         for record in ({}, {"endereco": "privado"}):
             problems = reuniao_fumaca.problems_of(record)
             self.assertIsInstance(problems, list)
             self.assertNotEqual(problems, [], record)
+
+
+# O ensaio sem o app: no lugar da vista, a janela de cima põe o quadro da reunião como ela (o src e o allow juntos, o
+# title "Reunião") e responde ao "pronta" com o passe.
+OPEN_SCRIPT = """([origin, code, allow]) => {
+  const state = window.__reuniao;
+  const frame = document.createElement('iframe');
+  frame.id = 'reuniao-do-ensaio';
+  frame.title = 'Reunião';
+  frame.allow = allow;
+  frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483647;background:#fff';
+  frame.src = origin + '/r/' + code;
+  state.mandar = (tipo, campos) => frame.contentWindow.postMessage({ ...campos, starsonic: 1, tipo }, origin);
+  document.body.append(frame);
+}"""
+
+
+def open_meeting(page, origin, code, meeting_pass, pump, timeout=30):
+    """Põe o quadro, espera o "pronta", manda o passe e espera o primeiro estado da entrada. Devolve o
+    read_messages(page) mais o "quadro": o Frame do Playwright da reunião, ou None."""
+    page.evaluate(reuniao_fumaca.STATE_SCRIPT, origin)
+    page.evaluate(OPEN_SCRIPT, [origin, code, reuniao_fumaca.ALLOW])
+    deadline = time.monotonic() + timeout
+    if reuniao_fumaca._wait(lambda: reuniao_fumaca._has(page, "pronta"), deadline, pump):
+        page.evaluate("(passe) => window.__reuniao.mandar('passe', { passe, aparelhos: {} })", meeting_pass)
+        reuniao_fumaca._wait(lambda: reuniao_fumaca._has(page, "estado:entrada"), deadline, pump)
+    said = reuniao_fumaca.read_messages(page)
+    said["quadro"] = reuniao_fumaca._frame_of(page, origin + "/r/")
+    return said
+
+
+def close_meeting(page):
+    page.evaluate("() => { const e = document.getElementById('reuniao-do-ensaio'); if (e) e.remove(); }")
+
+
+class BoundedTest(unittest.TestCase):
+    def test_a_probe_that_hangs_is_recorded_and_the_smoke_goes_on(self):
+        import threading
+        released = threading.Event()
+        killed = []
+
+        def hung():
+            released.wait(10)   # a chamada presa: só cai quando o vigia mata o app
+            raise RuntimeError("o app caiu")
+
+        answer = reuniao_fumaca.bounded(0.2, lambda: (killed.append(1), released.set()), hung, "a tela")
+        self.assertEqual(killed, [1])
+        self.assertEqual(answer["erro"], "sem resposta em 0 s")
+        self.assertEqual(answer["preso"], "a tela: RuntimeError")
+
+    def test_a_probe_that_answers_in_time_is_not_touched(self):
+        killed = []
+        self.assertEqual(reuniao_fumaca.bounded(5, lambda: killed.append(1), lambda: {"faixa": "live"}),
+                         {"faixa": "live"})
+        with self.assertRaises(ValueError):
+            reuniao_fumaca.bounded(5, lambda: killed.append(1), lambda: (_ for _ in ()).throw(ValueError("x")))
+        self.assertEqual(killed, [])
+
+    def test_a_hung_screen_probe_counts_as_no_screen_capture(self):
+        record = complete()
+        record["tela"] = {"tentativas": [{"captura": "pedaco", "resultado": {"erro": "sem resposta em 45 s",
+                                                                              "preso": "a tela: Error"},
+                                          "diagnostico": []}], "ok": None}
+        problems = reuniao_fumaca.problems_of(record)
+        self.assertEqual(problems, ["nenhuma tentativa capturou a tela"])
 
 
 class _Handle:
@@ -342,7 +560,7 @@ class RehearsalTest(unittest.TestCase):
         self.pump = self.page.wait_for_timeout
 
     def test_the_page_opens_in_a_frame_of_a_window_with_the_origin_of_the_app(self):
-        opened = reuniao_fumaca.open_meeting(self.page, reuniao_local.CHAT_ORIGIN, self.code, self.meeting_pass, self.pump)
+        opened = open_meeting(self.page, reuniao_local.CHAT_ORIGIN, self.code, self.meeting_pass, self.pump)
         self.assertGreater(self.front.connections, 0)
         frame = opened["quadro"]
         self.assertIsNotNone(frame)
@@ -357,7 +575,7 @@ class RehearsalTest(unittest.TestCase):
         self.assertEqual(reuniao_fumaca.probe_media(frame), {"faixas": ["audio:live", "video:live"]})
         self.assertIs(reuniao_fumaca.probe_speaker(frame).get("ok"), True)
         self.assertEqual(reuniao_fumaca.probe_screen(frame, self.pump).get("faixa"), "live")
-        reuniao_fumaca.close_meeting(self.page)
+        close_meeting(self.page)
         self.assertEqual([f.url for f in self.page.frames if f.url.startswith(reuniao_local.CHAT_ORIGIN)], [])
         # A reunião no quadro não deixa erro no console (lido antes dos quadros recusados: cada recusa deixa o dela).
         errors = [text for kind, text in self.console if kind == "error" and "speaker-selection" not in text]
@@ -370,10 +588,11 @@ class RehearsalTest(unittest.TestCase):
         # O quadro do app sem endereço: aqui o Chromium dá tudo, e a sonda vê a câmera dada.
         blank = reuniao_fumaca.probe_blank_frame(self.page, self.pump)
         self.assertEqual(blank["camera"], {"faixas": ["video:live"]})
+        self.assertEqual(blank["microfone"], {"faixas": ["audio:live"]})
         # O quadro que deixa a reunião: aqui ele navega, e a câmera dada a ele aparece na sonda.
         second_pass = self.chat.meeting_pass(self.key, self.code)
         self.meeting_passes.append(second_pass)
-        reuniao_fumaca.open_meeting(self.page, reuniao_local.CHAT_ORIGIN, self.code, second_pass, self.pump)
+        open_meeting(self.page, reuniao_local.CHAT_ORIGIN, self.code, second_pass, self.pump)
         left = reuniao_fumaca.probe_left_meeting(self.page, reuniao_local.CHAT_ORIGIN, self.code, self.pump)
         self.assertIs(left["navegou"], True)
         self.assertEqual(left["camera"], {"faixas": ["video:live"]})

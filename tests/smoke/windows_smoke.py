@@ -70,11 +70,15 @@ Fumaça (padrão), contra o StarsonicPhone.exe instalado do build de teste (STAR
    crescendo); com o H.264 instalado, o meio de cada "Vídeo de <número>" fica perto da cor dele (± 8) numa captura; o
    Desligar, a pergunta e o Encerrar: o bye-in do 2002 e do 2004 chega ao registrador em até 15 s; o diagnostico.log
    tem as linhas "sala:" (comecou, entrou e acabou) sem nenhum dos números. O resultado vai na chave "sala".
-13. (0.5.0) a reunião dentro da janela do app (tests/smoke/reuniao_fumaca.py), depois do item 11: o programa do chat
+13. (0.5.0) a reunião dentro da janela do app, aberta pelo link starsonic://reuniao/<código> na vista de verdade, com a
+   conta do ramal no registrador falso, o computador ligado ao chat (o comando chatLink da ponte), o "Copiar link" da
+   aba (a área de transferência do Windows), o "Entrar" da página e as sondas das regras do quadro (o microfone, a
+   mensagem ao executável, a janela nova, a janela de cima e a tela cheia)
+   (tests/smoke/reuniao_fumaca.py), depois do item 11: o programa do chat
    (--chat) em modo de teste, atrás de uma frente TLS no endereço privado da máquina e na porta 8443, com uma
    autoridade feita na hora na lista do Windows (certutil) e o nome do chat no hosts; antes de abrir o app, o nome
    leva só à frente e um pedido https por ele, que só confia nessa autoridade, responde 200 por ela. Em aberturas
-   novas do app, cada uma numa pasta de dados nova, a fumaça põe a página da reunião num iframe da página do app:
+   novas do app, cada uma numa pasta de dados nova, a fumaça abre a reunião pelo link do app (o quadro é o da vista):
    a principal (a entrada do colega, a câmera e o microfone de mentira no quadro, a câmera pedida depois dele pela
    página do app, que não vem, uma mensagem do quadro ao executável, o alto-falante, a captura reuniao-entrada.png
    e a tela, com a captura que escolhe a tela inteira sozinha: a que capturou no WebView2 de verdade), uma com a
@@ -2623,8 +2627,11 @@ def run_meeting_only(args, result):
     chat = meeting_inputs(args, exe)
     capturas = pathlib.Path(args.capturas)
     problems = []
+    registrar = None
     try:
         wait_app_gone(exe)
+        # A conta da pessoa (o ramal 2001) entra no registrador falso: o chat só conhece a pessoa de uma conta conectada.
+        registrar = Registrar(args.controle, python=args.python)
         with sync_playwright() as pw:
             # reuniao_fumaca.py recebe este módulo: um import daria uma segunda cópia dele, com outra SmokeFailure.
             run_meeting(sys.modules[__name__], pw, win, exe, capturas, result, problems, chat)
@@ -2633,6 +2640,8 @@ def run_meeting_only(args, result):
         log("OK: a pagina da reuniao abriu no quadro da janela do app, a camera, o microfone, o alto-falante e a "
             "tela chegaram a ela pela regra do app, e as recusas aconteceram")
     finally:
+        if registrar is not None:
+            registrar.stop()
         undo_browser_policy(result)
 
 

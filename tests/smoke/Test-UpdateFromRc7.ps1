@@ -104,6 +104,71 @@ function Invoke-RegistrarCommand([int]$Port, [string]$Line) {
 }
 
 $registrar = $null
+# Os argumentos do WebView2 pela politica da maquina (HKLM), como o windows_smoke.py: desde o WebView2 150, um programa
+# aberto como administrador nao recebe a variavel WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS. O valor tem o nome do exe. O
+# estado de antes (as duas vistas do registro, a de 64 e a de 32 bits) fica guardado e volta no fim.
+$policyPath = 'Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+$policyName = 'StarsonicPhone.exe'
+$policyBefore = @{}
+$policyViews = @{ '64' = [Microsoft.Win32.RegistryView]::Registry64; '32' = [Microsoft.Win32.RegistryView]::Registry32 }
+
+function Get-PolicyState([Microsoft.Win32.RegistryView]$View) {
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $View)
+    try {
+        $key = $base.OpenSubKey($policyPath)
+        if (-not $key) { return @{ Exists = $false; Value = $null } }
+        try {
+            return @{ Exists = $true; Value = $key.GetValue($policyName, $null) }
+        } finally { $key.Close() }
+    } finally { $base.Close() }
+}
+
+function Set-PolicyArguments([string]$Arguments) {
+    foreach ($label in $policyViews.Keys) {
+        if (-not $policyBefore.ContainsKey($label)) { $policyBefore[$label] = Get-PolicyState $policyViews[$label] }
+    }
+    foreach ($label in $policyViews.Keys) {
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $policyViews[$label])
+        try {
+            $key = $base.CreateSubKey($policyPath)
+            try { $key.SetValue($policyName, $Arguments, [Microsoft.Win32.RegistryValueKind]::String) } finally { $key.Close() }
+        } finally { $base.Close() }
+    }
+}
+
+function Restore-PolicyArguments {
+    foreach ($label in @($policyBefore.Keys)) {
+        $before = $policyBefore[$label]
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $policyViews[$label])
+        try {
+            if ($before.Exists -and $null -ne $before.Value) {
+                $key = $base.CreateSubKey($policyPath)
+                try { $key.SetValue($policyName, $before.Value, [Microsoft.Win32.RegistryValueKind]::String) } finally { $key.Close() }
+            } else {
+                $key = $base.OpenSubKey($policyPath, $true)
+                if ($key) {
+                    try { $key.DeleteValue($policyName, $false) } finally { $key.Close() }
+                }
+                # A chave que o ensaio criou sai, da mais funda para cima, se ficou vazia.
+                if (-not $before.Exists) {
+                    $parts = $policyPath.Split('\')
+                    for ($depth = $parts.Count; $depth -ge 1; $depth--) {
+                        $path = ($parts[0..($depth - 1)]) -join '\'
+                        $key = $base.OpenSubKey($path)
+                        if (-not $key) { continue }
+                        $empty = ($key.SubKeyCount -eq 0 -and $key.ValueCount -eq 0)
+                        $key.Close()
+                        if (-not $empty) { break }
+                        $base.DeleteSubKey($path, $false)
+                    }
+                }
+            }
+        } catch {
+            Write-Warning "A politica do WebView2 (vista de $label bits) nao foi desfeita: $($_.Exception.Message)"
+        } finally { $base.Close() }
+    }
+}
+
 $failed = $null
 try {
     # 1. A rc.7 do release, conferida pelo versao.json dela (a mesma conferencia do atualizador).
@@ -198,13 +263,9 @@ try {
     }
 
     # 4. O instalador novo por cima, em silencio, com a rc.7 aberta (como o atualizador da rc.7 faz). O app que ele
-    # reabre herda a variavel do CDP do WebView2.
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333 --autoplay-policy=no-user-gesture-required'
-    try {
-        Invoke-Setup -File $Setup -Arguments '/S'
-    } finally {
-        Remove-Item Env:\WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
-    }
+    # reabre le os argumentos do WebView2 (o CDP) da politica da maquina, que volta ao que era no fim (o finally).
+    Set-PolicyArguments '--remote-debugging-port=9333 --autoplay-policy=no-user-gesture-required'
+    Invoke-Setup -File $Setup -Arguments '/S'
     if (-not (Wait-Until -TimeoutSeconds 10 -Condition { $rc7.HasExited })) {
         throw 'A rc.7 continua aberta depois do instalador novo.'
     }
@@ -241,6 +302,7 @@ try {
 } catch {
     $failed = $_.Exception.Message
 } finally {
+    Restore-PolicyArguments
     foreach ($process in Get-InstalledApp) {
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
     }

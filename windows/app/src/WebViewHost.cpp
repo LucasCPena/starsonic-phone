@@ -219,6 +219,11 @@ void WebViewHost::Configure() {
                 if (!allowed && !KeepOutOfProfile(args)) Log(kNoProfileChoice);
                 args->put_State(allowed ? COREWEBVIEW2_PERMISSION_STATE_ALLOW : COREWEBVIEW2_PERMISSION_STATE_DENY);
                 if (!allowed) Log("permissao negada: " + std::to_string(static_cast<int>(kind)) + " " + RedactUrl(url));
+                // (0.5.0) Um pedido que a regra da janela deixa passar: so o tipo e a origem. Um quadro com a permissao
+                // do perfil, ou o pedido de um quadro que chegou aqui com a origem do app, aparece nesta linha.
+                if (allowed) {
+                    Log("permissao deixada (janela): " + std::to_string(static_cast<int>(kind)) + " " + RedactUrl(url));
+                }
                 return S_OK;
             })
             .Get(),
@@ -493,8 +498,10 @@ void WebViewHost::Configure() {
                 args->get_Source(&source);
                 const std::string from = TakeString(source);
                 if (!IsAppUrl(from)) {
-                    // So o esquema e o servidor: o endereco de um quadro de reuniao leva o codigo dela.
-                    Log("mensagem ignorada de " + RedactUrl(from));
+                    // (0.5.0) A mensagem de um quadro de reuniao (o documento que a mandou, o Source do evento): sem o
+                    // endereco, que leva o codigo dela. As outras: so o esquema e o servidor.
+                    Log(IsMeetingUrl(from) ? std::string("mensagem ignorada (quadro)")
+                                           : "mensagem ignorada de " + RedactUrl(from));
                     return S_OK;
                 }
                 LPWSTR json = nullptr;
