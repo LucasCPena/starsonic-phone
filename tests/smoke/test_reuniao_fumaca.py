@@ -657,6 +657,39 @@ class ScreenRetryTest(unittest.TestCase):
         self.assertEqual(len(attempts), 1)
         self.assertEqual(reuniao_fumaca.problems_of(with_attempts(attempts)), [])
 
+    def closed_false(self, attempts):
+        record = with_attempts(attempts)
+        record["principal"]["fechou"] = False
+        return reuniao_fumaca.problems_of(record)
+
+    def test_the_main_launch_killed_by_the_watchdog_may_not_close_when_the_retry_captured(self):
+        attempts = [{"captura": "pedaco", "resultado": HUNG},
+                    {"captura": "pedaco", "repeticao": True, "resultado": CAPTURED}]
+        self.assertEqual(self.closed_false(attempts), [])
+
+    def test_a_main_launch_that_did_not_close_without_a_watchdog_still_fails(self):
+        attempts = [{"captura": "pedaco", "resultado": CAPTURED}]
+        self.assertEqual(self.closed_false(attempts), ["a abertura principal nao fechou com o --sair (False)"])
+        # Uma tela que nao prendeu e foi repetida por engano tambem nao desculpa o fechou False.
+        attempts = [{"captura": "pedaco", "resultado": {"erro": "sem resposta"}},
+                    {"captura": "pedaco", "repeticao": True, "resultado": CAPTURED}]
+        self.assertIn("a abertura principal nao fechou com o --sair (False)", self.closed_false(attempts))
+
+    def test_two_hangs_with_the_main_launch_not_closed_fail_with_both_problems(self):
+        attempts = [{"captura": "pedaco", "resultado": HUNG},
+                    {"captura": "pedaco", "repeticao": True, "resultado": HUNG}]
+        self.assertEqual(self.closed_false(attempts), ["nenhuma tentativa capturou a tela",
+                                                       "a abertura principal nao fechou com o --sair (False)"])
+
+    def test_the_retry_launch_must_close_when_it_is_in_the_record(self):
+        attempts = [{"captura": "pedaco", "resultado": HUNG},
+                    {"captura": "pedaco", "repeticao": True, "resultado": CAPTURED}]
+        record = with_attempts(attempts)
+        record["principal"]["fechou"] = False
+        record["tela"]["repeticao"] = {"fechou": False}
+        self.assertEqual(reuniao_fumaca.problems_of(record),
+                         ["a abertura da repeticao da tela nao fechou com o --sair (False)"])
+
     def test_an_answer_that_is_not_a_hang_is_not_retried(self):
         attempts, calls = self.run_round({"erro": "sem resposta"})
         self.assertEqual(calls, [])

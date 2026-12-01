@@ -871,8 +871,16 @@ def problems_of(record: dict) -> list[str]:
                         % (_part(refusals, "sem_allow") or refusals.get("sem_allow"),))
     if main.get("quadro") is True and not main.get("passes_vistos"):
         problems.append("a fumaca nao viu nenhum passe nas respostas do chat: a conferencia dos logs ficaria vazia")
-    for part, name in ((main, "principal"), (refusals, "das recusas")):
-        if part.get("fechou") is not True:
+    # A abertura principal em que o vigia matou o app na tela presa (a primeira tentativa prendeu) nao fecha com o
+    # --sair: com a repeticao que capturou, isso e esperado (o record diz por que em principal.fechou_porque). Nos
+    # outros casos (sem prisao, prisao sem repeticao que capturou, outro motivo) o fechou segue conferido.
+    killed = watchdog_killed_main(record)
+    closing = [(main, "principal", killed), (refusals, "das recusas", False)]
+    repetition = _part(record, "tela", "repeticao")
+    if repetition:
+        closing.append((repetition, "da repeticao da tela", False))
+    for part, name, excused in closing:
+        if part.get("fechou") is not True and not excused:
             problems.append("a abertura %s nao fechou com o --sair (%s)" % (name, part.get("fechou")))
     left = _part(refusals, "saiu")
     left_lines = []
@@ -938,6 +946,15 @@ def _captured(answer) -> bool:
 def _hung(answer) -> bool:
     """A sonda da tela que o vigia matou (o bounded diz "preso"), diferente de uma resposta que só não capturou."""
     return isinstance(answer, dict) and bool(answer.get("preso"))
+
+
+def watchdog_killed_main(record: dict) -> bool:
+    """O vigia matou o app da abertura principal na tela presa e a repeticao capturou: o fechou False dela e
+    esperado."""
+    attempts = _part(record, "tela").get("tentativas")
+    attempts = [one for one in attempts if isinstance(one, dict)] if isinstance(attempts, list) else []
+    return (len(attempts) > 1 and _hung(attempts[0].get("resultado"))
+            and any(_captured(one.get("resultado")) for one in attempts[1:]))
 
 
 def repeat_screen_once(attempts: list, retry) -> list:
@@ -1302,10 +1319,12 @@ class _Item:
         repeat_screen_once(screen["tentativas"], self.run_screen_again)
         if any(_captured(one.get("resultado")) for one in screen["tentativas"]):
             screen["ok"] = "pedaco"
+        if main.get("fechou") is False and watchdog_killed_main(self.record):
+            main["fechou_porque"] = "o vigia matou o app na tela presa, e a repeticao capturou"
 
     def main_steps(self, page, frame, hwnd, pump, main, attempt):
-        """As sondas da abertura principal, na ordem em que rodam (o dict guarda a ordem). A tela por último: o vigia que
-        mata o WebView2 de uma tela presa não estraga as outras sondas da abertura."""
+        """As sondas da abertura principal, na ordem em que rodam (o dict guarda a ordem). A tela por último: o vigia
+        que mata o WebView2 de uma tela presa não estraga as outras sondas da abertura."""
         def midia():
             self.probe(main, "midia", "midia", lambda: probe_media(frame))
             self.say("camera e microfone: %s" % main.get("midia"))

@@ -1,7 +1,7 @@
 # Teste do instalador do app novo (Task 13): instala em silencio (/S) e confere os arquivos (o exe e a pasta ui\), o
-# atalho, o registro e os links tel:/sip:/callto:/starsonic:; roda o mesmo instalador com o app aberto (como na atualizacao: o
-# app fecha pelo --sair e reabre com outro PID); desinstala em silencio e confere o que sai (tambem a pasta do
-# WebView2) e o que fica (os dados). Depois, a instalacao pela tela (a pagina do canvas, com as capturas
+# atalho, o registro e os links tel:/sip:/callto:/starsonic:; roda o mesmo instalador com o app aberto (como na
+# atualizacao: o app fecha pelo --sair e reabre com outro PID); desinstala em silencio e confere o que sai (tambem a
+# pasta do WebView2) e o que fica (os dados). Depois, a instalacao pela tela (a pagina do canvas, com as capturas
 # instalador.png e instalador-fim.png): as duas opcoes marcadas gravam o atalho e o Run com --bandeja, sem mexer no
 # desligado do Gerenciador de Tarefas; por cima, as opcoes vem como estao, e desmarcar o "Iniciar com o Windows" tira
 # o Run. Os links nao passam na frente do callto: de outro programa no HKLM. Desinstala no fim. Numa pasta escolhida
