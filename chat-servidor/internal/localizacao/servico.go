@@ -57,30 +57,63 @@ func Dentro(e banco.Empresa, agora time.Time) (dentro bool, muda time.Time) {
 }
 
 // Servico é o que a API e a página de administração dividem: a memória das posições e os avisos aos mapas.
+//
+// Os avisos de uma empresa saem na ordem em que o estado foi lido: quem avisa os mapas segura a trava da empresa da
+// leitura do estado até a entrega ao hub. Assim, o último aviso na fila de cada mapa leva sempre o estado mais novo.
 type Servico struct {
 	b   *banco.Banco
 	hub *eventos.Hub
 	rel tempo.Relogio
 	mem *Memoria
+	// depoisDeLer, quando não é nil, roda no AvisarMotorista entre a leitura do estado e a entrega do aviso: é a
+	// costura do teste da ordem dos avisos (export_test.go).
+	depoisDeLer func()
 
 	mu     sync.Mutex
 	dentro map[int64]bool // o "dentro do expediente" de cada empresa, na última varredura
+	// travas são as travas dos avisos, uma por empresa. Uma trava nunca sai daqui: trocada no meio de um aviso, ela
+	// deixaria dois avisos da mesma empresa correrem juntos.
+	travas map[int64]*sync.Mutex
 }
 
 // Novo cria o serviço, com a memória vazia.
 func Novo(b *banco.Banco, hub *eventos.Hub, rel tempo.Relogio) *Servico {
-	return &Servico{b: b, hub: hub, rel: rel, mem: NovaMemoria(), dentro: map[int64]bool{}}
+	return &Servico{b: b, hub: hub, rel: rel, mem: NovaMemoria(), dentro: map[int64]bool{},
+		travas: map[int64]*sync.Mutex{}}
 }
 
 // Memoria devolve a memória das posições.
 func (s *Servico) Memoria() *Memoria { return s.mem }
+
+// trava devolve a trava dos avisos da empresa.
+func (s *Servico) trava(empresaID int64) *sync.Mutex {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.travas[empresaID]
+	if t == nil {
+		t = &sync.Mutex{}
+		s.travas[empresaID] = t
+	}
+	return t
+}
 
 // AvisarMapas manda o evento aos computadores da empresa que mostram o mapa.
 func (s *Servico) AvisarMapas(ctx context.Context, empresaID int64, ev any) {
 	s.avisar(ctx, empresaID, nil, ev)
 }
 
+// avisar entrega o evento, com a trava da empresa.
 func (s *Servico) avisar(ctx context.Context, empresaID int64, tambem []int64, ev any) {
+	t := s.trava(empresaID)
+	t.Lock()
+	defer t.Unlock()
+	s.entregar(ctx, empresaID, tambem, ev)
+}
+
+// entregar lê os computadores do mapa da empresa (mais os de tambem) e entrega o evento ao hub. O ParaComputadores
+// só põe o evento na fila de cada conexão, sem esperar (com a fila cheia, aquela conexão fecha com 4002): ele nunca
+// espera um WebSocket lento, e por isso pode rodar com a trava da empresa, que quem chama segura.
+func (s *Servico) entregar(ctx context.Context, empresaID int64, tambem []int64, ev any) {
 	// Quando o aviso sai, a memória já mudou: um cliente que foi embora não pode deixar os mapas sem saber.
 	ctx = context.WithoutCancel(ctx)
 	ids, err := s.b.ComputadoresDoMapa(ctx, empresaID)
@@ -131,17 +164,23 @@ func (s *Servico) Motoristas(ctx context.Context, empresaID int64, agora time.Ti
 }
 
 // AvisarMotorista monta o motorista e manda {"tipo":"motorista","motorista":...} aos mapas. Uma pessoa que não
-// é motorista da empresa não gera aviso.
+// é motorista da empresa não gera aviso. A trava da empresa vai da leitura do banco e da memória até a entrega.
 func (s *Servico) AvisarMotorista(ctx context.Context, empresaID, pessoaID int64) {
-	ctx = context.WithoutCancel(ctx) // veja o avisar
+	ctx = context.WithoutCancel(ctx) // veja o entregar
+	t := s.trava(empresaID)
+	t.Lock()
+	defer t.Unlock()
 	lista, err := s.Motoristas(ctx, empresaID, s.rel.Agora())
 	if err != nil {
 		slog.Warn("localizacao: montar o motorista", "erro", err)
 		return
 	}
+	if s.depoisDeLer != nil {
+		s.depoisDeLer()
+	}
 	for _, m := range lista {
 		if m.Pessoa.ID == pessoaID {
-			s.AvisarMapas(ctx, empresaID, map[string]any{"tipo": "motorista", "motorista": m})
+			s.entregar(ctx, empresaID, nil, map[string]any{"tipo": "motorista", "motorista": m})
 			return
 		}
 	}

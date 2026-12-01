@@ -3,6 +3,7 @@ package localizacao_test
 import (
 	"context"
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -382,6 +383,44 @@ func TestServico_ConferirDeixaOQueVale(t *testing.T) {
 	ev := apitest.LerEvento[eventoMotorista](t, mapa)
 	if ev.Tipo != "motorista" || ev.Motorista.Posicao == nil {
 		t.Fatalf("evento = %+v", ev)
+	}
+}
+
+// Dois avisos do mesmo motorista chegam ao mapa na ordem em que o estado foi lido: o aviso de um PUT que leu o estado
+// antes da pausa não chega depois do aviso da pausa. O último aviso na fila leva sempre o estado mais novo.
+func TestServico_AvisosNaOrdemDoEstado(t *testing.T) {
+	a, e, mapa, cel, pessoa := motoristaComMapa(t)
+	ctx := t.Context()
+	s := a.Localizacao
+	guardaDe(a, e, pessoa, cel)
+	pausou := make(chan struct{})
+	var vez atomic.Int32
+	s.DepoisDeLer(func() {
+		if vez.Add(1) != 1 {
+			return
+		}
+		// A pausa chega entre a leitura deste aviso e a entrega dele ao hub.
+		if err := a.Banco.Pausar(ctx, e.ID, pessoa, "Admin", 1700000000000); err != nil {
+			t.Error(err)
+		}
+		go func() {
+			defer close(pausou)
+			s.ApagarPessoa(ctx, e.ID, pessoa)
+		}()
+		select {
+		case <-pausou: // sem a trava, o aviso da pausa já está na fila
+		case <-time.After(300 * time.Millisecond): // com ela, o aviso da pausa espera este sair
+		}
+	})
+	s.AvisarMotorista(ctx, e.ID, pessoa) // o aviso do PUT, com o estado de antes da pausa
+	<-pausou
+	primeiro := apitest.LerEvento[eventoMotorista](t, mapa)
+	ultimo := apitest.LerEvento[eventoMotorista](t, mapa)
+	if primeiro.Motorista.Pausa != nil || primeiro.Motorista.Posicao == nil {
+		t.Fatalf("o primeiro aviso = %+v; queria o do PUT, de antes da pausa", primeiro)
+	}
+	if ultimo.Motorista.Pausa == nil || ultimo.Motorista.Pausa.Por != "Admin" || ultimo.Motorista.Posicao != nil {
+		t.Fatalf("o último aviso = %+v; queria o da pausa, sem posição", ultimo)
 	}
 }
 
