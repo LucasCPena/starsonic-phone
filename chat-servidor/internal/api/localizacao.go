@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
@@ -170,22 +169,14 @@ func (s *servidor) listarMotoristas(w http.ResponseWriter, r *http.Request) {
 		exp = emp.Expediente
 	}
 	dentro, muda := localizacao.Dentro(emp, agora)
+	// As posições só ficam na memória do servidor: nenhum cliente (nem o web view do app) guarda a resposta em disco.
+	w.Header().Set("Cache-Control", "no-store")
 	escreverJSON(w, http.StatusOK, map[string]any{
 		"motoristas": lista, // nunca null: o Motoristas devolve uma lista, mesmo vazia
 		"dentro":     dentro,
 		"muda":       msOuNil(muda),
 		"expediente": exp,
 	})
-}
-
-// motoristaDoCaminho lê o {id} da rota. Um id que não é um inteiro positivo responde 404 naoEncontrado.
-func motoristaDoCaminho(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		escreverErro(w, http.StatusNotFound, "naoEncontrado", nil)
-		return 0, false
-	}
-	return id, true
 }
 
 // quemPausou é o nome da pessoa da vez no computador do mapa; sem pessoa (ou se ela saiu), o nome do computador.
@@ -209,7 +200,7 @@ func (s *servidor) pausarMotorista(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, ok := motoristaDoCaminho(w, r)
+	id, ok := idDoCaminho(w, r, "id")
 	if !ok {
 		return
 	}
@@ -238,7 +229,7 @@ func (s *servidor) retomarMotorista(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, ok := motoristaDoCaminho(w, r)
+	id, ok := idDoCaminho(w, r, "id")
 	if !ok {
 		return
 	}

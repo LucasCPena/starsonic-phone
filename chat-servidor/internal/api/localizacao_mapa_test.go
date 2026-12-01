@@ -65,6 +65,9 @@ func TestMotoristas_SoNoPCMarcado(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("PC marcado: %d", resp.StatusCode)
 	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("Cache-Control = %q; queria no-store", cc)
+	}
 	r := apitest.LerJSON[respostaMotoristas](t, resp)
 	if len(r.Motoristas) != 1 || r.Motoristas[0].Pessoa.ID != pessoa || r.Motoristas[0].Posicao == nil ||
 		r.Motoristas[0].Posicao.Lat != -23.5 || r.Motoristas[0].Pausa != nil {
@@ -121,9 +124,13 @@ func TestMotoristas_OutraEmpresa(t *testing.T) {
 	}
 	pcOutra := pcDoMapa(a, outra, "PC-OUTRA", "", "")
 
-	r := apitest.LerJSON[respostaMotoristas](t, a.Pedir(pcOutra, "GET", rotaMotoristas, nil))
-	if len(r.Motoristas) != 0 {
-		t.Fatalf("a outra empresa vê %+v", r.Motoristas)
+	respOutra := a.Pedir(pcOutra, "GET", rotaMotoristas, nil)
+	if respOutra.StatusCode != 200 {
+		t.Fatalf("PC da outra empresa: %d", respOutra.StatusCode)
+	}
+	brutoOutra := apitest.LerJSON[map[string]any](t, respOutra)
+	if lista, ok := brutoOutra["motoristas"].([]any); !ok || len(lista) != 0 {
+		t.Fatalf("a outra empresa vê %#v; queria []", brutoOutra["motoristas"])
 	}
 	for _, metodo := range []string{"POST", "DELETE"} {
 		s, er, _ := erroDe(t, a.Pedir(pcOutra, metodo, rotaPausa(pessoa), nil))
