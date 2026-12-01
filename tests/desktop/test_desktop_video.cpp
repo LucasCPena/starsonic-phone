@@ -558,6 +558,37 @@ TEST_CASE("a fixed window size survives the end of the last call, and a size wit
     CHECK(h.windowModes == std::vector<std::string>({"normal"}));
 }
 
+TEST_CASE("the main page ready takes back a fixed window size that no call asked for") {
+    Harness h;
+    h.StartRegistered();
+    // A pagina recarregou no meio de uma reuniao (o renderizador saiu): a vista sumiu, e o tamanho fixo ficaria.
+    h.Send(R"({"v":1,"cmd":"videoWindow","modo":"grande","fixo":true})");
+    h.windowModes.clear();
+    h.SendFromNotice(R"({"v":1,"cmd":"ready"})");   // o ready do aviso nao mexe na janela principal
+    CHECK(h.windowModes.empty());
+    CHECK(h.State()["video"]["janela"] == "grande");
+    h.Send(R"({"v":1,"cmd":"ready"})");
+    CHECK(h.windowModes == std::vector<std::string>({"normal"}));
+    CHECK(h.State()["video"]["janela"] == "normal");
+
+    // A tela cheia fixa tambem volta; sem fixo (nada a desfazer) o ready nao mexe na janela.
+    h.Send(R"({"v":1,"cmd":"videoWindow","modo":"telaCheia","fixo":true})");
+    h.windowModes.clear();
+    h.Send(R"({"v":1,"cmd":"ready"})");
+    CHECK(h.windowModes == std::vector<std::string>({"normal"}));
+    h.windowModes.clear();
+    h.Send(R"({"v":1,"cmd":"ready"})");
+    CHECK(h.windowModes.empty());
+
+    // Com uma ligacao de pe, o tamanho e dela: o ready nao o toma.
+    h.Send(R"({"v":1,"cmd":"videoWindow","modo":"grande","fixo":true})");
+    h.app->OnIncomingCall(9, "2002", "Fulano");
+    h.Run();
+    h.windowModes.clear();
+    h.Send(R"({"v":1,"cmd":"ready"})");
+    CHECK(h.windowModes.empty());
+}
+
 TEST_CASE("soVoz makes answer and dial voice only while it is on, and the state carries it") {
     Harness h;
     h.StartRegistered();

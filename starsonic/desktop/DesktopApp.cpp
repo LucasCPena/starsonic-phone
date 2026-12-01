@@ -728,6 +728,12 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
             // As reunioes: o pedido que o aviso mostra tambem fica sem dono (o aviso sairia da tela sem ninguem para
             // tira-lo). O ready da pagina do aviso nao mexe nele. Nenhum dado do pedido vai ao diagnostico.
             if (!noticePage && meetingRequest_) meetingRequest_.reset();
+            // O tamanho fixo da janela (a reuniao dentro do app, o videoWindow com o fixo) tambem fica sem dono: a vista
+            // sumiu e a janela ficaria no tamanho da reuniao, sem como voltar. Com uma ligacao de pe o tamanho e dela.
+            if (!noticePage && videoWindowFixed_ && !call_.top) {
+                Log("video: o tamanho fixo da janela voltou ao normal (a janela principal recarregou)");
+                VideoWindow("normal", false);
+            }
             PublishState(/*force=*/true);
             if (IPhone()) {
                 // O estado, a agenda (se houve uma desde a abertura: com o vez 0 ela e vazia, como a da interface) e o
