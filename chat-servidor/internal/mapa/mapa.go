@@ -43,9 +43,10 @@ const (
 	pausaDepoisDeFalha = 30 * time.Second
 	validadeMinima     = 7 * 24 * time.Hour
 	validadeMaxima     = 30 * 24 * time.Hour
-	// semUsoMaximo é quanto uma cópia fica no disco sem nenhum PC a pedir: passado isso, ela sai, qualquer que seja a
-	// validade dela.
-	semUsoMaximo         = 30 * 24 * time.Hour
+	// semUsoMaximo é quanto uma cópia fica no disco sem nenhum PC a pedir: passado isso, ela sai na varredura seguinte
+	// (a do Novo ou a do Rodar), qualquer que seja a validade dela.
+	semUsoMaximo = 30 * 24 * time.Hour
+	// intervaloDaVarredura é de quanto em quanto tempo o Rodar apaga as cópias sem uso.
 	intervaloDaVarredura = 24 * time.Hour
 	prefixoTemp          = ".tmp-"
 	assinaturaPNG        = "\x89PNG\r\n\x1a\n"
@@ -105,13 +106,14 @@ type Mapa struct {
 	teste    bool
 	cliente  *http.Client
 	rel      tempo.Relogio
+	// intervalo é de quanto em quanto tempo o Rodar varre as cópias sem uso: o intervaloDaVarredura (o teste encurta).
+	intervalo time.Duration
 
-	mu        sync.Mutex
-	indice    map[chave]*entrada // as cópias no disco, lidas uma vez no Novo
-	soma      int64              // os bytes de todas as cópias
-	buscas    map[chave]*busca
-	pausaAte  time.Time // até quando nenhuma busca vai ao servidor de fora
-	varridoEm time.Time // a última varredura das cópias sem uso
+	mu       sync.Mutex
+	indice   map[chave]*entrada // as cópias no disco, lidas uma vez no Novo
+	soma     int64              // os bytes de todas as cópias
+	buscas   map[chave]*busca
+	pausaAte time.Time // até quando nenhuma busca vai ao servidor de fora
 }
 
 // ValidarEndereco confere o endereço das imagens: https://, com {z}, {x} e {y}.
@@ -150,7 +152,8 @@ func Novo(c Config) (*Mapa, error) {
 		c.Relogio = tempo.Real()
 	}
 	m := &Mapa{endereco: c.Endereco, credito: c.Credito, pasta: c.Pasta, versao: c.Versao, max: c.MaxBytes,
-		teste: c.Teste, cliente: c.Cliente, rel: c.Relogio, indice: map[chave]*entrada{}, buscas: map[chave]*busca{}}
+		teste: c.Teste, cliente: c.Cliente, rel: c.Relogio, intervalo: intervaloDaVarredura,
+		indice: map[chave]*entrada{}, buscas: map[chave]*busca{}}
 	if c.Teste {
 		return m, nil
 	}
@@ -249,7 +252,6 @@ func (m *Mapa) Imagem(ctx context.Context, empresaID int64, z, x, y int) ([]byte
 	if m.teste {
 		return imagemDeTeste, nil
 	}
-	m.varrerSeHora()
 	k := chave{empresaID, z, x, y}
 	if dados, vencida, ok := m.daCopia(k); ok && !vencida {
 		return dados, nil
@@ -515,14 +517,15 @@ func (m *Mapa) ApagarEmpresa(empresaID int64) {
 			delete(m.indice, k)
 		}
 	}
-	os.RemoveAll(filepath.Join(m.pasta, strconv.FormatInt(empresaID, 10)))
+	if err := os.RemoveAll(filepath.Join(m.pasta, strconv.FormatInt(empresaID, 10))); err != nil {
+		// Só o motivo e a empresa: o erro leva o caminho, e o caminho leva o z, o x e o y.
+		slog.Warn("mapa: não apaguei as cópias de uma empresa apagada", "motivo", "disco", "empresa", empresaID)
+	}
 }
 
 // varrerSemUso apaga as cópias que nenhum PC pediu há mais de semUsoMaximo (do disco, do índice e da soma). Roda
-// uma vez no Novo e, depois, no máximo uma vez a cada intervaloDaVarredura, quando um pedido chega: nunca uma volta
-// pela pasta a cada pedido. Com m.mu travado.
+// uma vez no Novo e, depois, a cada intervaloDaVarredura, no Rodar: nunca num pedido. Com m.mu travado.
 func (m *Mapa) varrerSemUso(agora time.Time) {
-	m.varridoEm = agora
 	for k, e := range m.indice {
 		if agora.Sub(e.uso) <= semUsoMaximo {
 			continue
@@ -535,12 +538,22 @@ func (m *Mapa) varrerSemUso(agora time.Time) {
 	}
 }
 
-// varrerSeHora faz a varredura do dia, se já passou o intervalo da última.
-func (m *Mapa) varrerSeHora() {
-	agora := m.rel.Agora()
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if agora.Sub(m.varridoEm) >= intervaloDaVarredura {
-		m.varrerSemUso(agora)
+// Rodar varre as cópias sem uso a cada intervaloDaVarredura (24 h), haja pedido ou não, até o ctx acabar. A primeira
+// varredura é a do Novo. No modo de teste, e com o Mapa nil, volta na hora: não há cópias.
+func (m *Mapa) Rodar(ctx context.Context) {
+	if m == nil || m.teste {
+		return
+	}
+	t := time.NewTicker(m.intervalo)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			m.mu.Lock()
+			m.varrerSemUso(m.rel.Agora())
+			m.mu.Unlock()
+		}
 	}
 }

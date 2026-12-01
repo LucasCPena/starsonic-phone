@@ -446,11 +446,18 @@ func rodar(ctx context.Context, c Config, teste bool, base string, servicos func
 		defer close(locFeita)
 		loc.Rodar(ctxTarefas)
 	}()
+	// A varredura diária das cópias do mapa sem uso também para junto das tarefas.
+	mapaFeito := make(chan struct{})
+	go func() {
+		defer close(mapaFeito)
+		mp.Rodar(ctxTarefas)
+	}()
 	defer func() {
 		pararTarefas()
 		<-tarefasFeitas
 		<-gerenteFeito
 		<-locFeita
+		<-mapaFeito
 	}()
 
 	lista := servicos(h)
