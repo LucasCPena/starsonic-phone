@@ -173,6 +173,9 @@ func Novo(d Deps) http.Handler {
 		mux.HandleFunc("GET /api/v1/localizacao", s.autenticar(s.lerLocalizacao))
 		mux.HandleFunc("PUT /api/v1/localizacao/posicao",
 			s.proteger(precisaPessoa(s.mandarPosicao), s.banco.ComputadorPorChave, s.posicaoLimite))
+		mux.HandleFunc("GET /api/v1/localizacao/motoristas", s.autenticar(s.listarMotoristas))
+		mux.HandleFunc("POST /api/v1/localizacao/motoristas/{id}/pausa", s.autenticar(s.pausarMotorista))
+		mux.HandleFunc("DELETE /api/v1/localizacao/motoristas/{id}/pausa", s.autenticar(s.retomarMotorista))
 	}
 	if s.gerente != nil {
 		s.rotasDasReunioes(mux)

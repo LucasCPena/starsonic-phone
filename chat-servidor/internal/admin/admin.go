@@ -115,15 +115,16 @@ type Deps struct {
 }
 
 type painel struct {
-	banco    *banco.Banco
-	hub      *eventos.Hub
-	armazem  *armazem.Armazem
-	avisos   *api.Avisador
-	gerente  *reunioes.Gerente
-	base     string
-	entradas *limites.Janela // as entradas, por endereço
-	teste    bool
-	telas    map[string]*template.Template
+	banco       *banco.Banco
+	hub         *eventos.Hub
+	armazem     *armazem.Armazem
+	avisos      *api.Avisador
+	gerente     *reunioes.Gerente
+	localizacao *localizacao.Servico // nil: sem a localização, as saídas não mexem nela
+	base        string
+	entradas    *limites.Janela // as entradas, por endereço
+	teste       bool
+	telas       map[string]*template.Template
 }
 
 // Novo monta a página. O manipulador responde a tudo em /admin/.
@@ -141,7 +142,7 @@ func Novo(d Deps) http.Handler {
 		panic("admin.Novo: Deps.Gerente é obrigatório, e tem de ser o mesmo da API")
 	}
 	p := &painel{banco: d.Banco, hub: d.Hub, armazem: d.Armazem, avisos: api.NovoAvisador(d.Banco, d.Hub),
-		gerente: d.Gerente, base: d.Base,
+		gerente: d.Gerente, base: d.Base, localizacao: d.Localizacao,
 		entradas: limites.Nova(maxEntradas, periodoEntradas, d.Banco.Relogio()),
 		teste:    d.Teste, telas: map[string]*template.Template{}}
 	for _, nome := range []string{"entrar", "empresas", "nova", "empresa", "apagar", "reunioes", "erro"} {
@@ -457,6 +458,9 @@ func (p *painel) tirarPessoa(w http.ResponseWriter, r *http.Request, s sessao) {
 		return
 	}
 	p.hub.Fora(computadores)
+	if p.localizacao != nil {
+		p.localizacao.PessoaSaiu(r.Context(), id, pid) // depois do commit: apaga a posição e avisa os mapas
+	}
 	for _, a := range avisos {
 		p.avisos.Grupo(r.Context(), id, a.ConversaID, []int64{a.MensagemID})
 	}
@@ -479,6 +483,12 @@ func (p *painel) tirarComputador(w http.ResponseWriter, r *http.Request, s sessa
 		return
 	}
 	p.hub.Fora([]int64{cid}) // depois do banco: quem conectar daqui em diante já é recusado
+	if p.localizacao != nil {
+		// O celular que sai leva as posições que mandou; os mapas ficam sabendo de cada pessoa apagada.
+		for _, pessoa := range p.localizacao.Memoria().ApagarDoComputador(id, cid) {
+			p.localizacao.AvisarMotorista(r.Context(), id, pessoa)
+		}
+	}
 	slog.Info("admin: computador tirado do chat", "usuario", s.Usuario, "empresa", id, "computador", cid)
 	http.Redirect(w, r, enderecoEmpresa(id), http.StatusSeeOther)
 }
@@ -521,6 +531,9 @@ func (p *painel) apagarEmpresa(w http.ResponseWriter, r *http.Request, s sessao)
 	}
 	encerradas := p.encerrarDaEmpresa(r, daEmpresa)
 	p.hub.Fora(computadores)
+	if p.localizacao != nil {
+		p.localizacao.Memoria().ApagarEmpresa(e.ID) // sem aviso: os computadores dela já receberam o fora
+	}
 	falhas := 0
 	for _, id := range arquivos {
 		if err := p.armazem.Apagar(id); err != nil {

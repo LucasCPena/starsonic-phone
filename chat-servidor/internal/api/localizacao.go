@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
@@ -138,5 +139,118 @@ func (s *servidor) mandarPosicao(w http.ResponseWriter, r *http.Request) {
 	// A troca de pessoa, a pausa ou a marca tirada podem ter chegado depois das conferências acima: o Conferir relê
 	// o celular e a pessoa, apaga o que não vale mais e avisa os mapas, sem depender do cliente seguir ligado.
 	s.localizacao.Conferir(r.Context(), c.EmpresaID, c.ID, c.PessoaID)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// computadorDoMapa deixa passar só o computador (nunca o celular) marcado com "Mostra o mapa", numa empresa com a
+// localização ligada. A pessoa da vez no PC não importa. Senão, responde 403 semMapa e devolve ok false.
+func computadorDoMapa(w http.ResponseWriter, r *http.Request) (c banco.Computador, emp banco.Empresa, ok bool) {
+	c, emp = computadorDe(r)
+	if !emp.Localizacao || c.Tipo != banco.TipoComputador || !c.MostraMapa {
+		escreverErro(w, http.StatusForbidden, "semMapa", nil)
+		return c, emp, false
+	}
+	return c, emp, true
+}
+
+// GET /api/v1/localizacao/motoristas: os motoristas da empresa, com a posição de cada um dentro do expediente.
+func (s *servidor) listarMotoristas(w http.ResponseWriter, r *http.Request) {
+	c, emp, ok := computadorDoMapa(w, r)
+	if !ok {
+		return
+	}
+	agora := s.banco.Relogio().Agora()
+	lista, err := s.localizacao.Motoristas(r.Context(), c.EmpresaID, agora)
+	if err != nil {
+		erroServidor(w, err)
+		return
+	}
+	var exp any
+	if emp.Expediente != nil {
+		exp = emp.Expediente
+	}
+	dentro, muda := localizacao.Dentro(emp, agora)
+	escreverJSON(w, http.StatusOK, map[string]any{
+		"motoristas": lista, // nunca null: o Motoristas devolve uma lista, mesmo vazia
+		"dentro":     dentro,
+		"muda":       msOuNil(muda),
+		"expediente": exp,
+	})
+}
+
+// motoristaDoCaminho lê o {id} da rota. Um id que não é um inteiro positivo responde 404 naoEncontrado.
+func motoristaDoCaminho(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		escreverErro(w, http.StatusNotFound, "naoEncontrado", nil)
+		return 0, false
+	}
+	return id, true
+}
+
+// quemPausou é o nome da pessoa da vez no computador do mapa; sem pessoa (ou se ela saiu), o nome do computador.
+func (s *servidor) quemPausou(r *http.Request, c banco.Computador) (string, error) {
+	if c.PessoaID == 0 {
+		return c.Nome, nil
+	}
+	p, err := s.banco.PessoaPorID(r.Context(), c.EmpresaID, c.PessoaID)
+	if errors.Is(err, banco.ErrNaoEncontrado) || (err == nil && p.Saiu) {
+		return c.Nome, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return p.Nome, nil
+}
+
+// POST /api/v1/localizacao/motoristas/{id}/pausa: pausa o motorista. O dado dele some e os mapas ficam sabendo.
+func (s *servidor) pausarMotorista(w http.ResponseWriter, r *http.Request) {
+	c, _, ok := computadorDoMapa(w, r)
+	if !ok {
+		return
+	}
+	id, ok := motoristaDoCaminho(w, r)
+	if !ok {
+		return
+	}
+	por, err := s.quemPausou(r, c)
+	if err != nil {
+		erroServidor(w, err)
+		return
+	}
+	err = s.banco.Pausar(r.Context(), c.EmpresaID, id, por, s.banco.Relogio().Agora().UnixMilli())
+	if errors.Is(err, banco.ErrNaoEncontrado) {
+		escreverErro(w, http.StatusNotFound, "naoEncontrado", nil)
+		return
+	}
+	if err != nil {
+		erroServidor(w, err)
+		return
+	}
+	// Depois do commit: o PUT de uma posição guarda e confere de novo, e só enxerga a pausa se ela já está no banco.
+	s.localizacao.ApagarPessoa(r.Context(), c.EmpresaID, id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// DELETE /api/v1/localizacao/motoristas/{id}/pausa: retoma o motorista e avisa os mapas.
+func (s *servidor) retomarMotorista(w http.ResponseWriter, r *http.Request) {
+	c, _, ok := computadorDoMapa(w, r)
+	if !ok {
+		return
+	}
+	id, ok := motoristaDoCaminho(w, r)
+	if !ok {
+		return
+	}
+	err := s.banco.Retomar(r.Context(), c.EmpresaID, id)
+	if errors.Is(err, banco.ErrNaoEncontrado) {
+		escreverErro(w, http.StatusNotFound, "naoEncontrado", nil)
+		return
+	}
+	if err != nil {
+		erroServidor(w, err)
+		return
+	}
+	s.localizacao.AvisarMotorista(r.Context(), c.EmpresaID, id)
 	w.WriteHeader(http.StatusNoContent)
 }

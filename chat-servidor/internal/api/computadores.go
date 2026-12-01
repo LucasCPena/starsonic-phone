@@ -87,6 +87,12 @@ func (s *servidor) desligarComputador(w http.ResponseWriter, r *http.Request) {
 	}
 	// Depois do banco: quem conectar daqui em diante já é recusado por ele.
 	s.hub.Fora([]int64{c.ID})
+	if s.localizacao != nil {
+		// O celular que sai leva a posição que mandou (spec 4.3); os mapas ficam sabendo de cada pessoa apagada.
+		for _, pessoa := range s.localizacao.Memoria().ApagarDoComputador(c.EmpresaID, c.ID) {
+			s.localizacao.AvisarMotorista(r.Context(), c.EmpresaID, pessoa)
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
