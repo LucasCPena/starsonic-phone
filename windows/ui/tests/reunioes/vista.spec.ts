@@ -273,6 +273,79 @@ test('a mensagem de outra janela ou de outra origem não vale', async ({ page })
   expect(await passesDaPagina(pagina)).toHaveLength(1);
 });
 
+test('a mensagem do iframe da reunião que foi para outra origem não vale', async ({ page }) => {
+  const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
+  const codigo = await marcarHoje(pessoas[0].api);
+  const pagina = await paginaFalsa(page, codigo);
+  const passes = await contarOsPasses(page);
+  await abrir(page, pessoas[0]);
+  await botaoEntrar(page).click();
+  await expect.poll(async () => (await passesDaPagina(pagina)).length).toBe(1);
+
+  // O iframe da reunião navega para outra origem (o localhost no lugar do 127.0.0.1): o `contentWindow` é o mesmo, e só
+  // a origem da mensagem o denuncia. O app conta as mensagens que chegam dela, para o teste saber que já chegaram.
+  const OUTRA_ORIGEM = 'http://localhost:4180';
+  await page.route(`${OUTRA_ORIGEM}/fora`, (rota) =>
+    rota.fulfill({ contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>Fora</title><p>Fora</p>' }),
+  );
+  await page.evaluate((origem) => {
+    const w = window as unknown as { chegaramDeFora: number };
+    w.chegaramDeFora = 0;
+    addEventListener('message', (e) => {
+      if (e.origin === origem) w.chegaramDeFora += 1;
+    });
+    (document.querySelector('iframe[title="Reunião"]') as HTMLIFrameElement).contentWindow!.location.href =
+      `${origem}/fora`;
+  }, OUTRA_ORIGEM);
+  const elemento = await quadro(page).elementHandle();
+  await expect
+    .poll(async () => (await elemento!.contentFrame())?.url())
+    .toBe(`${OUTRA_ORIGEM}/fora`);
+  const fora = (await elemento!.contentFrame())!;
+  await fora.waitForLoadState('domcontentloaded');
+
+  const pedidosAntes = passes.pedidos();
+  await fora.evaluate(() => {
+    parent.postMessage({ starsonic: 1, tipo: 'estado', fase: 'naReuniao', microfone: true }, '*');
+    parent.postMessage({ starsonic: 1, tipo: 'pronta' }, '*');
+    parent.postMessage({ starsonic: 1, tipo: 'link', url: 'https://exemplo.com/fora' }, '*');
+    parent.postMessage({ starsonic: 1, tipo: 'fim', motivo: 'acabou' }, '*');
+  });
+  await expect.poll(() => page.evaluate(() => (window as unknown as { chegaramDeFora: number }).chegaramDeFora)).toBe(4);
+  // Nada mudou: nenhum estado, nenhum passe pedido, nenhum link aberto, e a vista segue aberta.
+  await expect(barra(page)).not.toContainText(OCUPADO);
+  expect(passes.pedidos()).toBe(pedidosAntes);
+  expect(await doTipo(page, 'reuniaoLink')).toEqual([]);
+  await expect(quadro(page)).toBeVisible();
+});
+
+test('Ctrl+P com a vista aberta não abre a área do administrador', async ({ page }) => {
+  const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
+  const codigo = await marcarHoje(pessoas[0].api);
+  const pagina = await paginaFalsa(page, codigo);
+  await abrir(page, pessoas[0]);
+  await botaoEntrar(page).click();
+  await expect.poll(async () => (await passesDaPagina(pagina)).length).toBe(1);
+  await pagina.mandar({ tipo: 'estado', fase: 'naReuniao', microfone: true });
+  await expect(barra(page)).toContainText(OCUPADO);
+
+  // Com a vista cobrindo o app, o Ctrl+P (que o app já impede de imprimir) não faz mais nada: nenhum diálogo.
+  // O foco na barra do app (com o foco no iframe, a tecla nem chegaria à página do app).
+  await botao(page, 'Tela cheia').focus();
+  await page.keyboard.press('Control+KeyP');
+  // O link que vem depois, em ordem, diz que o app já tratou as teclas.
+  await pagina.mandar({ tipo: 'link', url: 'https://exemplo.com/depois-do-ctrl-p' });
+  await esperarComando(page, { cmd: 'reuniaoLink', url: 'https://exemplo.com/depois-do-ctrl-p' });
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(quadro(page)).toBeVisible();
+
+  // O "Telefone" mostra o app de sempre: aí o Ctrl+P volta a abrir o login do administrador.
+  await botao(page, 'Telefone').click();
+  await page.keyboard.press('Control+KeyP');
+  await expect(page.locator('dialog[open]')).toHaveCount(1);
+});
+
 test('o Ocupado · em reunião só com a pessoa na reunião', async ({ page }) => {
   const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
   const codigo = await marcarHoje(pessoas[0].api);
