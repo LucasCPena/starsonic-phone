@@ -795,8 +795,8 @@ private:
     // Com a apiMutex_. Abre o som com esses dispositivos. Se o microfone não abre (erro de captura), tenta cada outro
     // microfone da lista (AudioDevices), na ordem dela: o primeiro que abre fica só para esta ligação (a escolha da
     // pessoa volta quando o som fecha: RestoreAudioChoice). Se nenhum abre, a escolha volta na hora, sai o
-    // OnMicrophoneProblem e o resultado é false (também sem nenhum microfone na lista). Um erro do alto-falante, ou outro
-    // que não é do microfone, não é tratado aqui: true, e a ligação segue (e falha) como antes.
+    // OnMicrophoneProblem e o resultado é false (também sem nenhum microfone na lista). Um erro do alto-falante, ou
+    // outro que não é do microfone, não é tratado aqui: true, e a ligação segue (e falha) como antes.
     bool OpenWithFallback(int capture, int playback) {
         const pj_status_t status = OpenSound(capture, playback);
         if (status == PJ_SUCCESS) {
@@ -806,8 +806,9 @@ private:
         const std::vector<AudioDevice> devices = ListAudioDevices();
         // Um PC sem nenhum microfone: o PJSIP nem acha o padrão (um erro genérico, PJMEDIA_EAUD_NODEFDEV), que não é da
         // faixa de entrada. Sem microfone na lista, a falha é do microfone.
-        const bool noMicrophone = std::none_of(devices.begin(), devices.end(),
-                                               [](const AudioDevice& device) { return device.capture && device.id >= 0; });
+        const bool noMicrophone = std::none_of(devices.begin(), devices.end(), [](const AudioDevice& device) {
+            return device.capture && device.id >= 0;
+        });
         if (!IsCaptureOpenError(status) && !noMicrophone) return true;
         const std::string failedName = capture < 0 ? std::string("padrao do sistema") : NameOf(devices, capture);
         Log(2, "microfone '" + failedName + "' nao abriu (" + std::to_string(status) + ")");
