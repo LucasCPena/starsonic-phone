@@ -604,6 +604,10 @@ function App() {
         const s = atual.current;
         // Nada por cima da ligação, de outro diálogo ou de um menu aberto (o Menu, as contas, o ⋯ de um atalho).
         if (!s || s.ligacao || document.querySelector('dialog[open], [role="menu"]')) return;
+        // Nem por cima da vista da reunião: o diálogo iria para a camada de cima, sobre ela, e o login poria a área do
+        // administrador por baixo dela.
+        const vista = reuniaoNoApp.vista();
+        if (vista.fase !== 'nenhuma' && !vista.escondida) return;
         if (s.admin.aberto) setView(comAdmin);
         else setAdminLogin(true);
         return;
@@ -1173,8 +1177,8 @@ function App() {
               onEdit={(contato) => setView({ kind: 'contato', contato, back: view })}
             />
           ))}
-        {/* (0.2.0) A busca e o menu da lista são da pessoa: com outra pessoa (a troca de conta), a lista começa de novo; a
-        chave não muda quando o chat acaba de entrar (de nenhuma pessoa para a primeira). */}
+        {/* (0.2.0) A busca e o menu da lista são da pessoa: com outra pessoa (a troca de conta), a lista começa de
+        novo; a chave não muda quando o chat acaba de entrar (de nenhuma pessoa para a primeira). */}
         {tab === 'chat' && (
           <Lista
             key={chaveDaLista}
