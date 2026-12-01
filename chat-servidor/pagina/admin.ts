@@ -50,9 +50,15 @@ export class Computador {
 
   private constructor(private readonly chave: string) {}
 
-  /** Liga um computador à empresa do código e entra nele como a pessoa do ramal. */
-  static async ligar(codigo: string, nome: string, ramal: string, pessoa: string): Promise<Computador> {
-    const ligado = await pedir(null, 'POST', '/api/v1/computadores', { codigo, computador: nome });
+  /** Liga um computador (ou, com o tipo "celular", um celular) à empresa do código e entra nele como a pessoa do ramal. */
+  static async ligar(
+    codigo: string,
+    nome: string,
+    ramal: string,
+    pessoa: string,
+    tipo: 'computador' | 'celular' = 'computador',
+  ): Promise<Computador> {
+    const ligado = await pedir(null, 'POST', '/api/v1/computadores', { codigo, computador: nome, tipo });
     if (ligado.status !== 201) throw new Error(`ligar o computador respondeu ${ligado.status}`);
     const c = new Computador(ligado.json.chave);
     const entrou = await pedir(c.chave, 'POST', '/api/v1/pessoas/eu', { ramal, nome: pessoa });
@@ -78,6 +84,11 @@ export class Computador {
     this.canal?.close();
     this.canal = null;
     await expect.poll(() => this.dizerRamal('conectado', 0)).toBe(409);
+  }
+
+  /** O PUT da posição do celular (a localização). Devolve o status. A posição é de mentira e nunca aparece na página. */
+  async mandarPosicao(): Promise<number> {
+    return (await pedir(this.chave, 'PUT', '/api/v1/localizacao/posicao', { lat: -23.5, lon: -46.6, precisao: 12.5, idadeMs: 2000 })).status;
   }
 
   /** O PUT do estado do ramal. Devolve o status. */

@@ -924,3 +924,167 @@ form {
   border: 1px solid var(--borda);
   color: var(--texto);
 }
+
+/* A localização dos motoristas: o cartão da empresa, as marcas de cada pessoa e de cada computador, e o celular entre
+   os aparelhos. */
+.localizacao-cartao {
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  border-color: var(--ciano);
+}
+
+.localizacao-cabeca {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.selo {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--fundo);
+  border: 1px solid var(--borda);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--suave);
+}
+
+.selo-ligada {
+  background: rgba(0, 194, 203, 0.14);
+  border-color: transparent;
+  color: var(--sobre-ciano);
+}
+
+.ajuda-forte {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--texto);
+}
+
+.ajuda-tabela {
+  margin: 0;
+  padding: 0 22px 8px;
+}
+
+.expediente {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding-top: 18px;
+  border-top: 1px solid var(--borda);
+}
+
+.subtitulo {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--marinho);
+}
+
+.dia {
+  display: grid;
+  grid-template-columns: 170px auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.horas {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+/* A caixa do dia mostra os horários, ou o "Sem expediente". */
+.dia:has(input[type="checkbox"]:checked) .sem-expediente,
+.dia:not(:has(input[type="checkbox"]:checked)) .horas {
+  display: none;
+}
+
+.campo {
+  width: 84px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--borda);
+  background: var(--fundo);
+  color: var(--texto);
+  font: 600 15px var(--fonte);
+}
+
+.campo-fuso {
+  width: 100%;
+  max-width: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--marinho);
+}
+
+.campo-largo {
+  width: 100%;
+}
+
+/* A marca: a caixa e o texto dela, que o toque também alcança. */
+.caixa-marca {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--texto);
+  cursor: pointer;
+}
+
+.caixa-marca input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--marinho);
+}
+
+.caixa-marca-pequena {
+  font-size: 13px;
+}
+
+.marca-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Com o script, a caixa manda o formulário sozinha; sem ele, vale o Guardar. */
+.com-marcas .guardar-marca {
+  display: none;
+}
+
+.linha-estado {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--suave);
+}
+
+.aparelho {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.chip-celular svg {
+  flex: none;
+}

@@ -161,6 +161,12 @@ func Novo(d Deps) http.Handler {
 	mux.HandleFunc("POST /admin/empresas/{id}/codigo", p.comSessao(p.trocarCodigo))
 	mux.HandleFunc("POST /admin/empresas/{id}/pessoas/{pid}/tirar", p.comSessao(p.tirarPessoa))
 	mux.HandleFunc("POST /admin/empresas/{id}/computadores/{cid}/tirar", p.comSessao(p.tirarComputador))
+	if p.localizacao != nil { // sem o serviço, estas rotas não existem
+		mux.HandleFunc("POST /admin/empresas/{id}/localizacao", p.comSessao(p.ligarLocalizacao))
+		mux.HandleFunc("POST /admin/empresas/{id}/expediente", p.comSessao(p.guardarExpediente))
+		mux.HandleFunc("POST /admin/empresas/{id}/pessoas/{pid}/localizacao", p.comSessao(p.marcarManda))
+		mux.HandleFunc("POST /admin/empresas/{id}/computadores/{cid}/mapa", p.comSessao(p.marcarMapa))
+	}
 	mux.HandleFunc("GET /admin/empresas/{id}/apagar", p.comSessao(p.paginaApagar))
 	mux.HandleFunc("POST /admin/empresas/{id}/apagar", p.comSessao(p.apagarEmpresa))
 	mux.HandleFunc("GET /admin/reunioes", p.comSessao(p.paginaReunioes))
@@ -383,18 +389,27 @@ func (p *painel) criarEmpresa(w http.ResponseWriter, r *http.Request, s sessao) 
 
 // linhaComputador é um computador na linha de uma pessoa. Classe e Estado são os da bolinha dele:
 // a classe (online, sem-registro, no-chat ou offline) e o texto para o leitor de tela.
-type linhaComputador struct{ Nome, UltimaVez, Tirar, Classe, Estado string }
+// O celular não tem bolinha do ramal nem marca do mapa, e leva o desenho de um celular; o computador leva a marca do
+// mapa quando a página tem a localização.
+type linhaComputador struct {
+	Nome, UltimaVez, Tirar, Classe, Estado string
+	Celular                                bool
+	Mapa                                   *marcaMapa
+}
 
 type linhaPessoa struct {
 	Nome, Ramal, Tirar string
 	Estado             estadoNaTela
 	Computadores       []linhaComputador
+	Localizacao        *marcaPessoa // nil sem a localização
 }
 
 type telaEmpresa struct {
 	Nome, Codigo, Resumo, Endereco string
 	Contas                         contas
 	Pessoas                        []linhaPessoa
+	Localizacao                    *cartaoLocalizacao // nil sem a localização: sem o cartão, sem as marcas
+	Colunas                        int                // as colunas da tabela das pessoas
 }
 
 // GET /admin/empresas/{id}: a empresa, com o código, as pessoas, o estado do ramal de cada uma e
@@ -412,14 +427,34 @@ func (p *painel) empresa(w http.ResponseWriter, r *http.Request, s sessao) {
 	agora := p.banco.Relogio().Agora()
 	vistas := verPessoas(pessoas, p.hub.Ligados(), agora)
 	t := telaEmpresa{Nome: e.Nome, Codigo: e.Codigo, Endereco: enderecoEmpresa(e.ID), Contas: contar(vistas),
-		Resumo: fmt.Sprintf("%d %s · %s de arquivos", e.Pessoas, plural(e.Pessoas, "pessoa", "pessoas"), espaco(e.Bytes))}
+		Resumo:  fmt.Sprintf("%d %s · %s de arquivos", e.Pessoas, plural(e.Pessoas, "pessoa", "pessoas"), espaco(e.Bytes)),
+		Colunas: 5}
+	var memoria map[int64]localizacao.Dado // o que a memória tem de cada pessoa: só o "há quanto tempo", nunca o lugar
+	if p.localizacao != nil {
+		t.Localizacao, t.Colunas = cartaoDaLocalizacao(e.Empresa), 6
+		if e.Localizacao {
+			memoria = p.localizacao.Memoria().DaEmpresa(e.ID)
+		}
+	}
 	for _, v := range vistas {
 		lp := linhaPessoa{Nome: v.Nome, Ramal: v.Ramal, Estado: naTela(v, agora),
 			Tirar: fmt.Sprintf("%s/pessoas/%d/tirar", t.Endereco, v.ID)}
+		if t.Localizacao != nil {
+			lp.Localizacao = &marcaPessoa{Acao: fmt.Sprintf("%s/pessoas/%d/localizacao", t.Endereco, v.ID),
+				Manda: v.MandaLocalizacao}
+			if v.MandaLocalizacao && e.Localizacao {
+				lp.Localizacao.Estado = estadoDaLocalizacao(v.PessoaComComputadores, memoria, agora)
+			}
+		}
 		for i, c := range v.Computadores {
 			classe, estado := doPC(v.PCs[i])
-			lp.Computadores = append(lp.Computadores, linhaComputador{Nome: c.Nome, UltimaVez: quando(c.UltimaVez, agora),
-				Tirar: fmt.Sprintf("%s/computadores/%d/tirar", t.Endereco, c.ID), Classe: classe, Estado: estado})
+			lc := linhaComputador{Nome: c.Nome, UltimaVez: quando(c.UltimaVez, agora),
+				Tirar: fmt.Sprintf("%s/computadores/%d/tirar", t.Endereco, c.ID), Classe: classe, Estado: estado,
+				Celular: c.Tipo == banco.TipoCelular}
+			if t.Localizacao != nil && !lc.Celular {
+				lc.Mapa = &marcaMapa{Acao: fmt.Sprintf("%s/computadores/%d/mapa", t.Endereco, c.ID), Mostra: c.MostraMapa}
+			}
+			lp.Computadores = append(lp.Computadores, lc)
 		}
 		t.Pessoas = append(t.Pessoas, lp)
 	}

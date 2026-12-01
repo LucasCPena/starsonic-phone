@@ -276,7 +276,12 @@ func TestFormularios(t *testing.T) {
 	}{
 		{"/admin/empresas/nova", map[string]acao{"/admin/empresas": {url.Values{"nome": {"Clínica Vida"}}, ""}}},
 		{pagina, map[string]acao{
-			pagina + "/codigo": {nil, pagina},
+			pagina + "/codigo":      {nil, pagina},
+			pagina + "/localizacao": {url.Values{"ligar": {"1"}}, pagina},
+			fmt.Sprintf("%s/pessoas/%d/localizacao", pagina, ana.ID):                       {url.Values{"manda": {"1"}}, pagina},
+			fmt.Sprintf("%s/pessoas/%d/localizacao", pagina, bia.ID):                       {url.Values{"manda": {"1"}}, pagina},
+			fmt.Sprintf("%s/computadores/%d/mapa", pagina, idDoComputador(p, "NOTE-ANA")):  {url.Values{"mostra": {"1"}}, pagina},
+			fmt.Sprintf("%s/computadores/%d/mapa", pagina, idDoComputador(p, "FIN-01")):    {url.Values{"mostra": {"1"}}, pagina},
 			fmt.Sprintf("%s/computadores/%d/tirar", pagina, idDoComputador(p, "NOTE-ANA")): {nil, pagina},
 			fmt.Sprintf("%s/computadores/%d/tirar", pagina, idDoComputador(p, "FIN-01")):   {nil, pagina},
 			fmt.Sprintf("%s/pessoas/%d/tirar", pagina, ana.ID):                             {nil, pagina},
@@ -298,6 +303,16 @@ func TestFormularios(t *testing.T) {
 		if !slices.Equal(achadas, queria) {
 			t.Fatalf("GET %s: os formulários = %v; queria %v", pg.caminho, achadas, queria)
 		}
+		// Tirar um computador acaba com a marca do mapa dele: os "tirar" ficam por último.
+		slices.SortStableFunc(fs, func(a, b formulario) int {
+			ultimo := func(f formulario) int {
+				if strings.HasSuffix(f.acao, "/tirar") {
+					return 1
+				}
+				return 0
+			}
+			return ultimo(a) - ultimo(b)
+		})
 		var sair formulario
 		for _, f := range fs {
 			if f.acao == "/admin/sair" {

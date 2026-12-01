@@ -184,7 +184,7 @@ func TestEmpresa_Estados(t *testing.T) {
 
 	for _, s := range []string{
 		`data-ao-vivo="pessoas"`,
-		">NOME<", ">RAMAL<", ">ESTADO<", ">COMPUTADORES<",
+		">NOME<", ">RAMAL<", ">ESTADO<", ">APARELHOS<",
 		"<strong>Online:</strong> o app está aberto e o ramal está registrado na central.",
 		"<strong>Sem registro:</strong> o app está aberto, mas o ramal não registra há 1 minuto ou mais. É o caso para olhar.",
 		"<strong>Offline:</strong> o chat perdeu o computador. O app foi fechado, o PC desligou ou a internet caiu.",
