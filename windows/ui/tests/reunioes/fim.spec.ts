@@ -608,6 +608,6 @@ for (const tema of ['light', 'dark'] as const) {
     await daBarra(page, FECHAR_A_JANELA).click();
     await expect(pergunta(page)).toBeVisible();
     await semViolacoesSerias(page);
-    await capturar(page, 'reuniao-fechar', tema);
+    await capturar(page, 'reunioes-fechar', tema);
   });
 }

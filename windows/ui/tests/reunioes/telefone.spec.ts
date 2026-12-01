@@ -260,7 +260,7 @@ for (const tema of ['light', 'dark'] as const) {
     await botao(page, 'Telefone').click();
     await expect(faixa(page)).toBeVisible();
     await semViolacoesSerias(page);
-    await capturar(page, 'reuniao-telefone', tema);
+    await capturar(page, 'reunioes-telefone', tema);
   });
 }
 

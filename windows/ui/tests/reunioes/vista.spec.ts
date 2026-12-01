@@ -665,7 +665,7 @@ for (const tema of ['light', 'dark'] as const) {
     await expect.poll(async () => (await passesDaPagina(pagina)).length).toBe(1);
     await expect(quadro(page)).toBeFocused();
     await semViolacoesSerias(page);
-    await capturar(page, 'reuniao-vista', tema);
+    await capturar(page, 'reunioes-vista', tema);
   });
 
   test(`A reunião não abriu não tem violações sérias (${nomeDoTema(tema)})`, async ({ page }) => {
@@ -677,6 +677,6 @@ for (const tema of ['light', 'dark'] as const) {
     // O axe usa os temporizadores da página: o relógio parado o seguraria.
     await page.clock.resume();
     await semViolacoesSerias(page);
-    await capturar(page, 'reuniao-nao-abriu', tema);
+    await capturar(page, 'reunioes-nao-abriu', tema);
   });
 }

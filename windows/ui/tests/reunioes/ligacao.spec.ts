@@ -634,15 +634,15 @@ for (const tema of ['light', 'dark'] as const) {
     await naReuniao(page);
     await tocaOMarcos(page);
     await semViolacoesSerias(page);
-    await capturar(page, 'reuniao-ligacao-toca', tema);
+    await capturar(page, 'reunioes-ligacao-chega', tema);
     await cartaoQueToca(page).getByRole('button', { name: 'Atender', exact: true }).click();
     await expect(faixaFora(page)).toBeVisible();
     await semViolacoesSerias(page);
-    await capturar(page, 'reuniao-ligacao-faixa', tema);
+    await capturar(page, 'reunioes-fora', tema);
     await faixaFora(page).getByRole('button', { name: VOLTAR, exact: true }).click();
     await expect(cartaoDaEspera(page)).toBeVisible();
     await semViolacoesSerias(page);
-    await capturar(page, 'reuniao-ligacao-espera', tema);
+    await capturar(page, 'reunioes-espera', tema);
   });
 }
 

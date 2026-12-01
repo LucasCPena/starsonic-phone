@@ -81,15 +81,31 @@ O quadro mostra a janela no tamanho Normal e no grande, no tema claro. A aba Reu
 - **Nota de 26/11 (a construção do app): nesta metade, a lista não tem o "Entrar"** (a escolha 1 do plano): ele abre a
   reunião dentro da janela do app, que é o plano 3b. Cada linha tem o "Copiar link" e o menu, e o campo do link tem só
   o "Abrir no navegador". No tamanho Mínimo da janela, o "Copiar link" vai para o menu (a escolha 2).
+- **Nota de 01/12 (a construção da reunião dentro do app): o "Entrar" entrou na lista** (o plano 3b). Cada linha tem o
+  "Entrar", o "Copiar link" e o menu. **No tamanho Mínimo,** a linha só tem o botão do menu, como no plano 3a, e o
+  "Entrar" é o primeiro item do menu, antes do "Copiar link" (a escolha 15 do plano).
 
 ### 4.3 Entrar numa reunião
 
 - **Pelo app** (o "Entrar" da lista, o campo do link, ou o "Abrir no app" da página): a janela vai para o tamanho grande e mostra a entrada da reunião (tela 6). A pessoa escolhe se entra com a câmera e o microfone ligados e clica em "Entrar". Ela entra direto, e uma reunião parada começa.
+  - **Nota de 01/12 (a construção da reunião dentro do app): o WebView2 mínimo é o `131`** (a escolha 1 do plano). Ele
+    é o mais antigo em que a prova passou (a nota 12 da seção 14). O app o lê do `Edg/<versão>` do
+    `navigator.userAgent`; sem esse pedaço (o Chromium dos testes), a regra não vale. Abaixo do `131`, o "Entrar" (da
+    linha, do campo e do link `starsonic://`) abre a reunião no navegador, já reconhecendo a pessoa, e o aviso curto diz
+    "Este Windows não abre a reunião dentro do app. Ela abriu no navegador." *(Aprovada pelo responsável em 26/11, às
+    08:35.)*
 - **Pelo navegador** (o "Abrir no navegador" do menu, ou o do campo do link): o navegador padrão abre a mesma entrada, com o colega reconhecido.
 - **Sem o app naquele aparelho** (em casa, no celular), o colega entra como quem é de fora: digita o nome e espera.
 - **O link de outra empresa:** o app diz que a reunião é de outra empresa e oferece abrir no navegador, onde a pessoa passa pela sala de espera.
+  - **Nota de 01/12 (a construção da reunião dentro do app): o `starsonic://` de outra empresa** (a escolha 12 do
+    plano). A entrada pelo link do app de uma reunião de outra empresa diz "Esta reunião é de outra empresa. Ela abre no
+    navegador, e você entra como convidado." e oferece o "Abrir no navegador", como o campo do link.
 - **No PC com Windows, a página pergunta primeiro** (a tela 1 do quadro da página): "Abrir no app" ou "Entrar pelo navegador". A reunião de teste da administração não pergunta.
 - **Um link de reunião deste servidor numa conversa do chat do app** vira um link, e o clique leva à entrada da reunião no app. Nenhum outro endereço vira link ali.
+  - **Nota de 01/12 (a construção da reunião dentro do app): só a palavra que é o endereço** (a escolha 10 do plano).
+    Vira link a palavra que é exatamente o endereço deste chat, com `/r/` e um código: uma pontuação colada no fim (`.`
+    ou `,`) faz a palavra não ser o link. O clique segue o "Entrar", com as mesmas regras (a ligação em andamento, a
+    outra reunião, a outra empresa).
 - **Com uma ligação em andamento, ou com a sala de vídeo aberta,** o app não abre uma reunião: ele diz para desligar antes. Numa reunião, ele não abre outra.
   - **Nota de 26/11 (a construção do app): o "Abrir no navegador" funciona com uma ligação em andamento** (a escolha
     14 do plano). A reunião do navegador entra em pausa assim que a pessoa entra nela, e a página mostra "Você está
@@ -110,19 +126,48 @@ O quadro mostra a janela no tamanho Normal e no grande, no tema claro. A aba Reu
 ### 4.5 O app durante a reunião
 
 - **A barra de cima** mostra "Ocupado · em reunião" e ganha dois botões: "Telefone" e "Tela cheia".
+  - **Nota de 01/12 (a construção da reunião dentro do app): o "Ocupado · em reunião" só com a pessoa na reunião** (a
+    escolha 3 do plano). Ele aparece na barra com a `fase` `naReuniao`, como no quadro; na entrada (tela 6), a barra
+    mostra só o nome do app e a conta.
 - **O "Telefone"** mostra o app de sempre, no tamanho de sempre, sem sair da reunião: os outros continuam ouvindo e vendo a pessoa. Uma faixa no alto diz "Você está na reunião", o estado do microfone, e tem o "Voltar para a reunião" (tela 14). Antes de a pessoa entrar, o "Telefone" só fecha a entrada.
+  - **Nota de 01/12 (a construção da reunião dentro do app): o microfone da faixa** (a escolha 4 do plano). A faixa da
+    tela 14 diz "O microfone está ligado" ou "O microfone está desligado" conforme o que a página disse no último
+    `estado`.
 - **Uma ligação da central** toca num cartão por cima da reunião (tela 12). Atender tira a pessoa da reunião enquanto a ligação durar: o microfone, a câmera e o som da reunião desligam, e a tela compartilhada para. A janela volta ao tamanho de sempre, com a tela da ligação e a faixa "Você está fora da reunião" (tela 13).
+  - **Nota de 01/12 (a construção da reunião dentro do app): o cartão e a faixa** (as escolhas 4 e 5 do plano). O
+    cartão da ligação (tela 12) e o da ligação em espera ficam no alto, no meio, por cima da página, como no quadro. Os
+    dois botões do cartão da ligação têm os nomes "Recusar" e "Atender" para o leitor de tela (o quadro desenha só os
+    ícones). Com duas ligações tocando, o cartão é o da de cima. A faixa da tela 13 mostra o assunto da reunião, ou
+    "Reunião sem assunto".
 - **Quando a ligação acaba,** o microfone, a câmera e o som voltam como estavam, e a janela volta para a reunião. A tela compartilhada não volta sozinha.
+  - **Nota de 01/12 (a construção da reunião dentro do app): a janela volta ao tamanho da reunião** (a escolha 6 do
+    plano). Depois de uma ligação, a janela volta ao tamanho em que a reunião estava, o grande ou a tela cheia.
 - **O "Voltar para a reunião"** da faixa põe a ligação em espera e volta para a reunião. Um cartão por cima da reunião mostra "<Nome> em espera", com "Voltar à ligação" e "Desligar". O botão só aparece com uma ligação só, já atendida: chamando, com duas ligações, na consulta ou na conferência, a faixa fica sem ele, e a pessoa volta quando as ligações acabam.
 - **Com a reunião aberta no navegador pelo app,** o app também a põe em pausa numa ligação, pelo servidor do chat (7.9). A página mostra "Você está numa ligação no Starsonic Phone", com o "Voltar para a reunião".
 - **Ligar para alguém do "Telefone"** também tira a pessoa da reunião enquanto a ligação durar.
 - **Numa reunião, as ligações da central são só de voz:** sem o "Atender com vídeo" e sem a câmera (ela está com a reunião).
+  - **Nota de 01/12 (a construção da reunião dentro do app): a tela da ligação sem a câmera** (a escolha 7 do plano).
+    Numa reunião, o botão "Câmera" da tela da ligação aparece desligado (como na tela 13), e o "Atender com vídeo" não
+    aparece. A sala de vídeo não se monta numa reunião: ela precisa da câmera, que está com a reunião.
 - **Com a reunião escondida** (outra janela na frente, a janela minimizada ou a pessoa no "Telefone"), o pedido de quem quer entrar aparece no aviso do Windows (tela 11), um de cada vez, com "Recusar" e "Aceitar". O clique fora dos botões traz a reunião para a frente. O Não perturbe não cala esse aviso: ele é da reunião em que a pessoa está.
+  - **Nota de 01/12 (a construção da reunião dentro do app): a ligação por cima conta como a reunião escondida** (a
+    escolha 16 do plano). A tela de uma ligação por cima da reunião conta como a reunião escondida para o aviso do
+    canto, como o "Telefone": a pessoa não vê o cartão do pedido dentro da página.
 - **Fechar a janela** durante a reunião pergunta antes: "Sair da reunião?". Minimizar não pergunta, e a reunião continua.
 - **Quando a reunião acaba para a pessoa** (o "Sair", o "Encerrar para todos", o "Tirar", o cancelamento), a janela volta ao tamanho de sempre, na aba Reuniões. Menos no "Sair", um aviso diz o que aconteceu. Se ela está no "Telefone" ou numa ligação, fica onde está: a faixa some, e o aviso aparece como os avisos curtos do app.
+  - **Nota de 01/12 (a construção da reunião dentro do app): o que a pessoa vê depois do fim** (a escolha 8 do plano).
+    O tirado, a reunião que acabou e o link que deixou de valer são um aviso curto do app, na aba Reuniões, com o texto
+    da seção 11: "Você foi tirado da reunião", "A reunião acabou" e "Este link não vale mais". O "Sair" volta à aba sem
+    aviso.
 - **Se a reunião cai para a pessoa sem ela pedir** (a página desistiu de voltar depois de uma queda), a página mostra o "Você saiu da reunião" dela, com o "Entrar de novo", dentro da janela, e o app deixa de tratar a pessoa como "em reunião". Com a reunião escondida nessa hora, o app fecha a vista e diz, num aviso curto, que a conexão caiu.
 - **Com a sessão do Windows bloqueada,** a câmera da reunião desliga, e volta ao desbloquear, como a da videochamada. Só vale para a reunião dentro do app.
+  - **Nota de 01/12 (a construção da reunião dentro do app): a câmera volta sem texto** (a escolha 13 do plano). O
+    Windows bloqueado desliga a câmera da reunião e a devolve ao desbloquear, sem texto do app: a página já mostra a
+    câmera desligada.
 - **Sair do app** (a bandeja, o Alt+F4, o Windows desligando) com uma reunião aberta é como fechar a aba do navegador: não há pergunta, e a página desliga a ligação ao ir embora, como já faz. O "Atualizar agora" do app pergunta antes, como o fechar.
+  - **Nota de 01/12 (a construção da reunião dentro do app): o "Atualizar agora" com a reunião aberta** (a escolha 9
+    do plano). Ele pergunta antes, com o mesmo "Sair da reunião?" do fechar. No "Sair da reunião", a página sai e o app
+    segue com a atualização.
 - **Trocar de conta, ou desligar o computador do chat,** com uma reunião aberta no app: a página sai da reunião antes, e um aviso curto diz por quê. O app também esquece as reuniões abertas no navegador: não mostra mais os avisos delas nem as põe em pausa. Elas continuam no navegador, com a pessoa que entrou.
   - **Nota de 26/11 (a construção do app): o servidor manda os eventos de uma reunião ao computador, seja quem for que
     o use.** Por isso, na troca de conta, o app lembra das reuniões do navegador que conhecia com a pessoa que saiu,
@@ -135,6 +180,9 @@ O quadro mostra a janela no tamanho Normal e no grande, no tema claro. A aba Reu
     servidor recusa tudo o que essa pessoa tentar na reunião (o `409 foraDaReuniao`, por pessoa): a lista de
     participantes, o aceitar, o recusar e a pausa (`chat-servidor/internal/api/reunioes.go`, as rotas
     `participantes`, `aceitar`, `recusar` e `pausa`).
+  - **Nota de 01/12 (a construção da reunião dentro do app): o aviso do chat desligado** (a escolha 14 do plano). Com
+    o chat desligado, ou o computador tirado do chat, e a reunião aberta no app, a página sai da reunião e o aviso curto
+    é "Você saiu da reunião porque o computador saiu do chat." (um texto novo: a seção 11 só tinha o da troca de conta).
 
 ## 5. Fora do escopo
 
@@ -257,6 +305,10 @@ Mensagens `postMessage`, sempre um objeto com `"starsonic": 1` e o `tipo`. A pá
 | app | `sair` | — | A pessoa confirmou o fechar: a página sai da reunião e responde `fim` |
 
 - **Sem o `pronta` em 15 s,** o app mostra "A reunião não abriu", com "Tentar de novo" e "Fechar".
+  - **Nota de 01/12 (a construção da reunião dentro do app): o terceiro botão** (a escolha 2 do plano). "A reunião não
+    abriu." ganha o "Abrir no navegador", além do "Tentar de novo" e do "Fechar": em algumas redes, o Windows pode
+    barrar a página dentro do app, e o navegador é a saída. Ele faz o "Abrir no navegador" da reunião (já reconhecendo a
+    pessoa) e fecha a vista. *(Aprovada pelo responsável em 26/11, às 08:35.)*
 - **Sem o `fim` em 2 s depois do `sair`,** o app fecha a vista assim mesmo.
 - **Os aparelhos:** a página procura cada nome entre os aparelhos do navegador. Sem achar, usa o padrão do sistema.
 - **Nota de 24/11 (antes do plano da entrega 2): um nome de aparelho que não serve nunca joga o passe fora.** A entrega 1 construiu a regra mais dura: com os `aparelhos` faltando, ou com um nome que não é texto ou que passa de 200 caracteres, a página ignora a mensagem inteira, também o `passe`, e 15 s depois a pessoa vira "de fora" por causa do nome de um aparelho. Passa a valer, no `passe` e no `aparelhos`: um nome que não serve conta como um nome que falta (o padrão do sistema para aquele aparelho), e os `aparelhos` que faltam ou não são um objeto contam como `{}`. O `passe` só é recusado pelo que é dele (o formato do passe). O app continua mandando sempre os `aparelhos`. É uma escolha de quem constrói, e o plano da entrega 2 a leva para a página antes de existir código do app.
@@ -295,6 +347,9 @@ Mensagens `postMessage`, sempre um objeto com `"starsonic": 1` e o `tipo`. A pá
   - **a resposta do aviso,** que o núcleo repassa à interface da janela principal, e o clique fora dos botões, que traz a janela para a frente.
 - **O aviso do canto** aparece com um pedido para mostrar e a janela principal fora da frente, ou com a reunião escondida. Uma ligação tocando tem a vez: o pedido espera.
 - **O link `starsonic://reuniao/<código>`.** O instalador registra o `starsonic:` como já registra o `tel:`, o `sip:` e o `callto:`, e o desinstalador o tira. O Windows abre o app com o link, a instância que já roda o recebe, e o app mostra a entrada daquela reunião. Só esse formato exato vale: qualquer outra coisa depois de `starsonic:` é ignorada.
+  - **Nota de 01/12 (a construção da reunião dentro do app): o app escondido** (a escolha 11 do plano). O
+    `starsonic://` com o app escondido na bandeja ou minimizado traz a janela para a frente e mostra a entrada da
+    reunião, como o clique num aviso do chat.
 - **Os tamanhos da janela** são os de hoje: o normal, o grande e a tela cheia. Na tela cheia da reunião, a barra do app continua à vista, com o "Sair da tela cheia".
 - **Nota de 26/11 (a construção do app): os nomes, a cópia e o aviso com a reunião do navegador.** Os comandos da
   ponte ganharam os nomes `reuniaoNavegador` (o código e o passe, opcional), `reuniaoPedido` (o pedido que o aviso

@@ -39,6 +39,14 @@
 >
 > O que esta spec diz da etapa 1 continua valendo.
 
+> **Nota de 01/12/2026: a etapa 2a está no app `0.5.0-rc.1`, e troca o que esta spec diz do app.** O desenho de 23/11 foi construído como a nota de cima o descreve, e ficou assim:
+> 1. **A reunião no app é a página da reunião.** O app a mostra num `iframe` da janela principal (o endereço `<chat>/r/<código>`, sem o passe nele: o passe vai pela conversa `postMessage` da seção 10 do `docs/chat-protocolo.md`). O motor de ligações do app não entra na reunião: o que a seção 6.5 desta spec descreve (o SIP sobre TLS, a ponte, a decisão 10 e o risco 5) não foi feito, e a rota `entrar` do app continua no servidor do chat, sem uso no app.
+> 2. **O que o app `0.5.0-rc.1` tem das reuniões:** a aba Reuniões (marcar, listar, copiar o link, cancelar, o campo do link); o "Entrar" pelo app e o "Abrir no navegador", com o colega reconhecido; o `starsonic://reuniao/<código>`; aceitar quem é de fora (pelo cartão da página e pelo aviso do Windows), tirar e encerrar para todos; o "Telefone"; a reunião em pausa nas ligações da central, também a aberta no navegador; o link de reunião numa conversa do chat.
+> 3. **O que a 0.5.0-rc.1 deixa de fora:** o "Gerar link" no meio de uma chamada (a etapa 2b) e o telefone da central na reunião (a etapa 3). Nenhum dos dois está no app.
+> 4. **A ordem de instalar:** o servidor do chat primeiro, e o app depois (o `docs/chat-servidor.md`, passo 9). O app abre a reunião dentro da janela com o WebView2 `131` ou mais novo; abaixo disso, abre no navegador.
+>
+> O detalhe da construção, e as escolhas dela, estão nas notas da spec de 23/11 (`docs/superpowers/specs/2026-11-23-starsonic-phone-reunioes-etapa-2a-design.md`).
+
 ## 1. Contexto
 
 - A sala de vídeo da 0.4.0 é montada no PC de quem a criou: o PC liga para cada pessoa pela central, junta as imagens e mistura o som. Ela vai até 6 pessoas, porque o PC monta a imagem de cada convidado, e depende do PC e da internet de quem montou.
