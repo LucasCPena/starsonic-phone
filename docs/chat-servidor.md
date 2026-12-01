@@ -313,7 +313,15 @@ sudo chmod -R go-rwx /var/lib/starsonic-chat/arquivos
 
    O comando não escreve nada na tela quando dá certo.
 
-6. Ligue o serviço:
+6. Apague as imagens do mapa que estão no disco. Elas são só uma cópia de imagens que o chat busca de novo quando precisa, e ficam fora da cópia de segurança. O banco que voltou pode dar a uma empresa nova o número de uma empresa que ele não conhece mais, e ela herdaria as imagens daquela:
+
+```
+sudo rm -rf /var/lib/starsonic-chat/mapa
+```
+
+   O chat cria a pasta de novo ao ligar. O comando não escreve nada na tela.
+
+7. Ligue o serviço:
 
 ```
 sudo systemctl start starsonic-chat
@@ -321,13 +329,13 @@ sudo systemctl start starsonic-chat
 
    Confira com `systemctl status starsonic-chat` (deve estar `active (running)`) e entre na página de administração. Parar e ligar o chat é como reiniciá-lo, e mexe nas reuniões que estão no ar (veja "Uma reunião no ar quando o chat reinicia", no passo 7): faça tudo isto num horário sem reuniões.
 
-7. Só agora ligue de novo a cópia da noite:
+8. Só agora ligue de novo a cópia da noite:
 
 ```
 sudo systemctl start starsonic-chat-copia.timer
 ```
 
-8. Quando estiver tudo certo, apague o banco antigo para liberar espaço:
+9. Quando estiver tudo certo, apague o banco antigo para liberar espaço:
 
 ```
 sudo rm -f /var/lib/starsonic-chat/chat.db.antigo
@@ -436,7 +444,7 @@ O endereço do chat precisa ser alcançável pelo navegador de quem entra, e o d
 sudo bash instalar.sh video <nome do vídeo> <IP interno da VM de vídeo>
 ```
 
-   O `instalar.sh` é o mesmo do passo 7. O comando reinicia o chat, e quem está no chat volta a conectar em poucos segundos. Como o reinício mexe nas reuniões que estão no ar (veja "Uma reunião no ar quando o chat reinicia", no passo 7), rode o comando num horário sem reuniões. Você deve ver uma linha que começa com `Pronto: o chat agora repassa ao servidor de vídeo`. A porta do chat, se ele usa uma própria, fica como está, e o comando `porta` (passo 7) também mantém o que o `video` guardou. Se o chat não ficar de pé, a configuração de antes volta sozinha. O comando recusa, sem mudar nada, um chat com `"origens"` no arquivo de configuração. Se a VM do chat for refeita, rode o comando de novo (passo 6). Os passos completos, do roteador ao cartão "Reuniões", estão em "Se o chat e o vídeo dividem um IP público só", no passo 1 do guia do servidor de vídeo (`docs/video-servidor.md`).
+   O `instalar.sh` é o mesmo do passo 7. O comando reinicia o chat, e quem está no chat volta a conectar em poucos segundos. Como o reinício mexe nas reuniões que estão no ar (veja "Uma reunião no ar quando o chat reinicia", no passo 7), rode o comando num horário sem reuniões. Você deve ver uma linha que começa com `Pronto: o chat agora repassa ao servidor de vídeo`. A porta do chat, se ele usa uma própria, fica como está, e o comando `porta` (passo 7) também mantém o que o `video` guardou. Se o chat não ficar de pé, a configuração de antes volta sozinha. O comando recusa, sem mudar nada, um chat com `"origens"` ou `"mapa"` no arquivo de configuração. Se a VM do chat for refeita, rode o comando de novo (passo 6). Os passos completos, do roteador ao cartão "Reuniões", estão em "Se o chat e o vídeo dividem um IP público só", no passo 1 do guia do servidor de vídeo (`docs/video-servidor.md`).
 
 ## 10. Ver os registros
 
@@ -650,12 +658,12 @@ A partir do chat `0.3.0`, uma empresa pode ligar a localização: o celular Andr
 
 1. **Ligue:** clique em `Ligar a localização`. Na primeira vez, o expediente vem de segunda a sexta, das 08:00 às 18:00, no fuso de Brasília.
 2. **O expediente.** Marque os dias e escreva o início e o fim de cada um (`08:00`, por exemplo), escolha o fuso da empresa (Brasília, Fernando de Noronha, Manaus ou Rio Branco) e clique em `Guardar o expediente`. Um horário que termina antes de começar vai até o dia seguinte (`22:00` às `06:00`, para o turno da noite). Um horário que não vale (fora do formato `HH:MM`, ou com o início igual ao fim) mostra `Expediente inválido` e não muda nada. **Quem decide se é expediente agora é o servidor, pelo relógio dele:** fora do expediente, o servidor não aceita posição de celular nenhum, e as que tinha somem.
-3. **A marca `Manda a localização`,** na coluna `LOCALIZAÇÃO` da lista de pessoas (aparece com a localização ligada; marque e clique em `Guardar`, se a marca não guardar sozinha): só o celular de quem está marcado manda a posição. Ninguém vem marcado.
+3. **A marca `Manda a localização`,** na coluna `LOCALIZAÇÃO` da lista de pessoas (ela aparece mesmo com a localização desligada; marque e clique em `Guardar`, se a marca não guardar sozinha): só o celular de quem está marcado manda a posição, e só com a localização ligada. Ninguém vem marcado.
 4. **A marca `Mostra o mapa`,** em cada computador da pessoa: só os PCs marcados veem os motoristas e o mapa. Um computador novo nunca vem marcado, e o celular não tem essa marca. Isso vale para o computador, seja quem for a pessoa que está nele. Um PC que o técnico não marcou não vê o mapa nem com o ramal do gerente.
 5. **A pausa.** O gerente pausa um motorista no mapa do PC (para folgas e férias): a posição dele some, e o celular não manda mais nada até a pausa sair. Na página da empresa, a linha da pessoa diz `pausada pelo gerente`.
 6. **Desligue** com `Desligar a localização`: as posições somem na hora.
 
-**O que a página da empresa mostra.** Ela nunca mostra onde uma pessoa está. Na linha de cada pessoa marcada, só há uma destas linhas:
+**O que a página da empresa mostra.** Ela nunca mostra onde uma pessoa está. Na linha de cada pessoa marcada, com a localização ligada, só há uma destas linhas:
 
 - `posição há <tempo>` (por exemplo, `posição há 2 min`): a última posição chegou há esse tempo;
 - `pausada pelo gerente`;
@@ -666,24 +674,28 @@ O celular aparece como um desenho entre os aparelhos da pessoa. **O estado do ra
 **O mapa vem de fora, e o servidor o repassa.** O mapa é feito de pequenas imagens, que o chat busca no OpenStreetMap, em `https://tile.openstreetmap.org/{z}/{x}/{y}.png`, e entrega aos PCs marcados. Os PCs e os celulares nunca falam com o OpenStreetMap: só o chat fala.
 
 1. **Libere a saída da VM do chat para `tile.openstreetmap.org`, na porta 443.** Se um firewall ou o roteador limita o que a VM acessa na internet, libere esse nome. Sem isso, o mapa fica sem imagens (a rota do mapa responde `503 mapa`), e o resto da localização funciona.
-2. **O crédito.** O mapa sempre mostra o crédito `© OpenStreetMap`, e isso não se desliga.
-3. **Se o OpenStreetMap bloquear o servidor** (ele pode recusar os pedidos do servidor, e então o mapa fica sem imagens), use outro servidor de imagens, escrevendo a chave `"mapa"` no `/etc/starsonic-chat/config.json`, à mão:
+2. **O crédito.** O mapa sempre mostra um crédito, e ele nunca fica vazio: por padrão, `© OpenStreetMap`, ou o texto do `"credito"` do item 3.
+3. **Se o OpenStreetMap bloquear o servidor** (ele pode recusar os pedidos do servidor, e então o mapa fica sem imagens), use outro servidor de imagens, escrevendo a chave `"mapa"` no `/etc/starsonic-chat/config.json`, à mão. O arquivo é uma linha só, entre `{` e `}`: a chave nova vai dentro delas, depois de uma vírgula que você põe depois do último valor que já está lá. Um arquivo com o endereço e os dados fica assim:
 
 ```
-"mapa": {"endereco": "https://<servidor de imagens>/{z}/{x}/{y}.png", "credito": "<o crédito que o servidor de imagens pede>"}
+{"endereco": "<endereço>", "dados": "/var/lib/starsonic-chat", "mapa": {"endereco": "https://<servidor de imagens>/{z}/{x}/{y}.png", "credito": "<o crédito que o servidor de imagens pede>"}}
 ```
 
    - O `endereco` tem de começar com `https://` e ter `{z}`, `{x}` e `{y}`.
    - O `credito` não pode ficar vazio.
    - Uma chave que não existe dentro do `"mapa"` faz o chat recusar o arquivo e não subir. Faltando o `endereco` ou o `credito`, vale o do OpenStreetMap, e o `"mapa"` pode faltar inteiro.
-   - Reinicie o chat depois (`sudo systemctl restart starsonic-chat`) e confira com o passo 4 que ele subiu.
-   - **Atenção ao `instalar.sh`.** Com o `"mapa"` no `config.json`, os comandos `porta` e `video` (passos 1 e 9) recusam, sem mudar nada, e pedem que a troca seja feita à mão no arquivo, como já fazem com o `"origens"`. Para mudar a porta ou ligar o repasse do vídeo depois disso, edite o `config.json` à mão.
+   - Reinicie o chat depois (`sudo systemctl restart starsonic-chat`), num horário sem reuniões (veja "Uma reunião no ar quando o chat reinicia", no passo 7), e confira com o passo 4 que ele subiu. O reinício também apaga todas as posições, que voltam quando os celulares mandam de novo.
+   - **Atenção ao `instalar.sh`.** Com o `"mapa"` no `config.json`, os comandos `porta` (passo 7) e `video` (passo 9) recusam, sem mudar nada, e pedem que a troca seja feita à mão no arquivo, como já fazem com o `"origens"`. Para mudar a porta ou ligar o repasse do vídeo depois disso, edite o `config.json` à mão.
 
 **As imagens que o servidor guarda.** Para não buscar a mesma imagem toda hora, o chat guarda uma cópia em disco, em `<dados>/mapa` (por padrão, `/var/lib/starsonic-chat/mapa`), com uma pasta para cada empresa.
 
 - **Fica fora da cópia de segurança** (passo 5): ela leva só as cópias do banco e os arquivos.
-- **Quanto tempo:** cada imagem fica de 7 a 30 dias, seguindo o que o servidor de imagens manda.
-- **Quanto espaço:** até 1 GiB no total. Passou disso, as imagens menos usadas saem primeiro.
+- **Quanto tempo:**
+  - cada imagem vale de 7 a 30 dias, seguindo o que o servidor de imagens manda; depois disso, o chat a busca de novo na próxima vez que um PC a pede (e, se a busca falha, entrega a vencida);
+  - uma imagem que nenhum PC pediu há 30 dias sai do disco. O chat olha isso ao abrir e, depois, uma vez por dia;
+  - apagar uma empresa apaga as imagens dela.
+- **O que a cópia guarda:** a imagem e, no próprio arquivo, até quando ela vale e quando um PC a pediu pela última vez.
+- **Quanto espaço:** até 1 GiB no total. Passou disso, as imagens menos usadas saem primeiro, antes dos 30 dias.
 - **Quando busca:** só quando um PC marcado pede a imagem. O servidor nunca busca antes.
 - **Quando falha:** depois de uma busca que falhou, o servidor não busca nada por 30 segundos. Nesse tempo, as imagens que ele ainda não tem respondem `503 mapa`, e o mapa mostra o fundo sem elas.
 - Se quiser apagar tudo, apague a pasta `<dados>/mapa` com o chat parado; ele a cria de novo.

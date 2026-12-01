@@ -1,6 +1,6 @@
 # Starsonic Phone: a localização do motorista (chat 0.3)
 
-A partir do chat `0.3.0`, uma empresa cliente pode pedir que o celular dos seus motoristas diga onde eles estão durante o expediente, para o gerente ver num mapa no PC. Esta nota diz o que o servidor do chat faz com essa posição, para a Starsonic atualizar a política de privacidade do site (a página é da Starsonic) e para a empresa avisar os motoristas. O que o app do Android pede e mostra no celular tem a nota dele. O guia de quem instala é o passo 14 do `docs/chat-servidor.md`, e o protocolo, a seção 13 do `docs/chat-protocolo.md`.
+A partir do chat `0.3.0`, uma empresa cliente pode pedir que o celular dos seus motoristas diga onde eles estão durante o expediente, para o gerente ver num mapa no PC. Esta nota diz o que o servidor do chat faz com essa posição, para a Starsonic atualizar a política de privacidade do site (a página é da Starsonic) e para a empresa avisar os motoristas. O que o app do Android pede e mostra no celular terá a nota dele. O guia de quem instala é o passo 14 do `docs/chat-servidor.md`, e o protocolo, a seção 13 do `docs/chat-protocolo.md`.
 
 **Quem decide é a empresa cliente:** quem é localizado e em quais PCs o mapa aparece. Ela responde por avisar os motoristas, e a Starsonic guarda e repassa. A localização vem desligada: só passa a valer quando a empresa pede à Starsonic. Vale o jurídico da Starsonic olhar o contrato com os clientes antes de ligar a localização da primeira empresa. Esta nota não é uma orientação jurídica.
 
@@ -13,15 +13,22 @@ A partir do chat `0.3.0`, uma empresa cliente pode pedir que o celular dos seus 
 
 ## Quem vê
 
-- **Só os PCs que a empresa mandou marcar** com "Mostra o mapa", e só o gerente que está neles. Um computador novo, ou ligado por alguém que descobriu o código da empresa, não vê nada, mesmo com o ramal do gerente. O celular nunca vê a posição de ninguém.
+- **Só os PCs que a empresa mandou marcar** com "Mostra o mapa", seja quem for a pessoa que está usando o PC. Um computador novo, ou ligado por alguém que descobriu o código da empresa, não vê nada, mesmo com o ramal do gerente. O celular nunca vê a posição de ninguém.
 - **A página de administração do chat** (a da Starsonic) mostra só há quanto tempo chegou a última posição de cada pessoa, como `posição há 2 min`, ou `sem posição` ou `pausada pelo gerente`. Ela nunca mostra um lugar.
 - Nada de uma empresa chega a outra.
 
 ## Quanto tempo fica
 
 - **Só a última posição** de cada pessoa, **só na memória do servidor do chat.** Ela não vai para o banco, para a cópia de segurança, para os registros do servidor, para as mensagens de erro nem para a página de administração.
-- **Ela é apagada** no fim do expediente, quando o gerente pausa a pessoa, quando a empresa ou a Starsonic tira a marca da pessoa, quando a pessoa ou o celular sai do chat, quando o celular passa para outra conta, quando a empresa desliga a localização ou é apagada, e quando o servidor reinicia.
-- **As imagens do mapa.** Para mostrar o mapa, o servidor busca pequenas imagens num servidor de mapas de fora e guarda uma cópia delas no disco, separada para cada empresa, por pelo menos 7 dias (até 30). Só o servidor do chat fala com o servidor de mapas: nem o PC do gerente nem o celular falam com ele. A cópia e o pedido ao servidor de mapas dizem só quais partes do mapa os PCs olharam, e não quem estava lá: eles não têm posição de ninguém. Ela fica fora da cópia de segurança.
+- **Ela é apagada** no fim do expediente, quando o gerente pausa a pessoa, quando a marca da pessoa é tirada (pelo técnico da Starsonic, a pedido da empresa), quando a pessoa ou o celular sai do chat, quando o celular passa para outra conta, quando a localização é desligada (também pelo técnico, a pedido da empresa) ou a empresa é apagada, e quando o servidor reinicia.
+- **O que fica no banco de dados** (e, por isso, na cópia de segurança): a marca de cada pessoa ("Manda a localização"), a pausa dela (quem pausou, pelo nome da pessoa do PC ou do computador, e quando), a marca de cada computador ("Mostra o mapa"), o expediente e o fuso da empresa e se a localização está ligada. Nenhuma posição.
+- **As imagens do mapa.** Para mostrar o mapa, o servidor busca pequenas imagens num servidor de mapas de fora e guarda uma cópia delas no disco, separada para cada empresa:
+  - cada imagem fica pelo menos 7 dias, a não ser que falte espaço (veja abaixo);
+  - uma imagem que nenhum PC pediu há 30 dias é apagada;
+  - com mais de 1 GiB de imagens, as menos usadas saem primeiro, mesmo antes dos 7 dias;
+  - apagar a empresa apaga as imagens dela.
+
+  Só o servidor do chat fala com o servidor de mapas: nem o PC do gerente nem o celular falam com ele. A cópia guarda quais partes do mapa os PCs da empresa olharam e quando cada uma foi pedida pela última vez, e não quem estava lá nem a posição de ninguém. Ela fica fora da cópia de segurança.
 
 ## Como parar
 
@@ -34,8 +41,8 @@ A partir do chat `0.3.0`, uma empresa cliente pode pedir que o celular dos seus 
 1. Dados tratados, só nas empresas que ligaram a localização e só dos motoristas que elas marcaram: a posição do celular durante o expediente (latitude, longitude, precisão e idade) e o aviso de que a localização do celular está desligada.
 2. Finalidade: a empresa ver onde estão os motoristas, no expediente, para organizar o trabalho. Quem decide é a empresa, que avisa os motoristas.
 3. Quem vê: só os computadores que a empresa marcou. A Starsonic não vê a posição nas páginas dela, e só guarda e repassa.
-4. Armazenamento: só a última posição, só na memória do servidor, apagada nas situações acima e a cada reinício. Não há histórico, e a posição não entra na cópia de segurança.
-5. As imagens do mapa, de um servidor de mapas de fora, ficam numa cópia por empresa, por 7 a 30 dias, sem posição de ninguém, e o pedido ao servidor de mapas leva só a parte do mapa.
+4. Armazenamento: só a última posição, só na memória do servidor, apagada nas situações acima e a cada reinício. Não há histórico, e a posição não entra na cópia de segurança. O banco guarda só as marcas, a pausa (com quem pausou e quando) e o expediente.
+5. As imagens do mapa, de um servidor de mapas de fora, ficam numa cópia por empresa, pelo menos 7 dias e até 30 dias sem uso, com a data do último pedido de cada uma, sem posição de ninguém; o pedido ao servidor de mapas leva só a parte do mapa.
 6. Como parar, como acima.
 
 ## O que não mudou

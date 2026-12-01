@@ -26,10 +26,10 @@ Um erro vem com o status HTTP e um corpo `{"erro": "<código>"}`, às vezes com 
 
 | Status | `erro` | Quando |
 |---|---|---|
-| 400 | `invalido` | Um campo faltou ou veio fora da regra. Vem com `"campo": "<nome>"`. Só um JSON que não dá para ler vem sem campo, menos no abrir da página (seção 10), que responde com o `"campo": "corpo"`. |
+| 400 | `invalido` | Um campo faltou ou veio fora da regra. Vem com `"campo": "<nome>"`. Só um JSON que não dá para ler, e o `400` da imagem do mapa (seção 13), vêm sem campo, menos no abrir da página (seção 10), que responde com o `"campo": "corpo"`. |
 | 401 | `chave` | Sem chave, chave desconhecida, ou o computador saiu do chat (foi tirado, a pessoa foi tirada, a empresa foi apagada ou ele desligou). O app mostra "Este computador saiu do chat…". |
 | 401 | `passe` | O passe ou a chave do colega, no abrir da página, não vale (seção 10). |
-| 403 | `proibido` | Só quem cuida do grupo pode fazer isso, ou a origem do WebSocket não está na lista. |
+| 403 | `proibido` | Só quem cuida do grupo pode fazer isso, a origem do WebSocket não está na lista, ou o aparelho que manda a posição (`PUT /api/v1/localizacao/posicao`, seção 13) não é um celular. |
 | 403 | `outraEmpresa` | O link da reunião é de outra empresa (seção 9). |
 | 403 | `semReunioes` | A empresa está sem as reuniões liberadas. |
 | 404 | `codigo` | O código da empresa não existe (só no `POST /api/v1/computadores`). |
@@ -266,7 +266,7 @@ Os eventos são mensagens de texto com JSON, sempre com o campo `tipo`:
 | Miniatura | 200 KiB, JPEG |
 | Pessoas num grupo | 200, com quem cuida |
 | Nome de um grupo | 60 caracteres |
-| Pedidos por computador | 600 por minuto, em todo pedido com chave |
+| Pedidos por computador | 600 por minuto, em todo pedido com chave, menos as imagens do mapa (seção 13), que têm uma janela só delas |
 | Entradas de pessoa por computador | 20 por minuto, no `POST /api/v1/pessoas/eu`, além dos 600 |
 | O estado do ramal, por computador | 30 por minuto, no `PUT /api/v1/computadores/eu/ramal`, além dos 600 |
 | Mensagens por computador | 60 por minuto |
@@ -277,7 +277,7 @@ Os eventos são mensagens de texto com JSON, sempre com o campo `tipo`:
 | Corpo JSON | 64 KiB |
 
 **Os pedidos por computador.**
-- Todo pedido que leva a chave do computador conta nos 600 por minuto, seja qual for a rota (o `GET /api/v1/eventos`, que entra com o bilhete, não leva a chave e não conta).
+- Todo pedido que leva a chave do computador conta nos 600 por minuto, seja qual for a rota, menos o `GET /api/v1/mapa/{z}/{x}/{y}.png`, que tem uma janela só dele (seção 13) (o `GET /api/v1/eventos`, que entra com o bilhete, não leva a chave e não conta).
 - O `POST /api/v1/pessoas/eu` conta também nos 20 por minuto.
 - O `PUT /api/v1/computadores/eu/ramal` conta também nos 30 por minuto. Todo pedido com a chave boa conta, mesmo o que responde um erro.
 - Acima de um limite, a resposta é `429` com `{"erro": "limite", "esperarSegundos": <n>}`. O app espera esse tempo e tenta de novo.
@@ -685,7 +685,7 @@ A partir do chat `0.3.0`, uma empresa pode ligar a localização (`docs/chat-ser
 
 **O celular.** O `POST /api/v1/computadores` ganha o campo `tipo`: `computador` (o padrão, também sem o campo ou com `null`) ou `celular`. Qualquer outro valor responde `400 invalido`, com `"campo": "tipo"`. O celular nunca ganha a marca "Mostra o mapa".
 
-**As operações.** Todas levam a chave do computador (seção 1) e contam nos 600 pedidos por minuto (seção 8). A empresa vem sempre da chave: um id de outra empresa responde igual a um que não existe.
+**As operações.** Todas levam a chave do computador (seção 1) e, menos a das imagens do mapa, contam nos 600 pedidos por minuto (seção 8). A empresa vem sempre da chave: um id de outra empresa responde igual a um que não existe.
 
 | Operação | O que faz |
 |---|---|
@@ -701,6 +701,7 @@ A partir do chat `0.3.0`, uma empresa pode ligar a localização (`docs/chat-ser
 {"ligada": true, "expediente": <Expediente>, "dentro": true, "muda": 1793790000000,
  "manda": true, "pausada": false, "mostraMapa": false, "creditoMapa": "© OpenStreetMap"}
 ```
+- `manda`, `pausada` e `mostraMapa` são as marcas guardadas, e continuam como estão com a localização desligada: o cliente as combina com `ligada` (e com `dentro`) para saber se vale mandar ou mostrar algo.
 - `manda` e `pausada` são da pessoa da vez neste aparelho; sem pessoa, os dois são falsos.
 - `dentro` diz se é expediente agora, e `muda` é o instante em que isso muda (o fim do expediente, ou o começo do próximo), ou `null`.
 - Com a localização desligada, `expediente` é `null`, `dentro` é falso e `muda` é `null`.
@@ -708,7 +709,7 @@ A partir do chat `0.3.0`, uma empresa pode ligar a localização (`docs/chat-ser
 
 **`PUT /api/v1/localizacao/posicao`.** Só o celular manda.
 
-- **O corpo:** `{"lat": -23.55, "lon": -46.63, "precisao": 12, "idadeMs": 3000}` ou `{"semLocalizacao": true}`. Com `semLocalizacao` verdadeiro, o servidor ignora os outros campos, até os que não valem.
+- **O corpo:** `{"lat": -23.55, "lon": -46.63, "precisao": 12, "idadeMs": 3000}` ou `{"semLocalizacao": true}`. Com `semLocalizacao` verdadeiro, o servidor ignora os outros campos, até os que têm um valor que não vale (fora do limite ou faltando). Um valor do tipo errado, como `"lat": "x"`, ainda é um corpo que não dá para ler e responde `400 invalido`, sem `campo`.
 - **Os limites dos campos:**
   - `lat`, de -90 a 90;
   - `lon`, de -180 a 180;
@@ -750,7 +751,7 @@ A partir do chat `0.3.0`, uma empresa pode ligar a localização (`docs/chat-ser
   1. `401 chave`;
   2. `429 limite`: 1.200 imagens por minuto por aparelho, numa janela só delas, **fora** dos 600;
   3. `403 semMapa`, como acima;
-  4. `400 invalido`: uma coordenada que não é um inteiro escrito como o servidor o escreve (só dígitos, sem zero à esquerda), ou que está fora do mapa;
+  4. `400 invalido`, sem `campo`: uma coordenada que não é um inteiro escrito como o servidor o escreve (só dígitos, sem zero à esquerda), ou que está fora do mapa;
   5. `503 mapa`: o servidor não conseguiu a imagem.
 - **Se deu certo,** responde `200` com `Content-Type: image/png` e `Cache-Control: private, max-age=86400`.
 - O servidor só busca uma imagem quando um computador marcado a pede, guarda uma cópia por empresa e, depois de uma busca que falhou, não busca nada por 30 segundos (passo 14 do guia). Nada do pedido (o `z`, o `x`, o `y`) vai aos registros.
