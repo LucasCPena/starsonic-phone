@@ -475,6 +475,11 @@ public:
         problems_.push_back(problem);
         changed_.notify_all();
     }
+    void OnMicrophoneProblem() override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++microphoneProblems_;
+        changed_.notify_all();
+    }
     // Em Rooms() e, na ordem dos eventos de ligação, em Calls() (o tipo Room, com o id da sala).
     void OnRoom(const starsonic::RoomInfo& room) override {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -635,6 +640,12 @@ public:
         return problems_;
     }
 
+    // Quantos OnMicrophoneProblem chegaram.
+    size_t MicrophoneProblems() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return microphoneProblems_;
+    }
+
     // Os OnCameraProblem numa linha só, para as mensagens dos testes.
     std::string CameraProblemsText() const {
         static const char* const kNames[] = {"NoCamera", "OpenFailed", "Disconnected"};
@@ -746,6 +757,7 @@ private:
     std::vector<BlfEvent> blfs_;
     std::vector<VideoEvent> videos_;
     std::vector<starsonic::CameraProblem> problems_;
+    size_t microphoneProblems_ = 0;
     std::vector<starsonic::RoomInfo> rooms_;
     std::vector<std::pair<int, std::string>> timeline_;   // Timeline: o id da ligação e o evento, em ordem
     std::function<void(int)> incomingHook_;

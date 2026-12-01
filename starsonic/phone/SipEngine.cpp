@@ -36,8 +36,23 @@ const char kThreadName[] = "starsonic-caller";
 const int kUnregisterWaitMs = 3000;
 // Quanto o motor espera uma ligação desligada acabar antes de seguir (conta saindo ou motor acabando).
 const int kCallEndWaitMs = 2000;
-const int kNullAudioDevice = -2;   // PJSUA_SND_NULL_DEV: o id do dispositivo nulo, que o PJSIP não lista
-const int kDefaultAudioDevice = -1;   // o padrão do sistema (PJMEDIA_AUD_DEFAULT_CAPTURE_DEV e ..._PLAYBACK_DEV)
+// O id que a lista de AudioDevices dá ao dispositivo nulo (só com nullAudio), que o PJSIP não lista. Não é o do PJSIP
+// (PJSUA_SND_NULL_DEV é -99): nesta lista ele só existe com nullAudio, em que nenhum id vai ao PJSIP.
+const int kNullAudioDevice = -2;
+// O padrão do sistema, como o app o pede (-1), nos dois papéis. No PJSIP o padrão de cada papel tem o seu número: o do
+// microfone é o -1 (PJMEDIA_AUD_DEFAULT_CAPTURE_DEV) e o do alto-falante, o -2 (PJMEDIA_AUD_DEFAULT_PLAYBACK_DEV).
+const int kDefaultAudioDevice = -1;
+// Quanto o motor espera, com o microfone da ligação trocado, para ver se o som já fechou e a escolha da pessoa pode
+// voltar.
+const unsigned kAudioChoicePollMs = 500;
+
+// O PJSIP deu um erro de abrir o microfone: a faixa de entrada do WMME (o Windows; o que vem depois da base é o
+// MMSYSERR_*, como o 450011 do MMSYSERR_INVALPARAM) ou o erro genérico de abrir a captura. Os erros que não dizem de
+// que lado vêm (PJMEDIA_EAUD_*) não entram: a saída também os dá.
+bool IsCaptureOpenError(pj_status_t status) {
+    return (status >= PJMEDIA_AUDIODEV_WMME_IN_ERROR_START && status <= PJMEDIA_AUDIODEV_WMME_IN_ERROR_END) ||
+           status == PJMEDIA_ENOSNDREC || status == PJMEDIA_ESNDINDEVID;
+}
 // Quanto o motor espera o pjsua refazer os transportes depois de uma troca de rede (leva alguns ms).
 const int kIpChangeWaitMs = 2000;
 
@@ -57,7 +72,7 @@ bool SameCodecId(const std::string& a, const std::string& b) {
 // Travas: apiMutex_ põe um método público por vez e nunca é presa nos callbacks do PJSIP; a tabela de
 // ligações, as contas e a fila de eventos têm travas próprias, curtas, que nunca ficam presas enquanto o
 // listener é avisado (os eventos saem pela fila).
-class SipEngine::Impl {
+class SipEngine::Impl : private TimerTarget {
 public:
     Impl(const EngineConfig& config, EngineListener* listener)
         : config_(config), listener_(listener), events_(listener), calls_(&events_, config.profile.global.dtmf) {}
@@ -71,6 +86,7 @@ public:
         calls_.Close();
         events_.Stop();
         if (!endpoint_) return;
+        endpoint_->RemoveTimerTarget(kAudioChoiceTimer);   // espera a volta da escolha que esteja saindo
         if (RegisterThread()) {
             std::lock_guard<std::mutex> lock(apiMutex_);
             if (account_) {
@@ -89,6 +105,7 @@ public:
         try {
             EarlyLogScope earlyLog(listener_, config_.logLevel);
             endpoint_.reset(new EngineEndpoint);
+            endpoint_->AddTimerTarget(kAudioChoiceTimer, this);
             endpoint_->libCreate();
 
             pj::EpConfig ep;
@@ -382,6 +399,8 @@ public:
             Log(2, account_ ? "ligacao recusada: numero vazio" : "ligacao recusada: nao ha conta");
             return -1;
         }
+        // O som abre antes, como o makeCall o abriria, para o microfone que não abre dar o aviso (ou outro microfone).
+        if (!OpenSoundForCall()) return -1;
         return calls_.Make(*account_, CallUri(number), video);
     }
 
@@ -390,7 +409,7 @@ public:
 #if !PJMEDIA_HAS_VIDEO
         if (video) return false;
 #endif
-        return RegisterThread() && calls_.Answer(callId, video);
+        return RegisterThread() && OpenSoundForCall() && calls_.Answer(callId, video);
     }
 
     // A sala só existe com o vídeo: sem ele (o Android), nenhum convidado é chamado.
@@ -545,9 +564,12 @@ public:
             if (!playbackOk) Log(2, "alto-falante " + std::to_string(playbackId) + " desconhecido; usando o padrao");
             // Com nullAudio o motor fica no dispositivo nulo: trocar o dispositivo o tiraria dele.
             if (!config_.nullAudio) {
-                pj::AudDevManager& manager = endpoint_->audDevManager();
-                manager.setCaptureDev(captureOk ? captureId : PJMEDIA_AUD_DEFAULT_CAPTURE_DEV);
-                manager.setPlaybackDev(playbackOk ? playbackId : PJMEDIA_AUD_DEFAULT_PLAYBACK_DEV);
+                // O padrão de cada papel tem o seu número no PJSIP: o -1 do app é o -2 no alto-falante.
+                chosenCapture_ = captureOk ? captureId : PJMEDIA_AUD_DEFAULT_CAPTURE_DEV;
+                chosenPlayback_ = playbackOk && playbackId != kDefaultAudioDevice ? playbackId
+                                                                                  : PJMEDIA_AUD_DEFAULT_PLAYBACK_DEV;
+                fallbackActive_ = false;   // a escolha nova vale no lugar do microfone que a ligação tomou
+                SetSoundIds(chosenCapture_, chosenPlayback_);
             }
             return captureOk && playbackOk;
         } catch (const pj::Error& failure) {
@@ -567,19 +589,23 @@ public:
                 Log(3, "dispositivos de som relidos (dispositivo nulo)");
                 return;
             }
-            // Os nomes dos dispositivos de agora, na lista velha (o id e a posicao nela); -1 e o padrao.
+            // Os nomes da escolha da pessoa, na lista velha (o id e a posicao nela); o padrao nao tem nome. Com o
+            // microfone da ligacao trocado (e o som aberto), o que esta em uso e outro: o nome dele tambem fica.
             const std::vector<AudioDevice> old = ListAudioDevices();
-            const std::string captureName = NameOf(old, manager.getCaptureDev());
-            const std::string playbackName = NameOf(old, manager.getPlaybackDev());
+            const std::string captureName = NameOf(old, chosenCapture_);
+            const std::string playbackName = NameOf(old, chosenPlayback_);
             // Com o som aberto, o PJSIP nao pode reler debaixo dele (pjmedia_aud_dev_refresh): o nulo entra antes.
             const bool active = manager.sndIsActive();
+            const bool onCallMicrophone = fallbackActive_ && active;
+            const std::string callMicrophoneName = onCallMicrophone ? NameOf(old, manager.getCaptureDev()) : "";
             if (active) manager.setNullDev();
             manager.refreshDevs();
             const std::vector<AudioDevice> fresh = ListAudioDevices();
-            const int captureId = IdOf(fresh, captureName, true);
-            const int playbackId = IdOf(fresh, playbackName, false);
-            manager.setCaptureDev(captureId);
-            manager.setPlaybackDev(playbackId);
+            chosenCapture_ = IdOf(fresh, captureName, true);
+            chosenPlayback_ = IdOf(fresh, playbackName, false);
+            const int captureId = onCallMicrophone ? IdOf(fresh, callMicrophoneName, true) : chosenCapture_;
+            fallbackActive_ = onCallMicrophone && captureId != chosenCapture_;
+            SetSoundIds(captureId, chosenPlayback_);
             Log(3, "dispositivos de som relidos: " + std::to_string(fresh.size()) + (active ? " (com o som aberto)" : ""));
         } catch (const pj::Error& failure) {
             Log(1, "reler os dispositivos de som: " + failure.info());
@@ -658,22 +684,117 @@ private:
         return std::string();
     }
 
-    // O id do dispositivo com esse nome que serve ao papel; -1 (o padrão) sem nome ou sem ele na lista.
+    // O id do dispositivo com esse nome que serve ao papel; o padrão do papel (o -1 do microfone, o -2 do alto-falante)
+    // sem nome ou sem ele na lista.
     static int IdOf(const std::vector<AudioDevice>& devices, const std::string& name, bool capture) {
-        if (name.empty()) return kDefaultAudioDevice;
+        const int fallback = capture ? PJMEDIA_AUD_DEFAULT_CAPTURE_DEV : PJMEDIA_AUD_DEFAULT_PLAYBACK_DEV;
+        if (name.empty()) return fallback;
         for (const AudioDevice& device : devices) {
             if (device.name == name && device.id >= 0 && (capture ? device.capture : device.playback)) return device.id;
         }
-        return kDefaultAudioDevice;
+        return fallback;
     }
 
-    // -1 é o padrão do sistema; outro id precisa estar na lista e servir ao papel (microfone ou alto-falante).
+    // -1 é o padrão do sistema (e o -2, o do alto-falante, que o PJSIP devolve); outro id precisa estar na lista e
+    // servir ao papel (microfone ou alto-falante).
     static bool IsAudioDevice(const std::vector<AudioDevice>& devices, int id, bool capture) {
         if (id == kDefaultAudioDevice) return true;
+        if (!capture && id == PJMEDIA_AUD_DEFAULT_PLAYBACK_DEV) return true;
         for (const AudioDevice& device : devices) {
             if (device.id == id) return capture ? device.capture : device.playback;
         }
         return false;
+    }
+
+    // Com a apiMutex_: os ids que o PJSIP guarda para o próximo som, sem abrir nada (com o som aberto, ele reabre).
+    void SetSoundIds(int captureId, int playbackId) {
+        pj::AudDevManager& manager = endpoint_->audDevManager();
+        manager.setCaptureDev(captureId);
+        manager.setPlaybackDev(playbackId);
+    }
+
+    // Abre o som já, com esses dispositivos, como o makeCall o abre (pjsua_set_snd_dev); o código do PJSIP.
+    static pj_status_t OpenSound(int captureId, int playbackId) {
+        pjsua_snd_dev_param param;
+        pjsua_snd_dev_param_default(&param);
+        param.capture_dev = captureId;
+        param.playback_dev = playbackId;
+        param.mode = 0;
+        return pjsua_set_snd_dev2(&param);
+    }
+
+    // Com a apiMutex_. Se uma ligação trocou de microfone e o som já fechou, a escolha da pessoa volta (com o som
+    // aberto, voltar reabriria o som no microfone que não abre e a ligação ficaria muda). true: nada mais a voltar.
+    bool RestoreAudioChoice() {
+        if (!fallbackActive_) return true;
+        try {
+            if (endpoint_->audDevManager().sndIsActive()) return false;
+            SetSoundIds(chosenCapture_, chosenPlayback_);
+            Log(3, "microfone escolhido de volta");
+        } catch (const pj::Error& failure) {
+            Log(1, "voltar o microfone escolhido: " + failure.info());
+        }
+        fallbackActive_ = false;
+        return true;
+    }
+
+    // O temporizador da volta da escolha: o som fecha uns segundos depois da ligação (o PJSIP espera um pouco), e a
+    // escolha da pessoa volta então. Com a apiMutex_ ocupada, ou o som ainda aberto, tenta de novo daqui a pouco.
+    void OnEngineTimer() override {
+        bool done = true;
+        {
+            std::unique_lock<std::mutex> lock(apiMutex_, std::try_to_lock);
+            done = lock.owns_lock() ? RestoreAudioChoice() : false;
+        }
+        if (!done && endpoint_) endpoint_->ScheduleTimer(kAudioChoiceTimer, kAudioChoicePollMs);
+    }
+
+    // Com a apiMutex_, antes de uma ligação sair ou ser atendida. Abre o som como o makeCall o abriria, mas, se o
+    // microfone escolhido não abre, tenta cada outro microfone da lista (AudioDevices), na ordem dela: o primeiro que
+    // abre fica só para esta ligação (a escolha da pessoa volta quando o som fecha: RestoreAudioChoice). Se nenhum
+    // abre, a escolha volta na hora, sai o OnMicrophoneProblem e o resultado é false (a ligação não sai nem é
+    // atendida). Um erro do alto-falante, ou outro que não é do microfone, não é tratado aqui: true, e a ligação segue
+    // (e falha) como antes. Com o som já aberto (outra ligação), nada a fazer.
+    bool OpenSoundForCall() {
+        if (config_.nullAudio) return true;
+        try {
+            pj::AudDevManager& manager = endpoint_->audDevManager();
+            RestoreAudioChoice();   // a ligação começa pela escolha da pessoa, se o som já fechou
+            if (manager.sndIsActive()) return true;
+            const int capture = manager.getCaptureDev();
+            const int playback = manager.getPlaybackDev();
+            if (capture == PJSUA_SND_NULL_DEV || capture == PJSUA_SND_NO_DEV) return true;
+            const pj_status_t status = OpenSound(capture, playback);
+            if (status == PJ_SUCCESS || !IsCaptureOpenError(status)) return true;
+
+            const std::vector<AudioDevice> devices = ListAudioDevices();
+            const std::string failedName = capture < 0 ? std::string("padrao do sistema") : NameOf(devices, capture);
+            Log(2, "microfone '" + failedName + "' nao abriu (" + std::to_string(status) + ")");
+            for (const AudioDevice& device : devices) {
+                if (!device.capture || device.id < 0 || device.id == capture) continue;
+                if (OpenSound(device.id, playback) != PJ_SUCCESS) continue;
+                fallbackActive_ = true;
+                Log(2, "microfone '" + failedName + "' nao abriu; esta ligacao usa '" + device.name + "'");
+                if (endpoint_) endpoint_->ScheduleTimer(kAudioChoiceTimer, kAudioChoicePollMs);
+                return true;
+            }
+            // Nenhum abriu: o som segue fechado, e a escolha da pessoa volta já (o PJSIP guardou o último tentado).
+            SetSoundIds(chosenCapture_, chosenPlayback_);
+            Log(1, "nenhum microfone abriu");
+            MicrophoneProblem();
+            return false;
+        } catch (const pj::Error& failure) {
+            Log(1, "abrir o som da ligacao: " + failure.info());
+            return true;
+        }
+    }
+
+    // Qualquer thread: o OnMicrophoneProblem, pela fila dos eventos.
+    void MicrophoneProblem() {
+        try {
+            events_.Post([](EngineListener& listener) { listener.OnMicrophoneProblem(); });
+        } catch (...) {   // sem memória: o aviso se perde
+        }
     }
 
     // O PJLIB só aceita chamadas de threads que ele conhece.
@@ -906,6 +1027,8 @@ private:
         endpoint_.reset();
     }
 
+    static constexpr int kAudioChoiceTimer = -5;   // os outros alvos: a conta (id > 0) e a tabela (0 a -4)
+
     EngineConfig config_;
     EngineListener* listener_;
     EventQueue events_;   // antes da tabela e das contas, que avisam por ela
@@ -921,6 +1044,11 @@ private:
     // cada um com o que se sabe dele e a assinatura de agora (vazia sem rede). Saem antes da conta
     // (RetireAccount).
     bool networkAvailable_ = true;
+    // Com a apiMutex_: a escolha da pessoa para o som (os ids do PJSIP; os padrões, no começo) e se uma ligação está
+    // com outro microfone no lugar do escolhido (então o PJSIP guarda o que abriu, até o som fechar).
+    int chosenCapture_ = PJMEDIA_AUD_DEFAULT_CAPTURE_DEV;
+    int chosenPlayback_ = PJMEDIA_AUD_DEFAULT_PLAYBACK_DEV;
+    bool fallbackActive_ = false;
     std::vector<std::string> blfNumbers_;
     std::map<std::string, BlfEntry> blf_;
     // A vez de cada assinatura de BLF feita (sobe a cada uma, com a apiMutex_) e a vez da última antes de a conta

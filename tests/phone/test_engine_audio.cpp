@@ -1,6 +1,14 @@
-#include "engine_fixture.h"
+#include "call_fixture.h"
 
+#include <pjmedia-audiodev/audiodev.h>
+#include <pjmedia-audiodev/audiodev_imp.h>
+#include <pjmedia-audiodev/errno.h>
+#include <pjsua2.hpp>
+
+#include <chrono>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -14,6 +22,7 @@ using phone_test::FakeRegistrar;
 using phone_test::Input;
 using phone_test::kWaitSeconds;
 using phone_test::LoadProfile;
+using phone_test::Phone;
 using phone_test::RecordingListener;
 using phone_test::StartEngine;
 
@@ -95,4 +104,331 @@ TEST_CASE("RefreshAudioDevices rereads the devices and a call still completes af
     engine->RefreshAudioDevices();
     CHECK(engine->Hangup(callId));
     CHECK(listener.WaitForCalls(RecordingListener::StateReached(callId, CallState::Disconnected), kWaitSeconds));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// O driver de som dos testes: um microfone que não abre e dois que abrem, mais um alto-falante, no lugar do som do
+// sistema (o PJSIP dos testes não tem driver de som). Cada dispositivo tem o erro que o abrir devolve (0: abre).
+namespace {
+
+const int kInputInvalidParam = PJMEDIA_AUDIODEV_WMME_IN_ERROR_START + 11;    // MMSYSERR_INVALPARAM, na entrada: 450011
+const int kOutputInvalidParam = PJMEDIA_AUDIODEV_WMME_OUT_ERROR_START + 11;  // o mesmo, na saída
+
+struct FakeDevice {
+    std::string name;
+    bool capture = false;
+    int openError = 0;
+};
+
+std::mutex g_soundMutex;
+std::vector<FakeDevice> g_fakeDevices;
+std::vector<std::string> g_openedMicrophones;   // os microfones que abriram, na ordem
+
+struct FakeFactory {
+    pjmedia_aud_dev_factory base;
+    pj_pool_factory* pf;
+};
+
+struct FakeStream {
+    pjmedia_aud_stream base;
+    pjmedia_aud_param param;
+    pj_pool_t* pool;
+};
+
+pj_status_t FactoryInit(pjmedia_aud_dev_factory*) { return PJ_SUCCESS; }
+pj_status_t FactoryDestroy(pjmedia_aud_dev_factory* factory) {
+    delete reinterpret_cast<FakeFactory*>(factory);
+    return PJ_SUCCESS;
+}
+pj_status_t FactoryRefresh(pjmedia_aud_dev_factory*) { return PJ_SUCCESS; }
+unsigned FactoryCount(pjmedia_aud_dev_factory*) {
+    std::lock_guard<std::mutex> lock(g_soundMutex);
+    return static_cast<unsigned>(g_fakeDevices.size());
+}
+pj_status_t FactoryInfo(pjmedia_aud_dev_factory*, unsigned index, pjmedia_aud_dev_info* info) {
+    std::lock_guard<std::mutex> lock(g_soundMutex);
+    if (index >= g_fakeDevices.size()) return PJMEDIA_EAUD_INVDEV;
+    pj_bzero(info, sizeof(*info));
+    pj_ansi_strxcpy(info->name, g_fakeDevices[index].name.c_str(), sizeof(info->name));
+    pj_ansi_strxcpy(info->driver, "fake", sizeof(info->driver));
+    info->input_count = g_fakeDevices[index].capture ? 1 : 0;
+    info->output_count = g_fakeDevices[index].capture ? 0 : 1;
+    info->default_samples_per_sec = 16000;
+    return PJ_SUCCESS;
+}
+pj_status_t FactoryDefaultParam(pjmedia_aud_dev_factory* factory, unsigned index, pjmedia_aud_param* param) {
+    pjmedia_aud_dev_info info;
+    const pj_status_t status = FactoryInfo(factory, index, &info);
+    if (status != PJ_SUCCESS) return status;
+    pj_bzero(param, sizeof(*param));
+    param->dir = info.input_count ? PJMEDIA_DIR_CAPTURE : PJMEDIA_DIR_PLAYBACK;
+    param->rec_id = info.input_count ? static_cast<pjmedia_aud_dev_index>(index) : PJMEDIA_AUD_INVALID_DEV;
+    param->play_id = info.input_count ? PJMEDIA_AUD_INVALID_DEV : static_cast<pjmedia_aud_dev_index>(index);
+    param->clock_rate = info.default_samples_per_sec;
+    param->channel_count = 1;
+    param->samples_per_frame = info.default_samples_per_sec * 20 / 1000;
+    param->bits_per_sample = 16;
+    return PJ_SUCCESS;
+}
+pj_status_t StreamGetParam(pjmedia_aud_stream* stream, pjmedia_aud_param* param) {
+    *param = reinterpret_cast<FakeStream*>(stream)->param;
+    return PJ_SUCCESS;
+}
+pj_status_t StreamGetCap(pjmedia_aud_stream*, pjmedia_aud_dev_cap, void*) { return PJMEDIA_EAUD_INVCAP; }
+pj_status_t StreamSetCap(pjmedia_aud_stream*, pjmedia_aud_dev_cap, const void*) { return PJMEDIA_EAUD_INVCAP; }
+pj_status_t StreamStartStop(pjmedia_aud_stream*) { return PJ_SUCCESS; }
+pj_status_t StreamDestroy(pjmedia_aud_stream* stream) {
+    pj_pool_release(reinterpret_cast<FakeStream*>(stream)->pool);
+    return PJ_SUCCESS;
+}
+
+pjmedia_aud_stream_op g_streamOp = {&StreamGetParam, &StreamGetCap, &StreamSetCap, &StreamStartStop, &StreamStartStop,
+                                    &StreamDestroy};
+
+pj_status_t FactoryCreateStream(pjmedia_aud_dev_factory* factory, const pjmedia_aud_param* param, pjmedia_aud_rec_cb,
+                                pjmedia_aud_play_cb, void*, pjmedia_aud_stream** stream) {
+    {
+        std::lock_guard<std::mutex> lock(g_soundMutex);
+        if (param->dir & PJMEDIA_DIR_CAPTURE) {
+            const FakeDevice& device = g_fakeDevices.at(static_cast<size_t>(param->rec_id));
+            if (device.openError != 0) return device.openError;
+        }
+        if (param->dir & PJMEDIA_DIR_PLAYBACK) {
+            const FakeDevice& device = g_fakeDevices.at(static_cast<size_t>(param->play_id));
+            if (device.openError != 0) return device.openError;
+        }
+        if (param->dir & PJMEDIA_DIR_CAPTURE) {
+            g_openedMicrophones.push_back(g_fakeDevices.at(static_cast<size_t>(param->rec_id)).name);
+        }
+    }
+    FakeFactory* fake = reinterpret_cast<FakeFactory*>(factory);
+    pj_pool_t* pool = pj_pool_create(fake->pf, "fake-audio", 1000, 1000, nullptr);
+    FakeStream* fakeStream = PJ_POOL_ZALLOC_T(pool, FakeStream);
+    fakeStream->param = *param;
+    fakeStream->pool = pool;
+    fakeStream->base.op = &g_streamOp;
+    *stream = &fakeStream->base;
+    return PJ_SUCCESS;
+}
+
+pjmedia_aud_dev_factory_op g_factoryOp = {&FactoryInit,   &FactoryDestroy,       &FactoryCount,
+                                          &FactoryInfo,   &FactoryDefaultParam,  &FactoryCreateStream,
+                                          &FactoryRefresh};
+
+pjmedia_aud_dev_factory* CreateFactory(pj_pool_factory* pf) {
+    FakeFactory* fake = new FakeFactory();
+    fake->pf = pf;
+    fake->base.op = &g_factoryOp;
+    return &fake->base;
+}
+
+// Põe o driver dos testes no PJSIP do motor (depois do Create) com os dispositivos, na ordem; o Phone tem de ter
+// sido criado com o som do sistema (nullAudio false). Os dispositivos saem junto com o motor.
+class FakeSound {
+public:
+    explicit FakeSound(const std::vector<FakeDevice>& devices) {
+        {
+            std::lock_guard<std::mutex> lock(g_soundMutex);
+            g_fakeDevices = devices;
+            g_openedMicrophones.clear();
+        }
+        if (!pj::Endpoint::instance().libIsThreadRegistered()) pj::Endpoint::instance().libRegisterThread("test");
+        REQUIRE(pjmedia_aud_register_factory(&CreateFactory) == PJ_SUCCESS);
+    }
+
+    // O erro que abrir o dispositivo name devolve daqui em diante (0: abre).
+    void SetError(const std::string& name, int error) {
+        std::lock_guard<std::mutex> lock(g_soundMutex);
+        for (FakeDevice& device : g_fakeDevices) {
+            if (device.name == name) device.openError = error;
+        }
+    }
+
+    std::vector<std::string> Opened() const {
+        std::lock_guard<std::mutex> lock(g_soundMutex);
+        return g_openedMicrophones;
+    }
+};
+
+void UseSystemSound(EngineConfig& config) { config.nullAudio = false; }
+
+// Três microfones (o primeiro não abre) e um alto-falante.
+std::vector<FakeDevice> Devices(int firstError = kInputInvalidParam, int secondError = 0, int speakerError = 0) {
+    return {{"Test Mic 1", true, firstError},
+            {"Test Mic 2", true, secondError},
+            {"Test Mic 3", true, 0},
+            {"Test Speaker", false, speakerError}};
+}
+
+int IdOf(const std::vector<AudioDevice>& devices, const std::string& name) {
+    for (const AudioDevice& device : devices) {
+        if (device.name == name) return device.id;
+    }
+    FAIL("dispositivo de teste sem id: " << name);
+    return -1;
+}
+
+// Quantas linhas do log do motor têm todas as partes.
+bool LogHasLine(const RecordingListener& listener, const std::vector<std::string>& parts) {
+    const std::string log = listener.LogTail();
+    size_t start = 0;
+    while (start < log.size()) {
+        size_t end = log.find('\n', start);
+        if (end == std::string::npos) end = log.size();
+        const std::string line = log.substr(start, end - start);
+        bool all = true;
+        for (const std::string& part : parts) all = all && line.find(part) != std::string::npos;
+        if (all) return true;
+        start = end + 1;
+    }
+    return false;
+}
+
+int ActiveCaptureDev() { return pj::Endpoint::instance().audDevManager().getCaptureDev(); }
+int ActivePlaybackDev() { return pj::Endpoint::instance().audDevManager().getPlaybackDev(); }
+bool SoundIsOpen() { return pj::Endpoint::instance().audDevManager().sndIsActive(); }
+
+// Uma pausa curta para um aviso que não devia vir (os avisos saem pela fila dos eventos, quase na hora).
+void LetEventsArrive() { std::this_thread::sleep_for(std::chrono::milliseconds(300)); }
+
+}  // namespace
+
+TEST_CASE("a call goes out on the next microphone when the chosen one does not open") {
+    Phone phone(Transport::Udp, nullptr, UseSystemSound);
+    INFO(phone.listener.CallsText());
+    INFO(phone.listener.LogTail());
+    FakeSound sound(Devices());
+    const std::vector<AudioDevice> devices = phone.engine->AudioDevices();
+    REQUIRE(phone.engine->SetAudioDevices(IdOf(devices, "Test Mic 1"), IdOf(devices, "Test Speaker")));
+
+    const int id = phone.Dial("2002");
+
+    CHECK(phone.engine->HasCall());
+    CHECK(sound.Opened() == std::vector<std::string>{"Test Mic 2"});
+    CHECK(LogHasLine(phone.listener, {"Test Mic 1", "Test Mic 2"}));
+    LetEventsArrive();
+    CHECK(phone.listener.MicrophoneProblems() == 0);
+    CHECK(phone.engine->Hangup(id));
+}
+
+TEST_CASE("no microphone opens: the call does not go out and OnMicrophoneProblem comes once") {
+    Phone phone(Transport::Udp, nullptr, UseSystemSound);
+    INFO(phone.listener.CallsText());
+    INFO(phone.listener.LogTail());
+    FakeSound sound(Devices(kInputInvalidParam, kInputInvalidParam));
+    sound.SetError("Test Mic 3", kInputInvalidParam);
+    const std::vector<AudioDevice> devices = phone.engine->AudioDevices();
+    const int chosen = IdOf(devices, "Test Mic 1");
+    REQUIRE(phone.engine->SetAudioDevices(chosen, IdOf(devices, "Test Speaker")));
+
+    CHECK(phone.engine->MakeCall("2002") == -1);
+
+    CHECK(phone_test::WaitUntil([&] { return phone.listener.MicrophoneProblems() == 1; }, kWaitSeconds));
+    LetEventsArrive();
+    CHECK(phone.listener.MicrophoneProblems() == 1);
+    CHECK_FALSE(phone.engine->HasCall());
+    CHECK(sound.Opened().empty());
+    // Nada abriu: a escolha da pessoa volta na hora, e a ligação seguinte tenta do começo.
+    CHECK(ActiveCaptureDev() == chosen);
+    sound.SetError("Test Mic 1", 0);
+    const int id = phone.Dial("2002");
+    CHECK(sound.Opened() == std::vector<std::string>{"Test Mic 1"});
+    CHECK(phone.engine->Hangup(id));
+}
+
+TEST_CASE("answering tries the other microphones too") {
+    SUBCASE("the next microphone opens") {
+        Phone phone(Transport::Udp, nullptr, UseSystemSound);
+        INFO(phone.listener.CallsText());
+        INFO(phone.listener.LogTail());
+        FakeSound sound(Devices());
+        const std::vector<AudioDevice> devices = phone.engine->AudioDevices();
+        REQUIRE(phone.engine->SetAudioDevices(IdOf(devices, "Test Mic 1"), IdOf(devices, "Test Speaker")));
+
+        const int id = phone.Ring();
+        REQUIRE(phone.engine->Answer(id));
+        CHECK(phone.WaitState(id, CallState::Confirmed));
+        CHECK(sound.Opened() == std::vector<std::string>{"Test Mic 2"});
+        CHECK(LogHasLine(phone.listener, {"Test Mic 1", "Test Mic 2"}));
+        LetEventsArrive();
+        CHECK(phone.listener.MicrophoneProblems() == 0);
+    }
+    SUBCASE("no microphone opens: the call is not answered") {
+        Phone phone(Transport::Udp, nullptr, UseSystemSound);
+        INFO(phone.listener.CallsText());
+        INFO(phone.listener.LogTail());
+        FakeSound sound(Devices(kInputInvalidParam, kInputInvalidParam));
+        sound.SetError("Test Mic 3", kInputInvalidParam);
+        const std::vector<AudioDevice> devices = phone.engine->AudioDevices();
+        REQUIRE(phone.engine->SetAudioDevices(IdOf(devices, "Test Mic 1"), IdOf(devices, "Test Speaker")));
+
+        const int id = phone.Ring();
+        CHECK_FALSE(phone.engine->Answer(id));
+
+        CHECK(phone_test::WaitUntil([&] { return phone.listener.MicrophoneProblems() == 1; }, kWaitSeconds));
+        LetEventsArrive();
+        CHECK(phone.listener.MicrophoneProblems() == 1);
+        CHECK_FALSE(phone.registrar.LogHas("inv-out 2001 200"));   // nenhum 200: ninguém atendeu mudo
+        // A ligação segue tocando: com o microfone de volta, atender dá certo.
+        sound.SetError("Test Mic 1", 0);
+        CHECK(phone.engine->Answer(id));
+        CHECK(phone.WaitState(id, CallState::Confirmed));
+    }
+}
+
+TEST_CASE("the next call starts from the person's choice") {
+    Phone phone(Transport::Udp, nullptr, UseSystemSound);
+    INFO(phone.listener.CallsText());
+    INFO(phone.listener.LogTail());
+    FakeSound sound(Devices());
+    const std::vector<AudioDevice> devices = phone.engine->AudioDevices();
+    const int chosen = IdOf(devices, "Test Mic 1");
+    const int speaker = IdOf(devices, "Test Speaker");
+    REQUIRE(phone.engine->SetAudioDevices(chosen, speaker));
+
+    const int first = phone.Dial("2002");
+    REQUIRE(sound.Opened() == std::vector<std::string>{"Test Mic 2"});
+    REQUIRE(phone.engine->Hangup(first));
+    REQUIRE(phone.WaitState(first, CallState::Disconnected));
+
+    // Com a ligação acabada e o som fechado pelo PJSIP, a escolha da pessoa volta sozinha.
+    CHECK(phone_test::WaitUntil([&] { return !SoundIsOpen() && ActiveCaptureDev() == chosen; }, kWaitSeconds));
+    CHECK(ActivePlaybackDev() == speaker);
+
+    // E a ligação seguinte começa por ela: com o microfone escolhido de volta, é ele que abre.
+    sound.SetError("Test Mic 1", 0);
+    const int second = phone.Dial("2002");
+    CHECK(sound.Opened() == std::vector<std::string>{"Test Mic 2", "Test Mic 1"});
+    CHECK(ActiveCaptureDev() == chosen);
+    CHECK(phone.engine->Hangup(second));
+}
+
+TEST_CASE("a speaker that does not open says nothing about the microphone") {
+    Phone phone(Transport::Udp, nullptr, UseSystemSound);
+    INFO(phone.listener.CallsText());
+    INFO(phone.listener.LogTail());
+    FakeSound sound(Devices(0, 0, kOutputInvalidParam));
+    const std::vector<AudioDevice> devices = phone.engine->AudioDevices();
+    REQUIRE(phone.engine->SetAudioDevices(IdOf(devices, "Test Mic 1"), IdOf(devices, "Test Speaker")));
+
+    CHECK(phone.engine->MakeCall("2002") == -1);   // como antes: a ligação não sai
+
+    LetEventsArrive();
+    CHECK(phone.listener.MicrophoneProblems() == 0);
+    CHECK(sound.Opened().empty());   // e nenhum outro microfone foi tentado
+    CHECK_FALSE(LogHasLine(phone.listener, {"Test Mic 2"}));
+}
+
+TEST_CASE("the default speaker stays the default playback device") {
+    Phone phone(Transport::Udp, nullptr, UseSystemSound);
+    INFO(phone.listener.LogTail());
+    FakeSound sound(Devices());
+
+    CHECK(phone.engine->SetAudioDevices(-1, -1));
+    CHECK(ActiveCaptureDev() == PJMEDIA_AUD_DEFAULT_CAPTURE_DEV);
+    CHECK(ActivePlaybackDev() == PJMEDIA_AUD_DEFAULT_PLAYBACK_DEV);
+
+    phone.engine->RefreshAudioDevices();
+    CHECK(ActiveCaptureDev() == PJMEDIA_AUD_DEFAULT_CAPTURE_DEV);
+    CHECK(ActivePlaybackDev() == PJMEDIA_AUD_DEFAULT_PLAYBACK_DEV);
 }
