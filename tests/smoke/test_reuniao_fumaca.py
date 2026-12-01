@@ -605,6 +605,64 @@ class BoundedTest(unittest.TestCase):
         self.assertEqual(problems, ["nenhuma tentativa capturou a tela"])
 
 
+HUNG = {"erro": "sem resposta em 45 s", "preso": "a tela: TimeoutError"}
+CAPTURED = {"faixa": "live", "superficie": "monitor"}
+
+
+def with_attempts(attempts):
+    record = complete()
+    record["tela"] = {"tentativas": attempts, "ok": "pedaco" if any(
+        reuniao_fumaca._captured(a.get("resultado")) for a in attempts) else None}
+    return record
+
+
+class ScreenRetryTest(unittest.TestCase):
+    def test_the_screen_probe_is_the_last_step_of_the_main_launch(self):
+        item = reuniao_fumaca._Item(None, None, None, None, None, {}, [], {})
+        order = list(item.main_steps(None, None, None, None, {}, {}))
+        self.assertEqual(order[-1], "tela")
+        self.assertEqual(order.count("tela"), 1)
+        for name in ("janela_do_quadro", "depois_do_entrar", "alto_falante", "midia", "mensagem_do_quadro"):
+            self.assertLess(order.index(name), order.index("tela"), name)
+
+    def run_round(self, first, second=None):
+        attempts = [{"captura": "pedaco", "resultado": first}]
+        calls = []
+
+        def retry(attempt):
+            calls.append(attempt)
+            return second
+
+        return reuniao_fumaca.repeat_screen_once(attempts, retry), calls
+
+    def test_a_first_hang_with_a_retry_that_captures_passes(self):
+        attempts, calls = self.run_round(HUNG, CAPTURED)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([a["resultado"] for a in attempts], [HUNG, CAPTURED])
+        self.assertIs(attempts[1]["repeticao"], True)
+        self.assertEqual(reuniao_fumaca.problems_of(with_attempts(attempts)), [])
+
+    def test_two_hangs_fail_the_gate_with_a_single_retry(self):
+        attempts, calls = self.run_round(HUNG, HUNG)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(reuniao_fumaca.problems_of(with_attempts(attempts)), ["nenhuma tentativa capturou a tela"])
+        # Chamada de novo com as duas tentativas, a rodada nao repete mais.
+        reuniao_fumaca.repeat_screen_once(attempts, lambda attempt: calls.append(attempt) or HUNG)
+        self.assertEqual(len(calls), 1)
+
+    def test_a_first_attempt_that_captures_needs_no_retry(self):
+        attempts, calls = self.run_round(CAPTURED)
+        self.assertEqual(calls, [])
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(reuniao_fumaca.problems_of(with_attempts(attempts)), [])
+
+    def test_an_answer_that_is_not_a_hang_is_not_retried(self):
+        attempts, calls = self.run_round({"erro": "sem resposta"})
+        self.assertEqual(calls, [])
+        self.assertEqual(reuniao_fumaca.problems_of(with_attempts(attempts)), ["nenhuma tentativa capturou a tela"])
+
+
 class _Handle:
     def content_frame(self):
         return None

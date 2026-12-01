@@ -935,6 +935,22 @@ def _captured(answer) -> bool:
     return isinstance(answer, dict) and answer.get("faixa") == "live"
 
 
+def _hung(answer) -> bool:
+    """A sonda da tela que o vigia matou (o bounded diz "preso"), diferente de uma resposta que só não capturou."""
+    return isinstance(answer, dict) and bool(answer.get("preso"))
+
+
+def repeat_screen_once(attempts: list, retry) -> list:
+    """O portão da tela olha a repetição: se a única tentativa até aqui prendeu, retry(tentativa) roda a sonda da tela
+    de novo, uma vez, numa abertura nova, e o que ela deu entra na tentativa nova ({"repeticao": True}). Duas tentativas
+    já feitas, ou uma que não prendeu (capturou ou deu outro erro), não repetem. Devolve attempts."""
+    if len(attempts) == 1 and _hung(attempts[0].get("resultado")):
+        again = {"captura": attempts[0].get("captura"), "repeticao": True}
+        attempts.append(again)
+        again["resultado"] = retry(again)
+    return attempts
+
+
 class _Item:
     """O estado do item 13: o chat, a frente, os segredos (só para tirá-los do que sai) e a abertura de agora."""
 
@@ -1261,8 +1277,8 @@ class _Item:
 
     def run_main(self):
         """4. A abertura principal: a reunião pelo link do app na vista, o Copiar link da aba, a entrada, a mídia, a
-        câmera pedida depois pela página do app, o alto-falante, a mensagem do quadro à ponte, a captura e a tela, o
-        quadro mexendo na janela e o Entrar da página."""
+        câmera pedida depois pela página do app, o alto-falante, a mensagem do quadro à ponte, a captura, o quadro
+        mexendo na janela, o Entrar da página e, por último, a tela (com uma repetição se ela prender)."""
         main, screen = self.record["principal"], self.record["tela"]
         attempt = {"captura": "pedaco"}
         screen["tentativas"].append(attempt)
@@ -1276,35 +1292,79 @@ class _Item:
             if frame is None:
                 return
             hwnd = smoke.main_window(self.win, self.current["app"].process.pid)
-            self.probe(main, "janela", "janela", lambda: self.measure_window(page, hwnd, pump))
-            self.probe(main, "atributos", "atributos", lambda: self.attributes(page, frame, main))
-            self.probe(main, "entrada", "entrada", lambda: probe_entry(frame, pump))
-            self.say("entrada: %s" % main.get("entrada"))
+            for step in self.main_steps(page, frame, hwnd, pump, main, attempt).values():
+                step()
+
+        self.launch("principal", main, "pedaco", False, body, console=True)
+        attempt["diagnostico"] = [line for line in main.get("diagnostico", []) if line.startswith("captura de tela")]
+        # A sonda da tela que prende (o WebView2 131 trava de vez em quando) tem uma repetição, só ela, numa abertura
+        # nova. O portão olha a repetição, e as duas tentativas ficam no record.
+        repeat_screen_once(screen["tentativas"], self.run_screen_again)
+        if any(_captured(one.get("resultado")) for one in screen["tentativas"]):
+            screen["ok"] = "pedaco"
+
+    def main_steps(self, page, frame, hwnd, pump, main, attempt):
+        """As sondas da abertura principal, na ordem em que rodam (o dict guarda a ordem). A tela por último: o vigia que
+        mata o WebView2 de uma tela presa não estraga as outras sondas da abertura."""
+        def midia():
             self.probe(main, "midia", "midia", lambda: probe_media(frame))
             self.say("camera e microfone: %s" % main.get("midia"))
-            # A página do app pede a câmera depois de o quadro tê-la ganho: a dele não vale para ela.
-            self.probe(main, "do_app", "do_app",
-                        lambda: {"camera": probe_media(page, audio=False, video=True)})
+
+        def alto_falante():
             self.probe(main, "alto_falante", "alto_falante", lambda: probe_speaker(frame))
             self.say("alto-falante: %s" % main.get("alto_falante"))
-            self.probe(main, "mensagem_do_quadro", "mensagem_do_quadro",
-                        lambda: self.frame_message(page, frame, pump))
+
+        def mensagem_do_quadro():
+            self.probe(main, "mensagem_do_quadro", "mensagem_do_quadro", lambda: self.frame_message(page, frame, pump))
             self.say("a mensagem do quadro ao executavel: %s" % main.get("mensagem_do_quadro"))
-            self.attempt_screenshot(page, SCREENSHOT)
-            # A tela depois das outras: uma janela de escolha que ficasse aberta não atrapalha o resto.
-            attempt["resultado"] = self.clean(self.screen(frame, pump))
-            self.say("tela (pedaco): %s" % attempt["resultado"])
+
+        def janela_do_quadro():
             self.probe(main, "janela_do_quadro", "janela_do_quadro",
-                        lambda: self.frame_acting(page, frame, hwnd, pump))
+                       lambda: self.frame_acting(page, frame, hwnd, pump))
             self.say("o quadro mexendo na janela: %s" % main.get("janela_do_quadro"))
+
+        def depois_do_entrar():
             self.probe(main, "depois_do_entrar", "depois_do_entrar", lambda: probe_after_enter(page, frame, pump))
             self.say("depois do Entrar da pagina: %s" % main.get("depois_do_entrar"))
             self.attempt_screenshot(page, "reuniao-depois-do-entrar.png")
 
-        self.launch("principal", main, "pedaco", False, body, console=True)
-        attempt["diagnostico"] = [line for line in main.get("diagnostico", []) if line.startswith("captura de tela")]
-        if _captured(attempt.get("resultado")):
-            screen["ok"] = "pedaco"
+        def tela():
+            attempt["resultado"] = self.clean(self.screen(frame, pump))
+            self.say("tela (pedaco): %s" % attempt["resultado"])
+
+        return {
+            "janela": lambda: self.probe(main, "janela", "janela", lambda: self.measure_window(page, hwnd, pump)),
+            "atributos": lambda: self.probe(main, "atributos", "atributos", lambda: self.attributes(page, frame, main)),
+            "entrada": lambda: (self.probe(main, "entrada", "entrada", lambda: probe_entry(frame, pump)),
+                                self.say("entrada: %s" % main.get("entrada"))),
+            "midia": midia,
+            # A página do app pede a câmera depois de o quadro tê-la ganho: a dele não vale para ela.
+            "do_app": lambda: self.probe(main, "do_app", "do_app",
+                                         lambda: {"camera": probe_media(page, audio=False, video=True)}),
+            "alto_falante": alto_falante,
+            "mensagem_do_quadro": mensagem_do_quadro,
+            "captura": lambda: self.attempt_screenshot(page, SCREENSHOT),
+            "janela_do_quadro": janela_do_quadro,
+            "depois_do_entrar": depois_do_entrar,
+            "tela": tela,
+        }
+
+    def run_screen_again(self, attempt):
+        """A repetição da tela: uma abertura nova só com o caminho até o quadro e a sonda da tela. O que a abertura deu
+        (as etapas, as linhas do diagnóstico) fica em record["tela"]["repeticao"]. Devolve o resultado da sonda."""
+        part = self.record["tela"].setdefault("repeticao", {})
+        self.say("a tela prendeu: repetindo uma vez numa abertura so da tela")
+
+        def body(page, pump):
+            frame = self.reach_meeting(page, pump, part)
+            if frame is None:
+                return
+            attempt["resultado"] = self.clean(self.screen(frame, pump))
+            self.say("tela (repeticao): %s" % attempt["resultado"])
+
+        self.launch("tela", part, "pedaco", False, body)
+        attempt["diagnostico"] = [line for line in part.get("diagnostico", []) if line.startswith("captura de tela")]
+        return attempt.get("resultado") or {"erro": "sem o quadro"}
 
     def attempt_screenshot(self, page, name):
         try:
