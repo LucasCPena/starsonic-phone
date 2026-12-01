@@ -399,9 +399,9 @@ public:
             Log(2, account_ ? "ligacao recusada: numero vazio" : "ligacao recusada: nao ha conta");
             return -1;
         }
-        // O som abre antes, como o makeCall o abriria, para o microfone que não abre dar o aviso (ou outro microfone).
-        if (!OpenSoundForCall()) return -1;
-        return calls_.Make(*account_, CallUri(number), video);
+        // O som abre depois das recusas da tabela, como o makeCall o abriria, para o microfone que não abre dar o aviso
+        // (ou outro microfone).
+        return calls_.Make(*account_, CallUri(number), video, [this] { return OpenSoundForCall(); });
     }
 
     bool Answer(int callId, bool video) {
@@ -409,7 +409,8 @@ public:
 #if !PJMEDIA_HAS_VIDEO
         if (video) return false;
 #endif
-        return RegisterThread() && OpenSoundForCall() && calls_.Answer(callId, video);
+        // O som abre depois que a tabela confirma a ligação: uma que acabou não deixa o microfone aberto.
+        return RegisterThread() && calls_.Answer(callId, video, [this] { return OpenSoundForCall(); });
     }
 
     // A sala só existe com o vídeo: sem ele (o Android), nenhum convidado é chamado.
@@ -565,11 +566,27 @@ public:
             // Com nullAudio o motor fica no dispositivo nulo: trocar o dispositivo o tiraria dele.
             if (!config_.nullAudio) {
                 // O padrão de cada papel tem o seu número no PJSIP: o -1 do app é o -2 no alto-falante.
+                const int oldCapture = chosenCapture_;
+                const int oldPlayback = chosenPlayback_;
                 chosenCapture_ = captureOk ? captureId : PJMEDIA_AUD_DEFAULT_CAPTURE_DEV;
                 chosenPlayback_ = playbackOk && playbackId != kDefaultAudioDevice ? playbackId
                                                                                   : PJMEDIA_AUD_DEFAULT_PLAYBACK_DEV;
-                fallbackActive_ = false;   // a escolha nova vale no lugar do microfone que a ligação tomou
-                SetSoundIds(chosenCapture_, chosenPlayback_);
+                pj::AudDevManager& manager = endpoint_->audDevManager();
+                if (fallbackActive_ && manager.sndIsActive()) {
+                    // Uma ligação segue no microfone que tomou, com o som aberto: reaplicar o escolhido o reabriria
+                    // no microfone que não abre, e a ligação ficaria muda. O app reaplica a mesma escolha a cada
+                    // gravação das configurações e a cada aviso de dispositivo do Windows. Escolha igual: a ligação
+                    // fica como está (só um alto-falante novo vale já) e a escolha volta quando o som fecha.
+                    if (chosenCapture_ != oldCapture) {
+                        // Outro microfone: tenta, e depois os outros (nunca deixa a ligação sem dispositivo).
+                        OpenWithFallback(chosenCapture_, chosenPlayback_);
+                    } else if (chosenPlayback_ != oldPlayback) {
+                        SetSoundIds(manager.getCaptureDev(), chosenPlayback_);
+                    }
+                } else {
+                    fallbackActive_ = false;
+                    SetSoundIds(chosenCapture_, chosenPlayback_);
+                }
             }
             return captureOk && playbackOk;
         } catch (const pj::Error& failure) {
@@ -749,12 +766,10 @@ private:
         if (!done && endpoint_) endpoint_->ScheduleTimer(kAudioChoiceTimer, kAudioChoicePollMs);
     }
 
-    // Com a apiMutex_, antes de uma ligação sair ou ser atendida. Abre o som como o makeCall o abriria, mas, se o
-    // microfone escolhido não abre, tenta cada outro microfone da lista (AudioDevices), na ordem dela: o primeiro que
-    // abre fica só para esta ligação (a escolha da pessoa volta quando o som fecha: RestoreAudioChoice). Se nenhum
-    // abre, a escolha volta na hora, sai o OnMicrophoneProblem e o resultado é false (a ligação não sai nem é
-    // atendida). Um erro do alto-falante, ou outro que não é do microfone, não é tratado aqui: true, e a ligação segue
-    // (e falha) como antes. Com o som já aberto (outra ligação), nada a fazer.
+    // Com a apiMutex_, depois que a ligação foi confirmada (a que sai, depois das recusas da tabela; a atendida, com a
+    // ligação na tabela). Abre o som como o makeCall o abriria; ver OpenWithFallback para o microfone que não abre. O
+    // resultado é false só quando nenhum microfone abriu (a ligação não sai nem é atendida). Com o som já aberto
+    // (outra ligação) e com nullAudio, nada a fazer.
     bool OpenSoundForCall() {
         if (config_.nullAudio) return true;
         try {
@@ -762,31 +777,43 @@ private:
             RestoreAudioChoice();   // a ligação começa pela escolha da pessoa, se o som já fechou
             if (manager.sndIsActive()) return true;
             const int capture = manager.getCaptureDev();
-            const int playback = manager.getPlaybackDev();
             if (capture == PJSUA_SND_NULL_DEV || capture == PJSUA_SND_NO_DEV) return true;
-            const pj_status_t status = OpenSound(capture, playback);
-            if (status == PJ_SUCCESS || !IsCaptureOpenError(status)) return true;
-
-            const std::vector<AudioDevice> devices = ListAudioDevices();
-            const std::string failedName = capture < 0 ? std::string("padrao do sistema") : NameOf(devices, capture);
-            Log(2, "microfone '" + failedName + "' nao abriu (" + std::to_string(status) + ")");
-            for (const AudioDevice& device : devices) {
-                if (!device.capture || device.id < 0 || device.id == capture) continue;
-                if (OpenSound(device.id, playback) != PJ_SUCCESS) continue;
-                fallbackActive_ = true;
-                Log(2, "microfone '" + failedName + "' nao abriu; esta ligacao usa '" + device.name + "'");
-                if (endpoint_) endpoint_->ScheduleTimer(kAudioChoiceTimer, kAudioChoicePollMs);
-                return true;
-            }
-            // Nenhum abriu: o som segue fechado, e a escolha da pessoa volta já (o PJSIP guardou o último tentado).
-            SetSoundIds(chosenCapture_, chosenPlayback_);
-            Log(1, "nenhum microfone abriu");
-            MicrophoneProblem();
-            return false;
+            return OpenWithFallback(capture, manager.getPlaybackDev());
         } catch (const pj::Error& failure) {
             Log(1, "abrir o som da ligacao: " + failure.info());
             return true;
         }
+    }
+
+    // Com a apiMutex_. Abre o som com esses dispositivos. Se o microfone não abre (erro de captura), tenta cada outro
+    // microfone da lista (AudioDevices), na ordem dela: o primeiro que abre fica só para esta ligação (a escolha da
+    // pessoa volta quando o som fecha: RestoreAudioChoice). Se nenhum abre, a escolha volta na hora, sai o
+    // OnMicrophoneProblem e o resultado é false. Um erro do alto-falante, ou outro que não é do microfone, não é
+    // tratado aqui: true, e a ligação segue (e falha) como antes.
+    bool OpenWithFallback(int capture, int playback) {
+        const pj_status_t status = OpenSound(capture, playback);
+        if (status == PJ_SUCCESS) {
+            fallbackActive_ = false;
+            return true;
+        }
+        if (!IsCaptureOpenError(status)) return true;
+        const std::vector<AudioDevice> devices = ListAudioDevices();
+        const std::string failedName = capture < 0 ? std::string("padrao do sistema") : NameOf(devices, capture);
+        Log(2, "microfone '" + failedName + "' nao abriu (" + std::to_string(status) + ")");
+        for (const AudioDevice& device : devices) {
+            if (!device.capture || device.id < 0 || device.id == capture) continue;
+            if (OpenSound(device.id, playback) != PJ_SUCCESS) continue;
+            fallbackActive_ = true;
+            Log(2, "microfone '" + failedName + "' nao abriu; esta ligacao usa '" + device.name + "'");
+            if (endpoint_) endpoint_->ScheduleTimer(kAudioChoiceTimer, kAudioChoicePollMs);
+            return true;
+        }
+        // Nenhum abriu: o som segue fechado, e a escolha da pessoa volta já (o PJSIP guardou o último tentado).
+        fallbackActive_ = false;
+        SetSoundIds(chosenCapture_, chosenPlayback_);
+        Log(1, "nenhum microfone abriu");
+        MicrophoneProblem();
+        return false;
     }
 
     // Qualquer thread: o OnMicrophoneProblem, pela fila dos eventos.

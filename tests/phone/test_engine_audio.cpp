@@ -403,6 +403,85 @@ TEST_CASE("the next call starts from the person's choice") {
     CHECK(phone.engine->Hangup(second));
 }
 
+TEST_CASE("a call on the fallback microphone keeps its sound when the app reapplies the choice") {
+    Phone phone(Transport::Udp, nullptr, UseSystemSound);
+    INFO(phone.listener.CallsText());
+    INFO(phone.listener.LogTail());
+    FakeSound sound(Devices());
+    const std::vector<AudioDevice> devices = phone.engine->AudioDevices();
+    const int chosen = IdOf(devices, "Test Mic 1");
+    const int fallback = IdOf(devices, "Test Mic 2");
+    const int speaker = IdOf(devices, "Test Speaker");
+    REQUIRE(phone.engine->SetAudioDevices(chosen, speaker));
+    const int id = phone.Dial("2002");
+    REQUIRE(ActiveCaptureDev() == fallback);
+
+    // O que o app faz ao salvar as configuracoes e quando o Windows avisa de um dispositivo novo.
+    phone.engine->RefreshAudioDevices();   // reabre o som, no microfone da ligacao
+    const size_t openedBefore = sound.Opened().size();
+    CHECK(phone.engine->SetAudioDevices(chosen, speaker));
+
+    CHECK(SoundIsOpen());
+    CHECK(ActiveCaptureDev() == fallback);
+    CHECK(sound.Opened().size() == openedBefore);   // a mesma escolha nao reabre o som
+    CHECK(sound.Opened().back() == "Test Mic 2");
+    CHECK_FALSE(LogHasLine(phone.listener, {"escolha dos dispositivos de som"}));
+    LetEventsArrive();
+    CHECK(phone.listener.MicrophoneProblems() == 0);
+
+    // A escolha segue valendo: volta quando o som fecha, depois da ligacao.
+    REQUIRE(phone.engine->Hangup(id));
+    CHECK(phone_test::WaitUntil([&] { return !SoundIsOpen() && ActiveCaptureDev() == chosen; }, kWaitSeconds));
+}
+
+TEST_CASE("picking another microphone during a call on the fallback microphone tries it, then the others") {
+    Phone phone(Transport::Udp, nullptr, UseSystemSound);
+    INFO(phone.listener.CallsText());
+    INFO(phone.listener.LogTail());
+    FakeSound sound(Devices());
+    sound.SetError("Test Mic 3", kInputInvalidParam);
+    const std::vector<AudioDevice> devices = phone.engine->AudioDevices();
+    const int speaker = IdOf(devices, "Test Speaker");
+    REQUIRE(phone.engine->SetAudioDevices(IdOf(devices, "Test Mic 1"), speaker));
+    const int id = phone.Dial("2002");
+    REQUIRE(ActiveCaptureDev() == IdOf(devices, "Test Mic 2"));
+
+    // Um que nao abre: a ligacao fica num que abre, e o som segue aberto.
+    CHECK(phone.engine->SetAudioDevices(IdOf(devices, "Test Mic 3"), speaker));
+    CHECK(SoundIsOpen());
+    CHECK(ActiveCaptureDev() == IdOf(devices, "Test Mic 2"));
+    LetEventsArrive();
+    CHECK(phone.listener.MicrophoneProblems() == 0);
+
+    // Um que abre (o primeiro, que voltou a funcionar): a ligacao passa para ele, e ele e a escolha.
+    sound.SetError("Test Mic 1", 0);
+    CHECK(phone.engine->SetAudioDevices(IdOf(devices, "Test Mic 1"), speaker));
+    CHECK(SoundIsOpen());
+    CHECK(ActiveCaptureDev() == IdOf(devices, "Test Mic 1"));
+    REQUIRE(phone.engine->Hangup(id));
+    CHECK(phone_test::WaitUntil([&] { return !SoundIsOpen(); }, kWaitSeconds));
+    CHECK(ActiveCaptureDev() == IdOf(devices, "Test Mic 1"));
+}
+
+TEST_CASE("answering a call that has ended opens no sound") {
+    Phone phone(Transport::Udp, nullptr, UseSystemSound);
+    INFO(phone.listener.CallsText());
+    INFO(phone.listener.LogTail());
+    FakeSound sound(Devices(0));
+    const std::vector<AudioDevice> devices = phone.engine->AudioDevices();
+    REQUIRE(phone.engine->SetAudioDevices(IdOf(devices, "Test Mic 1"), IdOf(devices, "Test Speaker")));
+    const int id = phone.Ring();
+    REQUIRE(phone.registrar.Control("HANGUP 2001") == phone_test::Lines{"OK"});
+    REQUIRE(phone.WaitState(id, CallState::Disconnected));
+
+    CHECK_FALSE(phone.engine->Answer(id));
+
+    CHECK_FALSE(SoundIsOpen());   // o microfone nao fica aberto sem ligacao (o Windows o mostraria em uso)
+    CHECK(sound.Opened().empty());
+    LetEventsArrive();
+    CHECK(phone.listener.MicrophoneProblems() == 0);
+}
+
 TEST_CASE("a speaker that does not open says nothing about the microphone") {
     Phone phone(Transport::Udp, nullptr, UseSystemSound);
     INFO(phone.listener.CallsText());

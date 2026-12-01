@@ -796,6 +796,53 @@ TEST_CASE_FIXTURE(Fixture, "answering the second call holds the first") {
                               MakeRecent("3002", "Fulano", Recent::Incoming, start + 10000, 35000)});
 }
 
+TEST_CASE_FIXTURE(Fixture, "an answer the engine refuses leaves the call ringing, and a later answer works") {
+    const int64_t start = time.NowMs();
+    Ring(1);
+    engine.refuseAnswers = true;
+    calls.Answer();
+    CHECK(engine.answers == Ints{1});
+    CHECK(Top() == View(1, "3001", "Cliente Teste", true, CallView::Ringing));
+    CHECK_FALSE(State().second.has_value());
+    CHECK_MESSAGE(listener.Ring() == RingKind::Full, "o toque volta: a ligacao segue tocando");
+
+    // Com o microfone de volta, atender de novo dá certo.
+    engine.refuseAnswers = false;
+    AnswerCall(1);
+    CHECK(engine.answers == Ints{1, 1});
+    CHECK(Top() == View(1, "3001", "Cliente Teste", true, CallView::Active, start));
+}
+
+TEST_CASE_FIXTURE(Fixture, "an answer the engine refuses leaves the other call not held") {
+    const int64_t start = time.NowMs();
+    Ring(1);
+    AnswerCall(1);
+    time.Advance(10000);
+    Ring(2, "3002", "Fulano");
+    const CallSnapshot before = State();
+    engine.refuseAnswers = true;
+    calls.Answer();
+    CHECK(engine.answers == Ints{1, 2});
+    CHECK_MESSAGE(State() == before, "a segunda toca de novo e a primeira segue ativa, sem espera");
+    CHECK_MESSAGE(listener.Ring() == RingKind::Waiting, "o toque de espera volta");
+
+    engine.refuseAnswers = false;
+    calls.Answer();
+    calls.OnCallState(2, CallState::Connecting, 200);
+    calls.OnCallState(2, CallState::Confirmed, 200);
+    const CallView held = View(1, "3001", "Cliente Teste", true, CallView::Active, start, true);
+    CHECK(State() == Two(View(2, "3002", "Fulano", true, CallView::Active, start + 10000), held, CallSnapshot::Held));
+}
+
+TEST_CASE_FIXTURE(Fixture, "auto answer that the engine refuses leaves the call ringing") {
+    calls.SetAutoAnswer(true, 3000);
+    engine.refuseAnswers = true;
+    Ring(1);
+    time.Advance(3000);
+    CHECK(engine.answers == Ints{1});
+    CHECK(Top() == View(1, "3001", "Cliente Teste", true, CallView::Ringing));
+}
+
 TEST_CASE_FIXTURE(Fixture, "a third incoming call is rejected busy") {
     const int64_t start = time.NowMs();
     Ring(1);
