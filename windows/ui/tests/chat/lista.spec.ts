@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { capturar, comandos, depoisDoQueChegou, empurrar, esperarComando, semViolacoesSerias, verTextos } from '../helpers';
-import { abrirNoChat, abrirOMais, chatDentro, pararORelogio } from './abrir';
+import { abrirNoChat, abrirOMais, chatDentro, esperarOsEventos, pararORelogio } from './abrir';
 import { ApiDeTeste, baseDoChat, empresaComPessoas, ligarComputador } from './servidor';
 
 // O CSP da página só deixa falar com o endereço do chat de verdade; o servidor de teste fica no 127.0.0.1:4180.
@@ -328,10 +328,78 @@ test('chatDentro waits for the chat to finish entering, and then the + menu stay
   await presos[0].continue();
   await espera;
   await expect(page.getByRole('heading', { name: 'Nenhuma conversa ainda' })).toBeVisible();
-  // Com o chat dentro, a lista não é mais recriada: o menu aberto fica aberto.
+  // Com o chat dentro, o "+" abre e o menu fica aberto (a lista só nasce de novo com outra pessoa).
   await abrirOMais(page);
   await depoisDoQueChegou(page);
   await expect(page.getByRole('menu', { name: 'Nova conversa ou novo grupo' }).getByRole('menuitem')).toHaveCount(2);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('the + menu opened before the chat finishes entering stays open', async ({ page }) => {
+  const { pessoas } = await empresaComPessoas(EMPRESA, [RECEPCAO]);
+  // O entrar fica preso: o chat está entrando, e o "+" já está na tela.
+  const presos: Route[] = [];
+  await page.route(`${baseDoChat()}/api/v1/pessoas/eu`, (rota) => {
+    presos.push(rota);
+  });
+  await abrirNoChat(page, { chave: pessoas[0].chave, ...RECEPCAO });
+  await expect.poll(() => presos.length).toBe(1);
+  await page.getByRole('button', { name: 'Nova conversa ou novo grupo' }).click();
+  const menu = page.getByRole('menu', { name: 'Nova conversa ou novo grupo' });
+  await expect(menu).toBeVisible();
+
+  // O chat termina de entrar (a pessoa passa de nenhuma para a primeira): a lista não nasce de novo.
+  await presos[0].continue();
+  await chatDentro(page);
+  await depoisDoQueChegou(page);
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem')).toHaveCount(2);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('a message counted by the list reread and also by its event counts once', async ({ page }) => {
+  const { pessoas } = await empresaComPessoas(EMPRESA, [RECEPCAO, ANA]);
+  const [a, ana] = pessoas;
+  const dupla = await ana.api.criarDupla(a.pessoa.id);
+  await ana.api.enviarTexto(dupla, 'Bom dia!');
+
+  // A releitura de quando os eventos ligam (o segundo pedido das conversas) fica presa. O servidor monta o resumo da
+  // conversa em consultas separadas (a última mensagem, depois a contagem): uma mensagem que entra entre as duas vem
+  // contada em naoLidas e fora da `ultima`. Aqui a resposta presa é essa: a contagem com a mensagem nova e a `ultima`
+  // de antes dela.
+  const url = `${baseDoChat()}/api/v1/conversas`;
+  const presas: Route[] = [];
+  let primeira: { conversas: Array<{ id: number; ultima: unknown }> } | null = null;
+  let pedidos = 0;
+  await page.route(url, async (rota) => {
+    pedidos += 1;
+    if (pedidos === 2) {
+      presas.push(rota);
+      return;
+    }
+    const r = await rota.fetch();
+    primeira ??= await r.json();
+    await rota.fulfill({ response: r });
+  });
+  await abrirNoChat(page, { chave: a.chave, ...RECEPCAO });
+  await expect(linhas(page)).toHaveCount(1);
+  await expect.poll(() => presas.length).toBe(1);
+  await esperarOsEventos(page);
+
+  // A mensagem chega pelo evento (a lista mostra 2) e a releitura presa volta com ela já contada.
+  await ana.api.enviarTexto(dupla, 'Pode me mandar a proposta da ACME?');
+  await expect(linhas(page).first().locator('.chat-numero')).toHaveText('2');
+  const lida = await presas[0].fetch();
+  const corpo = await lida.json();
+  expect(corpo.conversas[0].naoLidas).toBe(2);
+  corpo.conversas[0].ultima = primeira!.conversas[0].ultima;
+  await presas[0].fulfill({ response: lida, json: corpo });
+
+  // A leitura presa traz a contagem com a mensagem e a `ultima` sem ela: o app confere com uma leitura nova (o 3º pedido).
+  await expect.poll(() => pedidos).toBe(3);
+  await depoisDoQueChegou(page);
+  await expect(linhas(page).first().locator('.chat-numero')).toHaveText('2');
+  await expect(abaChat(page)).toHaveAccessibleName('Chat, 2 mensagens não lidas');
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 

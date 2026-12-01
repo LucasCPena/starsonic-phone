@@ -627,7 +627,9 @@ export class ChatCliente {
         for (const e of this.relendo ?? []) {
           const r = aplicar(conversas, e, this.contaComoNaoLida);
           conversas = r.conversas;
-          deNovo ||= r.reler;
+          // Uma mensagem que a lista lida não tem como última pode estar ou não no naoLidas dela (o servidor lê a
+          // última e conta em consultas separadas): contada de novo, ela passaria a 1 a mais. Uma leitura nova confere.
+          deNovo ||= r.reler || r.entrou === true;
         }
         this.relendo = null;
         this.relerDeNovo = false;

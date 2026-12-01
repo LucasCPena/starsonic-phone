@@ -75,9 +75,9 @@ export async function pararORelogio(page: Page): Promise<void> {
 
 /**
  * O chat acabou de entrar: à vista o título "Nenhuma conversa ainda" ou a busca "Procurar conversa", que só existem
- * com o chat dentro (a situação `pronto` do src/chat/telas/Lista.tsx). O main.tsx desenha a lista com a chave
- * `vistaChat.eu?.id ?? 0`, que muda quando o entrar termina: a lista é recriada, e um menu do "+" aberto antes disso
- * fecha. Um teste que abre o "+" espera por aqui antes (o abrirOMais já espera).
+ * com o chat dentro (a situação `pronto` do src/chat/telas/Lista.tsx). Um teste que abre o "+" espera por aqui antes
+ * (o abrirOMais já espera): é o que garante a lista pronta. A lista não é mais recriada quando o chat acaba de entrar
+ * (a chave dela no main.tsx só muda com outra pessoa), então a espera já não é por causa do menu.
  */
 export async function chatDentro(page: Page): Promise<void> {
   const vazia = page.getByRole('heading', { name: 'Nenhuma conversa ainda' });

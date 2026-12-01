@@ -501,6 +501,14 @@ function App() {
   }, [idDeCima]);
   // Outra pessoa no chat (a troca de conta, o chat que desligou ou saiu): as telas do chat da de antes saem.
   const euNoChat = vistaChat.eu?.id ?? null;
+  // A chave da lista segue o último id da pessoa: do chat entrando (sem pessoa) para o primeiro id não muda (a lista
+  // não nasce de novo, o menu do "+" aberto fica aberto); de um id para outro, muda.
+  const daLista = useRef<{ ultimo: number | null; chave: number }>({ ultimo: null, chave: 0 });
+  if (euNoChat !== null) {
+    if (daLista.current.ultimo !== null && daLista.current.ultimo !== euNoChat) daLista.current.chave += 1;
+    daLista.current.ultimo = euNoChat;
+  }
+  const chaveDaLista = daLista.current.chave;
   const euAntes = useRef<number | null>(null);
   useEffect(() => {
     if (euAntes.current !== null && euAntes.current !== euNoChat) {
@@ -1165,10 +1173,11 @@ function App() {
               onEdit={(contato) => setView({ kind: 'contato', contato, back: view })}
             />
           ))}
-        {/* (0.2.0) A busca e o menu da lista são da pessoa: com outra pessoa (a troca de conta), a lista começa de novo. */}
+        {/* (0.2.0) A busca e o menu da lista são da pessoa: com outra pessoa (a troca de conta), a lista começa de novo; a
+        chave não muda quando o chat acaba de entrar (de nenhuma pessoa para a primeira). */}
         {tab === 'chat' && (
           <Lista
-            key={vistaChat.eu?.id ?? 0}
+            key={chaveDaLista}
             vista={vistaChat}
             onNovaConversa={() => setView({ kind: 'chatNova', back: view })}
             onNovoGrupo={() => setView({ kind: 'chatNovoGrupo', back: view })}
