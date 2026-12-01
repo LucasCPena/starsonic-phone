@@ -511,6 +511,81 @@ class BoundedTest(unittest.TestCase):
         self.assertEqual(answer["erro"], "sem resposta em 0 s")
         self.assertEqual(answer["preso"], "a tela: RuntimeError")
 
+    def test_a_probe_blocked_until_its_connection_closes_returns_in_time_after_the_capture(self):
+        import threading
+        import time
+        closed, steps = threading.Event(), []
+
+        def blocked():
+            # Como a chamada do CDP: so cai quando a ligacao fecha (o navegador morto), nao quando o app morre.
+            if not closed.wait(10):
+                raise AssertionError("a ligacao nunca fechou")
+            raise ConnectionError("a ligacao fechou")
+
+        def stop():
+            steps.append("captura")
+            steps.append("navegador")
+            closed.set()
+
+        started = time.monotonic()
+        answer = reuniao_fumaca.bounded(0.2, stop, blocked, "a tela")
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(steps, ["captura", "navegador"])
+        self.assertEqual(answer, {"erro": "sem resposta em 0 s", "preso": "a tela: ConnectionError"})
+
+    def test_a_second_stage_closes_what_the_first_did_not(self):
+        import threading
+        closed, steps = threading.Event(), []
+
+        def blocked():
+            if not closed.wait(10):
+                raise AssertionError("a ligacao nunca fechou")
+            raise ConnectionError("fechou")
+
+        answer = reuniao_fumaca.bounded(0.1, lambda: steps.append("primeiro"), blocked, "a tela",
+                                        then=(0.2, lambda: (steps.append("segundo"), closed.set())))
+        self.assertEqual(steps, ["primeiro", "segundo"])
+        self.assertEqual(answer["preso"], "a tela: ConnectionError")
+
+    def test_the_second_stage_does_not_run_when_the_probe_came_back(self):
+        import threading
+        released, steps = threading.Event(), []
+
+        def blocked():
+            released.wait(5)
+            raise ConnectionError("fechou")
+
+        reuniao_fumaca.bounded(0.1, lambda: (steps.append("primeiro"), released.set()), blocked, "a tela",
+                               then=(0.5, lambda: steps.append("segundo")))
+        import time
+        time.sleep(0.8)
+        self.assertEqual(steps, ["primeiro"])
+
+    def test_the_stop_ends_the_browser_of_the_webview_before_the_app_and_all_that_is_left(self):
+        calls = []
+        rows = [(30, 20, "msedgewebview2.exe --x"), (31, 30, "msedgewebview2.exe --type=gpu")]
+        stop = reuniao_fumaca.make_hang_stop(
+            app_pid=20, capture=lambda: calls.append("captura"), rows=lambda: rows,
+            browser_of=lambda r, pid: 30 if pid == 20 else None,
+            taskkill=lambda pid: calls.append("taskkill %d" % pid), kill_app=lambda: calls.append("app"))
+        stop.first()
+        self.assertEqual(calls, ["captura", "taskkill 30", "app"])
+        calls.clear()
+        stop.second()
+        self.assertEqual(calls, ["taskkill 30", "taskkill 31", "app"])
+
+    def test_a_stop_that_fails_in_one_step_still_does_the_others(self):
+        calls = []
+
+        def broken():
+            raise OSError("sem o powershell")
+
+        stop = reuniao_fumaca.make_hang_stop(
+            app_pid=20, capture=broken, rows=broken, browser_of=lambda r, pid: None,
+            taskkill=lambda pid: calls.append(pid), kill_app=lambda: calls.append("app"))
+        stop.first()
+        self.assertEqual(calls, ["app"])
+
     def test_a_probe_that_answers_in_time_is_not_touched(self):
         killed = []
         self.assertEqual(reuniao_fumaca.bounded(5, lambda: killed.append(1), lambda: {"faixa": "live"}),

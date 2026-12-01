@@ -361,13 +361,17 @@ def probe_speaker(frame) -> dict:
 
 
 HANG_SECONDS = 45
+HANG_SECOND_STAGE_SECONDS = 10
+HUNG_SCREENSHOT = "reuniao-preso.png"
 
 
-def bounded(seconds: float, on_hang, action, what: str = "a sonda"):
+def bounded(seconds: float, on_hang, action, what: str = "a sonda", then=None):
     """Roda action() com um vigia: se ela não voltar em `seconds` (uma chamada ao CDP que o Playwright não corta, como
     o clique que a janela de escolha da tela segura), o vigia chama on_hang() (o app é morto, e a chamada presa cai com
     um erro) e o resultado é {"erro": "sem resposta em N s", "preso": <o que ficou preso>}; o smoke segue e desfaz o
-    que mudou. Uma action que levanta antes do prazo levanta de novo."""
+    que mudou. Uma action que levanta antes do prazo levanta de novo. `then` = (segundos, função): um segundo estágio,
+    que roda esse tempo depois do on_hang se a action ainda não voltou (matar só o app não fecha a ligação do CDP: o
+    navegador do WebView2 vive mais que ele)."""
     fired = threading.Event()
 
     def hang():
@@ -377,9 +381,19 @@ def bounded(seconds: float, on_hang, action, what: str = "a sonda"):
         except Exception:   # noqa: BLE001 - o vigia nunca derruba o smoke
             pass
 
+    def second():
+        try:
+            then[1]()
+        except Exception:   # noqa: BLE001
+            pass
+
     timer = threading.Timer(seconds, hang)
     timer.daemon = True
     timer.start()
+    later = threading.Timer(seconds + then[0], second) if then else None
+    if later is not None:
+        later.daemon = True
+        later.start()
     try:
         return action()
     except Exception as error:   # noqa: BLE001
@@ -388,6 +402,56 @@ def bounded(seconds: float, on_hang, action, what: str = "a sonda"):
         raise
     finally:
         timer.cancel()
+        if later is not None:
+            later.cancel()
+
+
+class HangStop:
+    """O que o vigia faz quando a sonda não volta: first() (a tela do desktop, o navegador do WebView2 e o app) e
+    second() (tudo o que sobrou do WebView2 do app, e o app de novo)."""
+
+    def __init__(self, first, second):
+        self.first, self.second = first, second
+
+
+def make_hang_stop(app_pid, capture, rows, browser_of, taskkill, kill_app) -> HangStop:
+    """Monta o HangStop. capture(): a captura da tela do desktop (antes de qualquer coisa fechar, para mostrar se uma
+    janela de escolha da tela estava aberta); rows(): (pid, pai, linha) dos msedgewebview2 do app; browser_of(rows,
+    app_pid): o pid do navegador; taskkill(pid): mata o processo e os filhos; kill_app(): mata o app. Cada passo que
+    falha deixa os outros rodarem."""
+    def attempt(step, *args):
+        try:
+            return step(*args)
+        except Exception:   # noqa: BLE001 - o vigia nunca derruba o smoke
+            return None
+
+    def first():
+        attempt(capture)
+        found = attempt(rows) or []
+        pid = attempt(browser_of, found, app_pid)
+        if pid:
+            attempt(taskkill, pid)
+        attempt(kill_app)
+
+    def second():
+        for pid, _, _ in attempt(rows) or []:
+            attempt(taskkill, pid)
+        attempt(kill_app)
+
+    return HangStop(first, second)
+
+
+def desktop_screenshot(path) -> bool:
+    """A tela inteira do Windows num PNG, pelo PowerShell (sem o Playwright, que é o que está preso). False se não
+    saiu."""
+    script = ("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+              "$b=[System.Windows.Forms.SystemInformation]::VirtualScreen; "
+              "$i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; "
+              "$g=[System.Drawing.Graphics]::FromImage($i); "
+              "$g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); "
+              "$i.Save('%s',[System.Drawing.Imaging.ImageFormat]::Png)" % str(path).replace("'", "''"))
+    done = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, timeout=30)
+    return done.returncode == 0
 
 
 def probe_screen(target, pump, timeout: float = 15) -> dict:
@@ -1037,9 +1101,26 @@ class _Item:
     def screen(self, target, pump):
         """O probe_screen com o vigia: preso por HANG_SECONDS (a janela de escolha da tela, o clique que o CDP não
         devolve), o app é morto e o resultado diz {"erro": "sem resposta em N s", "preso": ...}."""
-        app = self.current.get("app")
-        return bounded(HANG_SECONDS, app.kill if app is not None else (lambda: None),
-                       lambda: probe_screen(target, pump), "a tela")
+        app, smoke = self.current.get("app"), self.smoke
+        if app is None:
+            return bounded(HANG_SECONDS, lambda: None, lambda: probe_screen(target, pump), "a tela")
+
+        def capture():
+            if desktop_screenshot(pathlib.Path(self.capturas) / HUNG_SCREENSHOT):
+                self.say("captura %s" % HUNG_SCREENSHOT)
+                self.result.setdefault("capturas", []).append(HUNG_SCREENSHOT)
+
+        def taskkill(pid):
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, timeout=30)
+            self.say("processo do WebView2 (PID %d) encerrado pelo vigia" % pid)
+
+        stop = make_hang_stop(app.process.pid, capture, smoke.webview_process_rows, smoke.browser_process, taskkill,
+                              app.kill)
+        answer = bounded(HANG_SECONDS, stop.first, lambda: probe_screen(target, pump), "a tela",
+                         then=(HANG_SECOND_STAGE_SECONDS, stop.second))
+        if isinstance(answer, dict) and answer.get("preso"):
+            stop.second()   # o que sobrou do WebView2 sai antes da próxima abertura
+        return answer
 
     # --- o caminho do app até a vista -----------------------------------------------------------------------------
 
