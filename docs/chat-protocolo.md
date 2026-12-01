@@ -584,7 +584,7 @@ Do servidor para a página, quatro:
 - **O que o app espera da página, e quando desiste.**
   - O app só aceita a mensagem que vem do `contentWindow` do `iframe` dele e da origem do chat; ele manda as dele sempre com essa origem. Um `tipo` desconhecido é ignorado.
   - **O `pronta` e o passe.** O passe do "Entrar" vai no primeiro `pronta`. Cada `pronta` depois do primeiro (a página que entra de novo sozinha, no meio da reunião) leva um passe novo, pedido na hora à rota `passe` (seção 9); se esse pedido falha, nada vai, e a página espera os 15 segundos dela. O passe nunca vai no endereço do `iframe`.
-  - **Sem o primeiro `pronta` em 15 segundos** depois de o `iframe` carregar, o app mostra "A reunião não abriu.", com "Tentar de novo", "Fechar" e "Abrir no navegador".
+  - **Sem o primeiro `pronta` em 15 segundos** depois de a vista abrir, o app mostra "A reunião não abriu.", com "Tentar de novo", "Fechar" e "Abrir no navegador".
   - **Sem o `fim` em 2 segundos depois do `sair`,** o app fecha a vista assim mesmo.
   - **O `link`:** o app só repassa um endereço `http` ou `https` de até 2.048 caracteres, e o abre no navegador padrão; o núcleo confere de novo.
   - **A pausa e o bloqueio** valem o que "Quando a página obedece" diz, abaixo: o app os repete a cada `estado` em que a `fase` passa a `naReuniao`.
