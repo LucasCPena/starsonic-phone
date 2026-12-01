@@ -185,3 +185,27 @@ func TestServico_MotoristasEMotoristaAvisado(t *testing.T) {
 		t.Fatalf("motorista no fio = %s", ev["motorista"])
 	}
 }
+
+func TestServico_ForaDoExpedienteApagaOQueChegouDepois(t *testing.T) {
+	a := apitest.Novo(t)
+	ctx := t.Context()
+	e := a.Empresa("ACME Comércio Ltda")
+	if err := a.Banco.LigarLocalizacao(ctx, e.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	_, chave := pc(a, e, "PC-MAPA", true)
+	c := a.Conectar(chave)
+
+	s := a.Localizacao
+	s.Varrer(ctx, seg(18, 0, 5)) // a primeira varredura já vê "fora" e não tem o que apagar: nada de aviso
+	s.Memoria().Guardar(e.ID, 7, posicao(seg(17, 59, 55)))
+	s.Varrer(ctx, seg(18, 0, 20))
+	if n := len(s.Memoria().DaEmpresa(e.ID)); n != 0 {
+		t.Fatalf("a memória tem %d posições que chegaram depois da varredura", n)
+	}
+	if ev := apitest.LerEvento[evento](t, c); ev.Tipo != "localizacao" {
+		t.Fatalf("evento = %+v, queria localizacao", ev)
+	}
+	s.Varrer(ctx, seg(18, 0, 35))
+	apitest.SemEvento(t, c, 100*time.Millisecond)
+}

@@ -155,7 +155,8 @@ func (s *Servico) MudouEmpresa(ctx context.Context, empresaID int64, tambem []in
 }
 
 // Varrer olha o expediente de cada empresa com a localização ligada. Quando o "dentro" troca desde a última
-// varredura, apaga as posições (só na saída) e avisa. A primeira varredura de uma empresa só anota. Uma empresa
+// varredura, avisa. Toda varredura fora do expediente apaga as posições da empresa e avisa se apagou algo. A
+// primeira varredura de uma empresa só anota, sem aviso se não havia nada a apagar. Uma empresa
 // desligada que ainda tem posições na memória é apagada, com o aviso.
 func (s *Servico) Varrer(ctx context.Context, agora time.Time) {
 	empresas, err := s.b.EmpresasComLocalizacao(ctx)
@@ -174,13 +175,13 @@ func (s *Servico) Varrer(ctx context.Context, agora time.Time) {
 		antes, vista := s.dentro[e.ID]
 		s.dentro[e.ID] = dentro
 		s.mu.Unlock()
-		if !vista || antes == dentro {
-			continue
+		// Fora do expediente nada fica na memória, em toda varredura: uma posição que chegou depois da
+		// anterior (ou depois de um reinício) também sai. O aviso vai na troca ou quando algo foi apagado.
+		trocou := vista && antes != dentro
+		apagou := !dentro && len(s.mem.ApagarEmpresa(e.ID)) > 0
+		if trocou || apagou {
+			s.MudouEmpresa(ctx, e.ID, nil)
 		}
-		if !dentro {
-			s.mem.ApagarEmpresa(e.ID)
-		}
-		s.MudouEmpresa(ctx, e.ID, nil)
 	}
 	s.mu.Lock()
 	for id := range s.dentro {
@@ -201,6 +202,7 @@ func (s *Servico) Varrer(ctx context.Context, agora time.Time) {
 func (s *Servico) Rodar(ctx context.Context) {
 	t := time.NewTicker(intervaloDaVarredura)
 	defer t.Stop()
+	s.Varrer(ctx, s.rel.Agora()) // anota o estado já na partida, sem esperar 15 s
 	for {
 		select {
 		case <-ctx.Done():
