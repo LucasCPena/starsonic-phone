@@ -719,13 +719,14 @@ A partir do chat `0.3.0`, uma empresa pode ligar a localização (`docs/chat-ser
 - **Os erros, nesta ordem:**
   1. `401 chave`;
   2. `429 limite`: 10 posições por minuto por aparelho, além dos 600;
-  3. `409 pessoa`: ninguém entrou neste aparelho, ou a pessoa saiu do chat;
+  3. `409 pessoa`: ninguém entrou neste aparelho;
   4. `403 proibido`: o aparelho não é um celular;
   5. `400 invalido`, com o `campo` (`lat`, `lon`, `precisao` ou `idadeMs`): faltou ou está fora do limite;
   6. `409 desligada`;
   7. `409 naoManda`;
   8. `409 pausada`;
   9. `409 foraDoExpediente`: o pedido chegou fora do expediente, ou a posição foi tirada fora dele (`chegada − idadeMs`).
+- **A pessoa que saiu do chat** depois de o aparelho entrar como ela recebe o `409 pessoa` depois das conferências do corpo (`400 invalido`) e do `409 desligada`, antes do `409 naoManda`. Isso só acontece num pedido que já tinha passado da chave: tirar a pessoa do chat também tira os aparelhos dela, e o pedido seguinte responde `401 chave`.
 - **Se deu certo,** responde `204`. O servidor guarda só a última posição de cada pessoa, e só na memória.
 
 **`GET /api/v1/localizacao/motoristas`.** Só o computador marcado com "Mostra o mapa", numa empresa com a localização ligada; a pessoa da vez no PC não importa. Senão, `403 semMapa`. Responde `200` com `Cache-Control: no-store`:
