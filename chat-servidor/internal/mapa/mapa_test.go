@@ -144,15 +144,16 @@ func TestMapa_VencidaEForaDoAr(t *testing.T) {
 		t.Fatalf("pedidos = %d, queria 2 (uma tentativa de buscar de novo)", f.pedidos.Load())
 	}
 	// Sem cópia nenhuma: ErrIndisponivel.
-	if _, err := m.Imagem(ctx, 3, 2, 2); !errors.Is(err, ErrIndisponivel) {
+	if _, err := m.Imagem(ctx, 3, 2, 2); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != 2 {
 		t.Fatalf("sem cópia: %v", err)
 	}
 	// De volta ao ar: a vencida é buscada de novo e a cópia nova vale.
 	ok.Store(true)
-	if _, err := m.Imagem(ctx, 3, 1, 1); err != nil || f.pedidos.Load() != 4 {
+	rel.Avancar(31 * time.Second) // passada a pausa depois da falha
+	if _, err := m.Imagem(ctx, 3, 1, 1); err != nil || f.pedidos.Load() != 3 {
 		t.Fatalf("de volta: %v, %d pedidos", err, f.pedidos.Load())
 	}
-	if _, err := m.Imagem(ctx, 3, 1, 1); err != nil || f.pedidos.Load() != 4 {
+	if _, err := m.Imagem(ctx, 3, 1, 1); err != nil || f.pedidos.Load() != 3 {
 		t.Fatalf("renovada: %v, %d pedidos", err, f.pedidos.Load())
 	}
 }
@@ -462,5 +463,46 @@ func TestMapa_CancelarNaoDerrubaOsOutros(t *testing.T) {
 	}
 	if f.pedidos.Load() != 1 {
 		t.Fatalf("pedidos = %d", f.pedidos.Load())
+	}
+}
+
+func TestMapa_PausaDepoisDeFalha(t *testing.T) {
+	rel := relogio()
+	ok := atomic.Bool{}
+	ok.Store(true)
+	f := novoFora(t, func(w http.ResponseWriter, r *http.Request) {
+		if !ok.Load() {
+			http.Error(w, "x", 500)
+			return
+		}
+		umPNG("")(w, r)
+	})
+	m := novoMapa(t, f, rel, "", 0)
+	ctx := t.Context()
+	// Uma imagem com cópia que depois vence.
+	if _, err := m.Imagem(ctx, 4, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	rel.Avancar(8 * 24 * time.Hour)
+	ok.Store(false)
+	antes := f.pedidos.Load()
+
+	if _, err := m.Imagem(ctx, 4, 2, 2); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != antes+1 {
+		t.Fatalf("A: %v, %d pedidos", err, f.pedidos.Load()-antes)
+	}
+	rel.Avancar(29 * time.Second)
+	if _, err := m.Imagem(ctx, 4, 3, 3); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != antes+1 {
+		t.Fatalf("B na pausa: %v, %d pedidos", err, f.pedidos.Load()-antes)
+	}
+	if b, err := m.Imagem(ctx, 4, 1, 1); err != nil || !bytes.Equal(b, pngDe(100, 7)) || f.pedidos.Load() != antes+1 {
+		t.Fatalf("vencida na pausa: %v, %d pedidos", err, f.pedidos.Load()-antes)
+	}
+	rel.Avancar(2 * time.Second) // +31 s
+	if _, err := m.Imagem(ctx, 4, 3, 3); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != antes+2 {
+		t.Fatalf("depois da pausa: %v, %d pedidos", err, f.pedidos.Load()-antes)
+	}
+	// A nova falha começa outra pausa.
+	if _, err := m.Imagem(ctx, 4, 5, 5); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != antes+2 {
+		t.Fatalf("outra pausa: %v, %d pedidos", err, f.pedidos.Load()-antes)
 	}
 }

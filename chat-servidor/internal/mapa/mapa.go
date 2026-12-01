@@ -38,10 +38,13 @@ const (
 	maxImagem      = 2 << 20 // o corpo da resposta de fora: acima disso, a busca falha
 	maxBytesPadrao = 1 << 30
 	prazoBusca     = 10 * time.Second
-	validadeMinima = 7 * 24 * time.Hour
-	validadeMaxima = 30 * 24 * time.Hour
-	prefixoTemp    = ".tmp-"
-	assinaturaPNG  = "\x89PNG\r\n\x1a\n"
+	// pausaDepoisDeFalha é quanto o Mapa não busca nada de fora depois de uma busca que falhou: o servidor de fora
+	// é dividido por todos os clientes, e o mapa não deve esperar 10 s por imagem.
+	pausaDepoisDeFalha = 30 * time.Second
+	validadeMinima     = 7 * 24 * time.Hour
+	validadeMaxima     = 30 * 24 * time.Hour
+	prefixoTemp        = ".tmp-"
+	assinaturaPNG      = "\x89PNG\r\n\x1a\n"
 )
 
 var (
@@ -95,10 +98,11 @@ type Mapa struct {
 	cliente  *http.Client
 	rel      tempo.Relogio
 
-	mu     sync.Mutex
-	indice map[chave]*entrada // as cópias no disco, lidas uma vez no Novo
-	soma   int64              // os bytes de todas as cópias
-	buscas map[chave]*busca
+	mu       sync.Mutex
+	indice   map[chave]*entrada // as cópias no disco, lidas uma vez no Novo
+	soma     int64              // os bytes de todas as cópias
+	buscas   map[chave]*busca
+	pausaAte time.Time // até quando nenhuma busca vai ao servidor de fora
 }
 
 // ValidarEndereco confere o endereço das imagens: https://, com {z}, {x} e {y}.
@@ -264,7 +268,16 @@ func (m *Mapa) buscar(k chave, b *busca) {
 		b.dados = dados
 		return
 	}
-	novos, vence, err := m.buscarFora(k)
+	var novos []byte
+	var vence time.Time
+	err := ErrIndisponivel
+	if !m.pausada() {
+		if novos, vence, err = m.buscarFora(k); err != nil {
+			m.mu.Lock()
+			m.pausaAte = m.rel.Agora().Add(pausaDepoisDeFalha)
+			m.mu.Unlock()
+		}
+	}
 	switch {
 	case err == nil:
 		m.guardar(k, novos, vence)
@@ -274,6 +287,13 @@ func (m *Mapa) buscar(k chave, b *busca) {
 	default:
 		b.err = ErrIndisponivel
 	}
+}
+
+// pausada diz se uma busca falhou há menos de 30 s.
+func (m *Mapa) pausada() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rel.Agora().Before(m.pausaAte)
 }
 
 // daCopia lê a cópia do disco e conta como uso dela. vencida diz que a validade passou.
