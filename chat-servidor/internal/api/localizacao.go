@@ -126,10 +126,17 @@ func (s *servidor) mandarPosicao(w http.ResponseWriter, r *http.Request) {
 		dado.SemLocalizacao = true
 	} else {
 		idade := time.Duration(*corpo.IdadeMs * float64(time.Millisecond))
-		dado.Posicao = &localizacao.Posicao{Lat: *corpo.Lat, Lon: *corpo.Lon, Precisao: *corpo.Precisao,
-			Em: agora.Add(-idade)}
+		em := agora.Add(-idade)
+		// A posição também tem de ter sido tirada dentro do expediente.
+		if dentro, _ := localizacao.Dentro(emp, em); !dentro {
+			escreverErro(w, http.StatusConflict, "foraDoExpediente", nil)
+			return
+		}
+		dado.Posicao = &localizacao.Posicao{Lat: *corpo.Lat, Lon: *corpo.Lon, Precisao: *corpo.Precisao, Em: em}
 	}
 	s.localizacao.Memoria().Guardar(c.EmpresaID, c.PessoaID, dado)
-	s.localizacao.AvisarMotorista(r.Context(), c.EmpresaID, c.PessoaID)
+	// A troca de pessoa, a pausa ou a marca tirada podem ter chegado depois das conferências acima: o Conferir relê
+	// o celular e a pessoa, apaga o que não vale mais e avisa os mapas, sem depender do cliente seguir ligado.
+	s.localizacao.Conferir(r.Context(), c.EmpresaID, c.ID, c.PessoaID)
 	w.WriteHeader(http.StatusNoContent)
 }

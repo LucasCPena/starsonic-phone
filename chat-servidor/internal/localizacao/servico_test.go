@@ -1,9 +1,12 @@
 package localizacao_test
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/apitest"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
@@ -146,9 +149,6 @@ func TestServico_MotoristasEMotoristaAvisado(t *testing.T) {
 	if err := a.Banco.MarcarManda(ctx, e.ID, pessoa.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Banco.Pausar(ctx, e.ID, pessoa.ID, "Admin", 1700000000000); err != nil {
-		t.Fatal(err)
-	}
 	c := a.Conectar(chave)
 	s := a.Localizacao
 	em := seg(10, 0, 0)
@@ -159,13 +159,21 @@ func TestServico_MotoristasEMotoristaAvisado(t *testing.T) {
 		t.Fatalf("Motoristas = %+v, %v", dentro, err)
 	}
 	m := dentro[0]
-	if m.Pessoa.Ramal != "2001" || m.Posicao == nil || m.Posicao.Em != em.UnixMilli() ||
-		m.Pausa == nil || m.Pausa.Por != "Admin" || m.Pausa.Em != 1700000000000 {
+	if m.Pessoa.Ramal != "2001" || m.Posicao == nil || m.Posicao.Em != em.UnixMilli() || m.Pausa != nil {
 		t.Fatalf("motorista = %+v", m)
 	}
 	fora, _ := s.Motoristas(ctx, e.ID, seg(19, 0, 0))
 	if fora[0].Posicao != nil {
 		t.Fatal("fora do expediente a posição devia sair null")
+	}
+	// Pausada, o motorista sai com a pausa e sem posição, mesmo que a memória ainda tenha.
+	if err := a.Banco.Pausar(ctx, e.ID, pessoa.ID, "Admin", 1700000000000); err != nil {
+		t.Fatal(err)
+	}
+	dentro, _ = s.Motoristas(ctx, e.ID, em)
+	if m = dentro[0]; m.Posicao != nil || m.SemLocalizacao || m.Pausa == nil || m.Pausa.Por != "Admin" ||
+		m.Pausa.Em != 1700000000000 {
+		t.Fatalf("pausada: motorista = %+v", m)
 	}
 
 	a.Relogio.Definir(em)
@@ -182,7 +190,7 @@ func TestServico_MotoristasEMotoristaAvisado(t *testing.T) {
 		Pausa   map[string]any `json:"pausa"`
 	}
 	json.Unmarshal(ev["motorista"], &mot)
-	if mot.Pessoa["nome"] != "Motorista Um" || mot.Posicao["lat"] != -23.5 || mot.Pausa["por"] != "Admin" {
+	if mot.Pessoa["nome"] != "Motorista Um" || mot.Posicao != nil || mot.Pausa["por"] != "Admin" {
 		t.Fatalf("motorista no fio = %s", ev["motorista"])
 	}
 }
@@ -227,5 +235,169 @@ func TestDentro(t *testing.T) {
 		if d, m := localizacao.Dentro(e, seg(10, 0, 0)); d || !m.IsZero() {
 			t.Fatalf("%s: %v %v; queria false e zero", nome, d, m)
 		}
+	}
+}
+
+// motoristaComMapa monta uma empresa ligada, um PC com o mapa (conectado), e a pessoa 2001 marcada, que age num
+// celular. Devolve a conexão do mapa, o celular e a pessoa.
+func motoristaComMapa(t *testing.T) (a *apitest.Ambiente, e banco.Empresa, mapa *websocket.Conn, cel, pessoa int64) {
+	t.Helper()
+	a = apitest.Novo(t)
+	ctx := t.Context()
+	e = a.Empresa("ACME Comércio Ltda")
+	if err := a.Banco.LigarLocalizacao(ctx, e.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	_, chaveMapa := pc(a, e, "PC-MAPA", true)
+	mapa = a.Conectar(chaveMapa)
+	resp := a.Pedir("", "POST", "/api/v1/computadores",
+		map[string]string{"codigo": e.Codigo, "computador": "CELULAR-01", "tipo": "celular"})
+	chave := apitest.LerJSON[struct {
+		Chave string `json:"chave"`
+	}](t, resp).Chave
+	cel = int64(a.Contar(`SELECT id FROM computadores WHERE nome = 'CELULAR-01'`))
+	pessoa = a.Entrar(chave, "2001", "Motorista Um").ID
+	if err := a.Banco.MarcarManda(ctx, e.ID, pessoa, true); err != nil {
+		t.Fatal(err)
+	}
+	a.Relogio.Definir(seg(10, 0, 0))
+	return a, e, mapa, cel, pessoa
+}
+
+type eventoMotorista struct {
+	Tipo      string `json:"tipo"`
+	Motorista struct {
+		Pessoa struct {
+			ID int64 `json:"id"`
+		} `json:"pessoa"`
+		Posicao        *struct{} `json:"posicao"`
+		SemLocalizacao bool      `json:"semLocalizacao"`
+		Pausa          *struct {
+			Por string `json:"por"`
+		} `json:"pausa"`
+	} `json:"motorista"`
+}
+
+func guardaDe(a *apitest.Ambiente, e banco.Empresa, pessoa, cel int64) {
+	d := posicao(seg(10, 0, 0))
+	d.Computador = cel
+	a.Localizacao.Memoria().Guardar(e.ID, pessoa, d)
+}
+
+func TestServico_AvisarMotoristaComContextoCancelado(t *testing.T) {
+	a, e, mapa, cel, pessoa := motoristaComMapa(t)
+	guardaDe(a, e, pessoa, cel)
+	ctx, cancelar := context.WithCancel(t.Context())
+	cancelar() // o celular foi embora depois de a memória mudar
+	a.Localizacao.AvisarMotorista(ctx, e.ID, pessoa)
+	ev := apitest.LerEvento[eventoMotorista](t, mapa)
+	if ev.Tipo != "motorista" || ev.Motorista.Pessoa.ID != pessoa || ev.Motorista.Posicao == nil {
+		t.Fatalf("evento = %+v", ev)
+	}
+}
+
+// Conferir com um retrato velho do celular: a troca de conta, a pausa e a marca tirada que chegam entre a leitura do
+// pedido e a gravação na memória.
+func TestServico_ConferirTrocaDeConta(t *testing.T) {
+	a, e, mapa, cel, p1 := motoristaComMapa(t)
+	ctx := t.Context()
+	s := a.Localizacao
+	// O celular passou a agir como a 2002 (o POST /pessoas/eu), e o pedido da 2001 guarda mesmo assim.
+	if _, _, err := a.Banco.EntrarComoPessoa(ctx, cel, e.ID, "2002", "Motorista Dois"); err != nil {
+		t.Fatal(err)
+	}
+	guardaDe(a, e, p1, cel)
+	s.Conferir(ctx, e.ID, cel, p1)
+	if _, ok := s.Memoria().Dado(e.ID, p1); ok {
+		t.Fatal("o dado da 2001, mandado por um celular que já é da 2002, ficou")
+	}
+	ev := apitest.LerEvento[eventoMotorista](t, mapa)
+	if ev.Tipo != "motorista" || ev.Motorista.Pessoa.ID != p1 || ev.Motorista.Posicao != nil {
+		t.Fatalf("evento = %+v; queria a 2001 com posicao null", ev)
+	}
+	// Um dado da 2001 que outro celular mandou não é apagado.
+	guardaDe(a, e, p1, cel+1000)
+	s.Conferir(ctx, e.ID, cel, p1)
+	if d, ok := s.Memoria().Dado(e.ID, p1); !ok || d.Computador != cel+1000 {
+		t.Fatalf("o dado de outro celular sumiu: %+v %v", d, ok)
+	}
+}
+
+func TestServico_ConferirPausaEMarcaTirada(t *testing.T) {
+	a, e, mapa, cel, p1 := motoristaComMapa(t)
+	ctx := t.Context()
+	s := a.Localizacao
+	guardaDe(a, e, p1, cel)
+	if err := a.Banco.Pausar(ctx, e.ID, p1, "Admin", 1700000000000); err != nil {
+		t.Fatal(err)
+	}
+	s.Conferir(ctx, e.ID, cel, p1)
+	if _, ok := s.Memoria().Dado(e.ID, p1); ok {
+		t.Fatal("o dado de uma motorista pausada ficou")
+	}
+	ev := apitest.LerEvento[eventoMotorista](t, mapa)
+	if ev.Tipo != "motorista" || ev.Motorista.Posicao != nil || ev.Motorista.Pausa == nil ||
+		ev.Motorista.Pausa.Por != "Admin" {
+		t.Fatalf("evento = %+v; queria posicao null e a pausa", ev)
+	}
+
+	// A marca tirada: o dado sai e nenhum evento motorista vai (quem tirou a marca manda o motoristaSaiu).
+	mapa = a.Conectar(mustChave(t, a, e))
+	guardaDe(a, e, p1, cel)
+	if err := a.Banco.MarcarManda(ctx, e.ID, p1, false); err != nil {
+		t.Fatal(err)
+	}
+	s.Conferir(ctx, e.ID, cel, p1)
+	if _, ok := s.Memoria().Dado(e.ID, p1); ok {
+		t.Fatal("o dado de quem perdeu a marca ficou")
+	}
+	apitest.SemEvento(t, mapa, 100*time.Millisecond)
+}
+
+// mustChave liga outro PC com o mapa e devolve a chave dele.
+func mustChave(t *testing.T, a *apitest.Ambiente, e banco.Empresa) string {
+	t.Helper()
+	_, chave := pc(a, e, "PC-MAPA-2", true)
+	return chave
+}
+
+func TestServico_ConferirPessoaQueSaiu(t *testing.T) {
+	a, e, _, cel, p1 := motoristaComMapa(t)
+	ctx := t.Context()
+	guardaDe(a, e, p1, cel)
+	a.Exec(`UPDATE pessoas SET saiu_em = 1 WHERE id = ?`, p1)
+	a.Localizacao.Conferir(ctx, e.ID, cel, p1)
+	if _, ok := a.Localizacao.Memoria().Dado(e.ID, p1); ok {
+		t.Fatal("o dado de quem saiu ficou")
+	}
+}
+
+func TestServico_ConferirDeixaOQueVale(t *testing.T) {
+	a, e, mapa, cel, p1 := motoristaComMapa(t)
+	guardaDe(a, e, p1, cel)
+	a.Localizacao.Conferir(t.Context(), e.ID, cel, p1)
+	if _, ok := a.Localizacao.Memoria().Dado(e.ID, p1); !ok {
+		t.Fatal("o dado que vale foi apagado")
+	}
+	ev := apitest.LerEvento[eventoMotorista](t, mapa)
+	if ev.Tipo != "motorista" || ev.Motorista.Posicao == nil {
+		t.Fatalf("evento = %+v", ev)
+	}
+}
+
+func TestServico_MotoristasNaoDaPosicaoDePausada(t *testing.T) {
+	a, e, _, cel, p1 := motoristaComMapa(t)
+	ctx := t.Context()
+	a.Localizacao.Memoria().Guardar(e.ID, p1, localizacao.Dado{SemLocalizacao: true, Computador: cel,
+		Posicao: &localizacao.Posicao{Lat: 1, Lon: 2, Em: seg(10, 0, 0)}})
+	if err := a.Banco.Pausar(ctx, e.ID, p1, "Admin", 1); err != nil {
+		t.Fatal(err)
+	}
+	lista, err := a.Localizacao.Motoristas(ctx, e.ID, seg(10, 0, 0))
+	if err != nil || len(lista) != 1 {
+		t.Fatalf("%+v %v", lista, err)
+	}
+	if lista[0].Posicao != nil || lista[0].SemLocalizacao || lista[0].Pausa == nil {
+		t.Fatalf("motorista pausada = %+v", lista[0])
 	}
 }

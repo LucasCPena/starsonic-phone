@@ -72,6 +72,20 @@ func (m *Memoria) Apagar(empresaID, pessoaID int64) bool {
 	return ok
 }
 
+// ApagarSe tira o dado da pessoa só se foi esse celular que o mandou, e diz se tirou. Um dado de outro celular da
+// mesma pessoa fica.
+func (m *Memoria) ApagarSe(empresaID, pessoaID, computadorID int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.empresas[empresaID][pessoaID]
+	if !ok || d.Computador != computadorID {
+		return false
+	}
+	delete(m.empresas[empresaID], pessoaID)
+	m.limpar(empresaID)
+	return true
+}
+
 // ApagarDoComputador tira os dados que esse celular mandou e devolve as pessoas, em ordem de id.
 func (m *Memoria) ApagarDoComputador(empresaID, computadorID int64) []int64 {
 	m.mu.Lock()

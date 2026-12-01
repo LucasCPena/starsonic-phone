@@ -208,6 +208,15 @@ func TestPosicao_OrdemDosErros(t *testing.T) {
 	}
 	confere("sem chave", "", posicaoOk(), 401, "chave", "")
 	confere("sem pessoa, corpo ruim", chave, ruim, 409, "pessoa", "")
+	semPessoa := a.Ligar(e.Codigo, "PC-SEM-PESSOA")
+	confere("computador sem pessoa, corpo ruim", semPessoa, ruim, 409, "pessoa", "")
+	outro, _ := ligarCelular(a, e, "CELULAR-02")
+	for i := 1; i <= 10; i++ {
+		confere("celular sem pessoa", outro, ruim, 409, "pessoa", "")
+	}
+	if s, er, _ := erroDe(t, a.Pedir(outro, "PUT", rotaPosicao, ruim)); s != 429 || er != "limite" {
+		t.Fatalf("a 11ª: %d %q; queria 429 limite", s, er)
+	}
 	pessoa := a.Entrar(chave, "2001", "Motorista Um").ID
 	confere("computador, corpo ruim, desligada", pc, ruim, 403, "proibido", "")
 	confere("corpo ruim, desligada", chave, ruim, 400, "invalido", "lat")
@@ -415,6 +424,25 @@ func TestPosicao_TrocaDeContaApaga(t *testing.T) {
 	if ev.Tipo != "motorista" || ev.Motorista.Pessoa.ID != p1 || ev.Motorista.Posicao != nil {
 		t.Fatalf("evento %+v; queria o motorista 2001 com posicao null", ev)
 	}
+
+	// A pessoa nova só manda com a marca.
+	a.Relogio.Avancar(61 * time.Second)
+	p3 := int64(a.Contar(`SELECT id FROM pessoas WHERE empresa_id = ? AND ramal = '2003'`, e.ID))
+	if s, er, _ := erroDe(t, a.Pedir(chave, "PUT", rotaPosicao, posicaoOk())); s != 409 || er != "naoManda" {
+		t.Fatalf("2003 sem marca: %d %q; queria 409 naoManda", s, er)
+	}
+	if _, ok := a.Localizacao.Memoria().Dado(e.ID, p3); ok {
+		t.Fatal("a 2003 sem marca ficou na memória")
+	}
+	if err := a.Banco.MarcarManda(ctx, e.ID, p3, true); err != nil {
+		t.Fatal(err)
+	}
+	if st := a.Pedir(chave, "PUT", rotaPosicao, posicaoOk()).StatusCode; st != 204 {
+		t.Fatalf("2003 com marca: %d", st)
+	}
+	if d, ok := a.Localizacao.Memoria().Dado(e.ID, p3); !ok || d.Computador != idDoComputador(a, "CELULAR-01") {
+		t.Fatalf("o dado da 2003: %+v %v", d, ok)
+	}
 }
 
 // Um computador (não celular) que troca de pessoa não mexe na memória.
@@ -462,5 +490,51 @@ func TestComputadores_Tipo(t *testing.T) {
 	}
 	if n := a.Contar(`SELECT COUNT(*) FROM computadores WHERE nome = 'RUIM'`); n != 0 {
 		t.Fatalf("um tipo ruim ligou %d computadores", n)
+	}
+}
+
+// A empresa vem da chave: o celular de uma empresa não chega ao mapa nem à memória de outra.
+func TestPosicao_DuasEmpresas(t *testing.T) {
+	a, _, chave, _, _ := motoristaDoCelular(t)
+	b := a.Empresa("Beta Transportes Ltda")
+	if err := a.Banco.LigarLocalizacao(t.Context(), b.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	pcB := a.Ligar(b.Codigo, "PC-MAPA-B")
+	if err := a.Banco.MarcarMapa(t.Context(), b.ID, idDoComputador(a, "PC-MAPA-B"), true); err != nil {
+		t.Fatal(err)
+	}
+	mapaB := a.Conectar(pcB)
+	if st := a.Pedir(chave, "PUT", rotaPosicao, posicaoOk()).StatusCode; st != 204 {
+		t.Fatalf("status %d", st)
+	}
+	apitest.SemEvento(t, mapaB, 200*time.Millisecond)
+	if n := len(a.Localizacao.Memoria().DaEmpresa(b.ID)); n != 0 {
+		t.Fatalf("a empresa B tem %d dados", n)
+	}
+}
+
+// A posição vale só no expediente: a hora em que ela foi tirada (chegada menos a idade) também tem de estar dentro.
+func TestPosicao_ForaDoExpedienteNaHoraDaPosicao(t *testing.T) {
+	a, e, chave, _, pessoa := motoristaDoCelular(t)
+	seg := func(h, m, s int) time.Time { return time.Date(2026, 11, 2, h+3, m, s, 0, time.UTC) }
+	corpo := posicaoOk()
+	corpo["idadeMs"] = 60000
+	a.Relogio.Definir(seg(8, 0, 30))
+	s, er, _ := erroDe(t, a.Pedir(chave, "PUT", rotaPosicao, corpo))
+	if s != 409 || er != "foraDoExpediente" {
+		t.Fatalf("08:00:30 com 60 s: %d %q", s, er)
+	}
+	if _, ok := a.Localizacao.Memoria().Dado(e.ID, pessoa); ok {
+		t.Fatal("guardou uma posição de antes do expediente")
+	}
+	a.Relogio.Definir(seg(8, 1, 30))
+	if st := a.Pedir(chave, "PUT", rotaPosicao, corpo).StatusCode; st != 204 {
+		t.Fatalf("08:01:30 com 60 s: %d", st)
+	}
+	// Sem localização não tem hora de posição: vale só a chegada.
+	a.Relogio.Definir(seg(8, 0, 30))
+	if st := a.Pedir(chave, "PUT", rotaPosicao, map[string]any{"semLocalizacao": true}).StatusCode; st != 204 {
+		t.Fatalf("semLocalizacao 08:00:30: %d", st)
 	}
 }

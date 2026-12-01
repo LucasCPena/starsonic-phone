@@ -69,3 +69,26 @@ func TestMemoria_GuardaApagaECopia(t *testing.T) {
 		t.Fatalf("Empresas = %v, queria [2]", got)
 	}
 }
+
+func TestMemoria_ApagarSe(t *testing.T) {
+	m := localizacao.NovaMemoria()
+	m.Guardar(1, 10, localizacao.Dado{SemLocalizacao: true, Computador: 100})
+	if m.ApagarSe(1, 10, 101) {
+		t.Fatal("apagou o dado de outro celular")
+	}
+	if _, ok := m.Dado(1, 10); !ok {
+		t.Fatal("o dado de outro celular sumiu")
+	}
+	if m.ApagarSe(2, 10, 100) {
+		t.Fatal("apagou o dado de outra empresa")
+	}
+	if !m.ApagarSe(1, 10, 100) {
+		t.Fatal("não apagou o dado do próprio celular")
+	}
+	if _, ok := m.Dado(1, 10); ok {
+		t.Fatal("o dado ficou")
+	}
+	if len(m.Empresas()) != 0 || m.ApagarSe(1, 10, 100) {
+		t.Fatal("a empresa vazia ficou, ou apagou de novo")
+	}
+}

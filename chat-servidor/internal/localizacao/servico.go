@@ -2,6 +2,7 @@ package localizacao
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"sync"
@@ -80,6 +81,8 @@ func (s *Servico) AvisarMapas(ctx context.Context, empresaID int64, ev any) {
 }
 
 func (s *Servico) avisar(ctx context.Context, empresaID int64, tambem []int64, ev any) {
+	// Quando o aviso sai, a memória já mudou: um cliente que foi embora não pode deixar os mapas sem saber.
+	ctx = context.WithoutCancel(ctx)
 	ids, err := s.b.ComputadoresDoMapa(ctx, empresaID)
 	if err != nil {
 		slog.Warn("localizacao: ler os computadores do mapa", "erro", err)
@@ -111,7 +114,8 @@ func (s *Servico) Motoristas(ctx context.Context, empresaID int64, agora time.Ti
 	saida := make([]Motorista, 0, len(lista))
 	for _, m := range lista {
 		mot := Motorista{Pessoa: PessoaJSON{ID: m.ID, Ramal: m.Ramal, Nome: m.Nome, Saiu: m.Saiu}}
-		if d, ok := dados[m.ID]; ok {
+		// Uma motorista pausada não mostra posição nem "sem localização", mesmo que a memória ainda tenha.
+		if d, ok := dados[m.ID]; ok && m.PausadaEm == 0 {
 			mot.SemLocalizacao = d.SemLocalizacao
 			if dentro && d.Posicao != nil {
 				mot.Posicao = &PosicaoJSON{Lat: d.Posicao.Lat, Lon: d.Posicao.Lon, Precisao: d.Posicao.Precisao,
@@ -129,6 +133,7 @@ func (s *Servico) Motoristas(ctx context.Context, empresaID int64, agora time.Ti
 // AvisarMotorista monta o motorista e manda {"tipo":"motorista","motorista":...} aos mapas. Uma pessoa que não
 // é motorista da empresa não gera aviso.
 func (s *Servico) AvisarMotorista(ctx context.Context, empresaID, pessoaID int64) {
+	ctx = context.WithoutCancel(ctx) // veja o avisar
 	lista, err := s.Motoristas(ctx, empresaID, s.rel.Agora())
 	if err != nil {
 		slog.Warn("localizacao: montar o motorista", "erro", err)
@@ -140,6 +145,36 @@ func (s *Servico) AvisarMotorista(ctx context.Context, empresaID, pessoaID int64
 			return
 		}
 	}
+}
+
+// Conferir roda depois de um celular guardar a posição de pessoaID: confere de novo, no banco, se o celular
+// ainda age como essa pessoa e se ela ainda é uma motorista não pausada, apaga o que não vale mais e avisa os mapas.
+//
+// Se o celular já é de outra pessoa (ou saiu), tira o dado de pessoaID só se foi ele que mandou: o de outro celular da
+// mesma pessoa fica. Se pessoaID saiu, perdeu a marca ou está pausada, tira o dado dela. Depois avisa os mapas uma vez,
+// com o que a memória e o banco dizem agora. Um erro do banco só vai para o log (sem nenhum valor de posição): o
+// pedido já foi aceito, e a varredura do fim do expediente e a próxima mudança limpam o resto.
+func (s *Servico) Conferir(ctx context.Context, empresaID, computadorID, pessoaID int64) {
+	ctx = context.WithoutCancel(ctx)
+	c, err := s.b.ComputadorAtivo(ctx, computadorID)
+	switch {
+	case errors.Is(err, banco.ErrNaoEncontrado):
+		s.mem.ApagarSe(empresaID, pessoaID, computadorID)
+	case err != nil:
+		slog.Warn("localizacao: reler o celular", "erro", err)
+	case c.PessoaID != pessoaID:
+		s.mem.ApagarSe(empresaID, pessoaID, computadorID)
+	}
+	manda, pausadaEm, _, err := s.b.MarcasDaPessoa(ctx, empresaID, pessoaID)
+	switch {
+	case errors.Is(err, banco.ErrNaoEncontrado):
+		s.mem.Apagar(empresaID, pessoaID)
+	case err != nil:
+		slog.Warn("localizacao: reler as marcas", "erro", err)
+	case !manda || pausadaEm != 0:
+		s.mem.Apagar(empresaID, pessoaID)
+	}
+	s.AvisarMotorista(ctx, empresaID, pessoaID)
 }
 
 // ApagarPessoa apaga a posição da pessoa e avisa os mapas, com a posição null.
