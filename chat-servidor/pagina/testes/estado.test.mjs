@@ -13,9 +13,11 @@ import {
   PRAZO_VOLTA_MS,
   REABRIR_MS,
   RECONECTAR_MS,
+  RELIGAR_DEVAGAR_MS,
   cabecalho,
   inicial,
   nomeValido,
+  paraOApp,
   podeEscrever,
   quando,
   transicao,
@@ -162,6 +164,7 @@ test('o carregar abre', () => {
     esperandoBilhete: false,
     vez: 0,
     abertura: 0,
+    partida: null,
     palco: null,
     chat: { mensagens: [], naoLidas: 0, aberto: false, seq: 0 },
     avisoCurto: null,
@@ -169,6 +172,33 @@ test('o carregar abre', () => {
     qualidade: { estado: 'medindo', perda: null, atraso: null },
     cartao: false,
     conexaoAvisada: false,
+    colega: null,
+    chaveDoColega: null,
+    passe: null,
+    semColega: false,
+    windows: false,
+    peloNavegador: false,
+    lista: { participantes: [], pedidos: [] },
+    gente: false,
+    tirando: null,
+    encerrando: false,
+    cheiaAoAceitar: false,
+    respondendo: [],
+    semCuidar: false,
+    linkVenceu: false,
+    reentrando: null,
+    queda: false,
+    noApp: false,
+    aparelhos: { microfone: '', altoFalante: '', camera: '' },
+    esperandoPasse: false,
+    prontas: 0,
+    passeRecusado: false,
+    pausa: null,
+    pausaPendente: null,
+    vezesDesfeitas: [],
+    bloqueio: null,
+    cameraDeNovo: false,
+    camDaLigacao: null,
   });
   const r = passo(inicial(), COMECAR);
   assert.equal(r.estado.tela, 'carregando');
@@ -865,16 +895,18 @@ test('o religar sem resposta acaba no prazo', () => {
   assert.equal(r.estado.reconectando, 0);
   assert.equal(r.estado.canal, 'fechado');
   assert.deepEqual(r.efeitos, [FECHAR_CANAL, esperar(4000, 'religar:2')]);
-  // Três religares sem resposta: a reunião segue sem o canal, e o abriu que chega depois fica de fora.
-  const desistiu = seguir(r.estado, [
+  // Três religares sem resposta: a reunião segue sem o canal, o religar não desiste (a próxima tentativa espera 30 s),
+  // e o abriu que chega depois fica de fora.
+  const semResposta = seguir(r.estado, [
     [tempo('religar:2'), [abrir(4), prazo(2)]],
     [tempo('prazo:2'), [esperar(8000, 'religar:3')]],
     [tempo('religar:3'), [abrir(5), prazo(3)]],
-    [tempo('prazo:3'), []],
+    [tempo('prazo:3'), [esperar(RELIGAR_DEVAGAR_MS, 'religar:4')]],
   ]);
-  assert.equal(desistiu.tela, 'reuniao');
-  assert.equal(desistiu.principal, 'noAr');
-  semMudar(desistiu, abriu(5));
+  assert.equal(semResposta.tela, 'reuniao');
+  assert.equal(semResposta.principal, 'noAr');
+  assert.equal(semResposta.religando, 4);
+  semMudar(semResposta, abriu(5));
   // O voltou que chega a tempo acaba com o prazo.
   semMudar(passo(parado, voltou(VOLTA_2)).estado, tempo('prazo:1'));
   // A volta das duas que toma o voltar parado tem o prazo dela, e o do religar fica de fora.
@@ -886,7 +918,7 @@ test('o religar sem resposta acaba no prazo', () => {
   assert.deepEqual(r.efeitos, [FECHAR_CANAL, esperar(4000, 'reconectar:3')]);
 });
 
-test('o religar do canal desiste depois de três', () => {
+test('o religar do canal não desiste: depois de três, tenta a cada 30 s', () => {
   // A ligação segue no ar o tempo todo, e a tela não mostra nada.
   const segueNaReuniao = (estado) => {
     assert.equal(estado.tela, 'reuniao');
@@ -894,6 +926,29 @@ test('o religar do canal desiste depois de três', () => {
     assert.equal(estado.principal, 'noAr');
     assert.equal(estado.reconectando, 0);
   };
+  const tres = [canalFechou(1006), tempo('religar:1'), abrirFalhou(3, 0), tempo('religar:2'), abrirFalhou(4, 0)];
+  let r = rodar(naReuniaoComChave(), ...tres, tempo('religar:3'), abrirFalhou(5, 0));
+  // A terceira falha: a próxima tentativa espera 30 s, e o palco sai (sem o canal, nada o acerta).
+  assert.deepEqual(r.efeitos, [esperar(RELIGAR_DEVAGAR_MS, 'religar:4')]);
+  assert.equal(r.estado.religando, 4);
+  assert.equal(r.estado.palco, null);
+  assert.equal(r.estado.tela, 'reuniao');
+  assert.equal(r.estado.principal, 'noAr');
+  // Daí em diante, uma tentativa de cada vez, sempre a 30 s.
+  const voltando = seguir(r.estado, [
+    [tempo('religar:4'), [abrir(6), prazo(4)]],
+    [tempo('religar:4'), []], // a espera repetida, com a tentativa em curso: nunca dois canais
+    [abrirFalhou(6, 503), [esperar(RELIGAR_DEVAGAR_MS, 'religar:5')]],
+    [tempo('religar:5'), [abrir(7), prazo(5)]],
+    [abriu(7), [abrirCanal(7)]],
+    [CANAL_ABRIU, [voltar(VOLTA_1)]],
+  ]);
+  assert.equal(voltando.religando, 4);
+  // O voltou acaba com o religar: o canal é de novo o da pessoa.
+  const deVolta = passo(voltando, voltou(VOLTA_2)).estado;
+  assert.equal(deVolta.religando, 0);
+  assert.equal(deVolta.canal, 'aberto');
+  // A terceira falha com o canal do voltar aberto o fecha, e a reunião segue sem ele.
   const desistiu = seguir(
     naReuniaoComChave(),
     [
@@ -906,24 +961,24 @@ test('o religar do canal desiste depois de três', () => {
       [tempo('religar:3'), [abrir(5), prazo(3)]],
       [abriu(5), [abrirCanal(5)]],
       [CANAL_ABRIU, [voltar(VOLTA_1)]],
-      // A terceira falha: o canal que já mandou o voltar fecha, e a reunião segue sem ele.
-      [LIMITE, [FECHAR_CANAL]],
+      [LIMITE, [FECHAR_CANAL, esperar(RELIGAR_DEVAGAR_MS, 'religar:4')]],
     ],
     segueNaReuniao,
   );
   assert.equal(desistiu.canal, 'fechado');
+  assert.equal(desistiu.religando, 4);
   semMudar(desistiu, tempo('prazo:3'));
   assert.deepEqual(passo(desistiu, { tipo: 'telaCapturada', ok: true }).efeitos, [PARAR_CAPTURA]);
   // Uma falha no meio com o canal do voltar aberto também o fecha, e a próxima tentativa espera mais.
-  const voltando = [canalFechou(1006), tempo('religar:1'), abriu(3), CANAL_ABRIU];
-  const r = rodar(naReuniaoComChave(), ...voltando, LIMITE);
+  const voltandoDeNovo = [canalFechou(1006), tempo('religar:1'), abriu(3), CANAL_ABRIU];
+  r = rodar(naReuniaoComChave(), ...voltandoDeNovo, LIMITE);
   segueNaReuniao(r.estado);
   assert.equal(r.estado.canal, 'fechado');
   assert.deepEqual(r.efeitos, [FECHAR_CANAL, esperar(4000, 'religar:2')]);
-  // A queda da ligação, depois, é a volta das duas: a chave ainda vale.
+  // A queda da ligação, depois, é a volta das duas: a chave ainda vale, e o religar devagar acaba.
   seguir(desistiu, [
-    [SEM_CONEXAO, [...DESLIGAR_AS_DUAS, esperar(2000, 'reconectar:4')]],
-    [tempo('reconectar:4'), [abrir(6), prazo(4)]],
+    [SEM_CONEXAO, [...DESLIGAR_AS_DUAS, esperar(2000, 'reconectar:5')]],
+    [tempo('reconectar:5'), [abrir(6), prazo(5)]],
     [abriu(6), [abrirCanal(6)]],
     [CANAL_ABRIU, [voltar(VOLTA_1)]],
     [voltou(VOLTA_2), [SENHA, camera(true)]],
@@ -1248,6 +1303,23 @@ test('a câmera que passa a faltar manda desligada', () => {
   assert.deepEqual(passo(naReuniao(), midia('indisponivel', 'ligado')).efeitos, []);
 });
 
+// O microfone que a ligação trocou e que acaba sozinho: a ligação diz só o microfone, porque não sabe se a câmera sem
+// faixa está desligada ou falta. A câmera fica como estava.
+test('o midia só do microfone deixa a câmera como estava', () => {
+  const desligada = rodar(naReuniao(), clique('camera'), { tipo: 'cameraTrocada', ok: true }).estado;
+  const faltando = passo(naReuniao(), midia('ligado', 'indisponivel')).estado;
+  for (const [antes, cam] of [
+    [naReuniao(), 'ligado'],
+    [desligada, 'desligado'],
+    [faltando, 'indisponivel'],
+  ]) {
+    const r = passo(antes, { tipo: 'midia', mic: 'indisponivel' });
+    assert.equal(r.estado.mic, 'indisponivel', cam);
+    assert.equal(r.estado.cam, cam);
+    assert.deepEqual(r.efeitos, [], cam);
+  }
+});
+
 test('sem o canal aberto, nada vai', () => {
   const trocou = [{ tipo: 'trocarCamera', ligada: false }];
   // O canal fechado (sem a chave, ou à espera do religar), abrindo e voltando.
@@ -1365,19 +1437,20 @@ test('o palco sai quando a página desiste do canal e fica na reunião', () => {
     ],
     tentando,
   );
+  // O religar que para fica em 0; na terceira tentativa que falha ele segue, devagar (o 4), e o palco sai assim mesmo.
   const desistencias = {
-    'o voltar respondido com o erro invalido': passo(voltando, RECUSADA),
-    'o linkInvalido do voltar': passo(voltando, LINK_INVALIDO),
-    'o 404 do abrir do voltar': passo(noReligar, abrirFalhou(3, 404)),
-    'a terceira tentativa que falha': passo(naTerceira, tempo('prazo:3')),
-    'o canal que fecha sem a chave': passo(semChave, canalFechou(1006)),
+    'o voltar respondido com o erro invalido': [passo(voltando, RECUSADA), 0],
+    'o linkInvalido do voltar': [passo(voltando, LINK_INVALIDO), 0],
+    'o 404 do abrir do voltar': [passo(noReligar, abrirFalhou(3, 404)), 0],
+    'a terceira tentativa que falha': [passo(naTerceira, tempo('prazo:3')), 4],
+    'o canal que fecha sem a chave': [passo(semChave, canalFechou(1006)), 0],
   };
-  for (const [caso, r] of Object.entries(desistencias)) {
+  for (const [caso, [r, religando]] of Object.entries(desistencias)) {
     assert.equal(r.estado.tela, 'reuniao', caso);
     assert.equal(r.estado.aviso, null, caso);
     assert.equal(r.estado.principal, 'noAr', caso);
     assert.equal(r.estado.canal, 'fechado', caso);
-    assert.equal(r.estado.religando, 0, caso);
+    assert.equal(r.estado.religando, religando, caso);
     assert.equal(r.estado.palco, null, caso);
     // Um palco que chega depois, num canal que não é o da pessoa, continua de fora.
     semMudar(r.estado, mensagem(PALCO));
@@ -2214,4 +2287,1855 @@ test('o um-a-cada-2-minutos vale também para quem sai e entra de novo', () => {
   assert.deepEqual(r.efeitos, []);
   r = rodar(r.estado, ...deNovo, medida('ruim'));
   assert.deepEqual(r.estado.avisoCurto, avisoDaConexao(2));
+});
+
+// A partida do servidor do chat (seção 10 do protocolo): muda quando ele reinicia.
+const comPartida = (evento, partida = 'partida-1') => ({ ...evento, partida });
+
+test('a partida do servidor fica no estado, e o abrir de uma entrada a troca', () => {
+  assert.equal(inicial().partida, null);
+  let r = rodar(inicial(), COMECAR, comPartida(abriu(1)), midia('ligado', 'ligado'));
+  assert.equal(r.estado.partida, 'partida-1');
+  r = rodar(r.estado, { tipo: 'nome', valor: 'Maria Lima' }, clique('pedir'), comPartida(abriu(2), 'partida-2'));
+  assert.equal(r.estado.partida, 'partida-2');
+  assert.deepEqual(r.efeitos, [abrirCanal(2)]);
+  // Sem a partida na resposta (um servidor de antes dela), a que a página tem fica.
+  assert.equal(rodar(naEntrada(), clique('pedir'), abriu(2)).estado.partida, null);
+});
+
+// ---- O colega ----
+
+// O colega de mentira: o passe do endereço, a chave que o abrir com ele dá e até quando o link vale.
+const PASSE = 'p'.repeat(43);
+const CHAVE_DO_COLEGA = 'c'.repeat(43);
+const VALE_ATE = new Date(2026, 10, 23, 23, 59).getTime();
+const COLEGA = { nome: 'Júlia Martins', chave: CHAVE_DO_COLEGA, valeAte: VALE_ATE };
+// O abrir com a chave responde o colega sem a chave: ela só vem na troca do passe.
+const COLEGA_SEM_CHAVE = { nome: 'Júlia Martins', valeAte: VALE_ATE };
+const COMECAR_COM_PASSE = { tipo: 'comecar', passe: PASSE };
+const abrirCom = (abertura, corpo) => ({ tipo: 'abrir', abertura, corpo });
+const abrirDoColega = (abertura) => abrirCom(abertura, { colega: CHAVE_DO_COLEGA });
+const abriuColega = (abertura, colega = COLEGA_SEM_CHAVE) => ({ ...abriu(abertura), colega });
+const passeRecusado = (abertura) => ({ ...abrirFalhou(abertura, 401), passe: true });
+const ENTRAR = mandar({ tipo: 'entrar' });
+const dizer = (texto) => ({ tipo: 'dizer', texto });
+// A faixa do passe que não valeu, que o leitor de tela ouve quando ela aparece.
+const FAIXA =
+  'Não foi possível reconhecer você como colega. Abra a reunião de novo pelo app, ou entre como convidado.';
+const focar = (alvo) => ({ tipo: 'focar', alvo });
+const focarEm = (alvo, id) => ({ tipo: 'focar', alvo, id });
+const cliqueEm = (botao, id) => ({ tipo: 'clique', botao, id });
+
+// A lista da reunião: a própria pessoa, um de fora e dois pedidos.
+const EU = { id: 'b000000000000001', nome: 'Júlia Martins', deFora: false, tela: false, voce: true };
+const PEDRO = { id: 'b000000000000002', nome: 'Pedro Nunes', deFora: true, tela: false, voce: false };
+const MARIA_NA_REUNIAO = { id: 'b000000000000003', nome: 'Maria Lima', deFora: true, tela: false, voce: false };
+const MARIA = { id: 'a000000000000001', nome: 'Maria Lima' };
+const BIA = { id: 'a000000000000002', nome: 'Bia Ramos' };
+const lista = (participantes, pedidos) => mensagem({ tipo: 'participantes', participantes, pedidos });
+const recusa = (de, motivo) => mensagem({ tipo: 'recusa', de, motivo });
+
+// Os estados de partida do colega. O abrir 1 é o do carregar, com o passe, e o 2, o do Entrar, com a chave.
+const colegaNaEntrada = () =>
+  rodar(inicial(), COMECAR_COM_PASSE, abriuColega(1, COLEGA), midia('ligado', 'ligado')).estado;
+const colegaEntrando = () => rodar(colegaNaEntrada(), clique('entrar'), abriuColega(2), CANAL_ABRIU).estado;
+const colegaNaReuniao = () =>
+  rodar(colegaEntrando(), mensagem(ACEITO_COM_CHAVE), ligacao('principal', 'confirmada')).estado;
+const colegaComLista = () => passo(colegaNaReuniao(), lista([EU, PEDRO], [MARIA, BIA])).estado;
+
+// Todos os efeitos dos passos, em ordem.
+function efeitosDe(estado, ...eventos) {
+  const todos = [];
+  for (const evento of eventos) {
+    const r = passo(estado, evento);
+    todos.push(...r.efeitos);
+    estado = r.estado;
+  }
+  return { estado, efeitos: todos };
+}
+
+test('o passe vai no primeiro abrir', () => {
+  const r = passo(inicial(), COMECAR_COM_PASSE);
+  assert.equal(r.estado.tela, 'carregando');
+  assert.equal(r.estado.passe, PASSE);
+  assert.deepEqual(r.efeitos, [abrirCom(1, { passe: PASSE })]);
+  // Sem o passe (ausente, ou null), o abrir é o de hoje, sem corpo.
+  for (const comecar of [COMECAR, { tipo: 'comecar', passe: null }]) {
+    const s = passo(inicial(), comecar);
+    assert.equal(s.estado.passe, null);
+    assert.deepEqual(s.efeitos, [abrir(1)]);
+  }
+});
+
+test('o colega reconhecido vê a entrada dele', () => {
+  const r = rodar(inicial(), COMECAR_COM_PASSE, abriuColega(1, COLEGA));
+  assert.equal(r.estado.tela, 'entrada');
+  assert.deepEqual(r.estado.colega, { nome: 'Júlia Martins', valeAte: VALE_ATE });
+  assert.equal(r.estado.chaveDoColega, CHAVE_DO_COLEGA);
+  assert.equal(r.estado.passe, null);
+  assert.equal(r.estado.semColega, false);
+  assert.deepEqual(r.efeitos, [PEDIR_MIDIA, FOCAR]);
+  // Na reunião na hora, o link não tem fim marcado.
+  const s = rodar(inicial(), COMECAR_COM_PASSE, abriuColega(1, { ...COLEGA, valeAte: null }));
+  assert.deepEqual(s.estado.colega, { nome: 'Júlia Martins', valeAte: null });
+});
+
+test('o Entrar do colega abre de novo com a chave', () => {
+  let r = passo(colegaNaEntrada(), clique('entrar'));
+  assert.equal(r.estado.tela, 'entrando');
+  assert.deepEqual(r.efeitos, [abrirDoColega(2), FOCAR]);
+  r = passo(r.estado, abriuColega(2));
+  assert.equal(r.estado.canal, 'abrindo');
+  assert.equal(r.estado.chaveDoColega, CHAVE_DO_COLEGA);
+  assert.deepEqual(r.efeitos, [abrirCanal(2)]);
+  r = passo(r.estado, CANAL_ABRIU);
+  assert.equal(r.estado.canal, 'aberto');
+  assert.equal(r.estado.tela, 'entrando');
+  assert.equal(r.estado.aceito, false);
+  assert.deepEqual(r.efeitos, [ENTRAR]);
+});
+
+test('o colega nunca manda o pedir', () => {
+  const entrou = [colegaNaEntrada(), clique('entrar'), abriuColega(2), CANAL_ABRIU];
+  const caminhos = [
+    // O Pedir para entrar não vale na entrada do colega.
+    [colegaNaEntrada(), clique('pedir')],
+    [...entrou, mensagem({ tipo: 'cheia' }), clique('tentarDeNovo')],
+    [...entrou, mensagem({ tipo: 'erro', erro: 'invalido' }), clique('tentarDeNovo')],
+    [...entrou, canalFechou(1011), tempo('reabrir'), abriu(3), CANAL_ABRIU],
+    [colegaNaEntrada(), clique('entrar'), abrirFalhou(2, 0), clique('tentarDeNovo'), abriu(3), CANAL_ABRIU],
+    [colegaNaReuniao(), canalFechou(1006), clique('sair'), clique('entrarDeNovo'), abriu(3), CANAL_ABRIU],
+    [colegaEntrando(), clique('sair'), clique('entrarDeNovo'), abriu(3), CANAL_ABRIU],
+  ];
+  for (const [estado, ...eventos] of caminhos) {
+    const { efeitos } = efeitosDe(estado, ...eventos);
+    assert.ok(!efeitos.some((x) => x.tipo === 'mandar' && x.m.tipo === 'pedir'), JSON.stringify(eventos));
+  }
+  // O 1011 abre de novo com a chave, e o canal novo manda o entrar.
+  const { efeitos } = efeitosDe(colegaEntrando(), canalFechou(1011), tempo('reabrir'), abriu(3), CANAL_ABRIU);
+  assert.deepEqual(efeitos, [esperar(REABRIR_MS, 'reabrir'), abrirDoColega(3), abrirCanal(3), ENTRAR]);
+});
+
+test('o aceito do colega segue o de hoje', () => {
+  const r = passo(colegaEntrando(), mensagem(ACEITO_COM_CHAVE));
+  assert.equal(r.estado.tela, 'entrando');
+  assert.equal(r.estado.aceito, true);
+  assert.deepEqual(r.estado.acesso, ACESSO);
+  assert.deepEqual(r.estado.chave, { participante: 'participante-1', volta: VOLTA_1 });
+  // Os efeitos do aceito de quem é de fora; a tela já era a entrando, e o foco fica.
+  const deFora = passo(aguardando(), mensagem(ACEITO_COM_CHAVE));
+  assert.deepEqual(r.efeitos, [ligar('principal', 'senha-1'), camera(true)]);
+  assert.deepEqual(
+    r.efeitos,
+    deFora.efeitos.filter((x) => x.tipo !== 'focar'),
+  );
+  const s = passo(r.estado, ligacao('principal', 'confirmada'));
+  assert.equal(s.estado.tela, 'reuniao');
+  assert.deepEqual(s.efeitos, [FOCAR]);
+});
+
+test('cheia e servidor cheio no entrar', () => {
+  for (const tipo of ['cheia', 'servidorCheio']) {
+    let r = passo(colegaEntrando(), mensagem({ tipo }));
+    assert.equal(r.estado.tela, 'aviso');
+    assert.equal(r.estado.aviso, tipo);
+    assert.deepEqual(r.efeitos, [FOCAR]);
+    r = passo(r.estado, clique('tentarDeNovo'));
+    assert.equal(r.estado.tela, 'entrando');
+    assert.equal(r.estado.aviso, null);
+    assert.deepEqual(r.efeitos, [ENTRAR, FOCAR]);
+  }
+  // Com o canal fechado, o abrir de novo leva a chave.
+  let r = rodar(colegaNaEntrada(), clique('entrar'), abrirFalhou(2, 0));
+  assert.equal(r.estado.aviso, 'semServidor');
+  r = passo(r.estado, clique('tentarDeNovo'));
+  assert.equal(r.estado.tela, 'entrando');
+  assert.deepEqual(r.efeitos, [abrirDoColega(3), FOCAR]);
+  r = rodar(r.estado, abriu(3), CANAL_ABRIU);
+  assert.deepEqual(r.efeitos, [ENTRAR]);
+});
+
+test('o passe que não vale, no navegador', () => {
+  let r = rodar(inicial(), COMECAR_COM_PASSE, passeRecusado(1));
+  assert.equal(r.estado.tela, 'carregando');
+  assert.equal(r.estado.semColega, true);
+  assert.equal(r.estado.passe, null);
+  assert.equal(r.estado.colega, null);
+  assert.deepEqual(r.efeitos, [abrir(2)]);
+  r = passo(r.estado, abriu(2));
+  assert.equal(r.estado.tela, 'entrada');
+  assert.equal(r.estado.colega, null);
+  assert.deepEqual(r.efeitos, [PEDIR_MIDIA, FOCAR, dizer(FAIXA)]);
+  // A entrada é a de quem é de fora: o nome e o Pedir para entrar.
+  r = rodar(r.estado, midia('ligado', 'ligado'), { tipo: 'nome', valor: 'Maria Lima' }, clique('pedir'));
+  assert.deepEqual(r.efeitos, [abrir(3), FOCAR]);
+  r = rodar(r.estado, abriu(3), CANAL_ABRIU);
+  assert.deepEqual(r.efeitos, [PEDIR]);
+  // O 401 sem o passe, ou no abrir sem corpo, é o de hoje.
+  r = rodar(inicial(), COMECAR, passeRecusado(1));
+  assert.equal(r.estado.aviso, 'semServidor');
+  assert.equal(r.estado.semColega, false);
+});
+
+test('a chave que deixou de valer, no navegador', () => {
+  let r = rodar(colegaNaEntrada(), clique('entrar'), passeRecusado(2));
+  assert.equal(r.estado.tela, 'entrada');
+  assert.equal(r.estado.semColega, true);
+  assert.equal(r.estado.colega, null);
+  assert.equal(r.estado.chaveDoColega, null);
+  assert.equal(r.estado.canal, 'fechado');
+  assert.deepEqual(r.efeitos, [FOCAR, dizer(FAIXA)]);
+  r = rodar(r.estado, { tipo: 'nome', valor: 'Maria Lima' }, clique('pedir'));
+  assert.deepEqual(r.efeitos, [abrir(3), FOCAR]);
+  // A chave recusada no Entrar de novo também.
+  r = rodar(colegaEntrando(), clique('sair'), clique('entrarDeNovo'), passeRecusado(3));
+  assert.equal(r.estado.tela, 'entrada');
+  assert.equal(r.estado.semColega, true);
+  assert.equal(r.estado.colega, null);
+});
+
+test('o voltar do colega abre sem corpo', () => {
+  const caiu = passo(colegaNaReuniao(), canalFechou(1006));
+  assert.deepEqual(caiu.efeitos, [esperar(2000, 'religar:1')]);
+  const e = seguir(caiu.estado, [
+    [tempo('religar:1'), [abrir(3), prazo(1)]],
+    [abriu(3), [abrirCanal(3)]],
+    [CANAL_ABRIU, [voltar(VOLTA_1)]],
+    [voltou(VOLTA_2), [camera(true)]],
+  ]);
+  assert.equal(e.canal, 'aberto');
+  // A conexão caída também volta sem corpo.
+  const r = rodar(colegaNaReuniao(), canalFechou(1006), SEM_CONEXAO);
+  assert.deepEqual(passo(r.estado, tempo('reconectar:2')).efeitos, [abrir(3), prazo(2)]);
+});
+
+test('a lista chega e o número aparece', () => {
+  const r = passo(colegaNaReuniao(), lista([EU, PEDRO], [MARIA, BIA]));
+  assert.deepEqual(r.estado.lista, { participantes: [EU, PEDRO], pedidos: [MARIA, BIA] });
+  assert.equal(r.estado.lista.pedidos.length, 2);
+  // A lista que não vale fica de fora.
+  semMudar(r.estado, mensagem({ tipo: 'participantes', pedidos: [] }));
+  // Ela sai com a reunião.
+  assert.deepEqual(passo(r.estado, clique('sair')).estado.lista, { participantes: [], pedidos: [] });
+});
+
+test('o painel e o chat não ficam abertos juntos', () => {
+  let r = passo(colegaComLista(), clique('chat'));
+  assert.equal(r.estado.chat.aberto, true);
+  // O botão Participantes abre o painel com o foco no título dele.
+  r = passo(r.estado, clique('participantes'));
+  assert.equal(r.estado.gente, true);
+  assert.equal(r.estado.chat.aberto, false);
+  assert.deepEqual(r.efeitos, [focar('gente')]);
+  r = passo(r.estado, clique('chat'));
+  assert.equal(r.estado.chat.aberto, true);
+  assert.equal(r.estado.gente, false);
+  assert.deepEqual(r.efeitos, [FOCAR_O_CAMPO]);
+  // O Ver os pedidos do cartão abre o painel, com o foco em quem espera.
+  r = passo(r.estado, clique('verPedidos'));
+  assert.equal(r.estado.gente, true);
+  assert.equal(r.estado.chat.aberto, false);
+  assert.deepEqual(r.efeitos, [focar('cartao')]);
+  // O Abrir o chat do aviso curto também fecha o painel.
+  r = passo(r.estado, clique('abrirChat'));
+  assert.equal(r.estado.chat.aberto, true);
+  assert.equal(r.estado.gente, false);
+  // O botão Participantes abre e fecha; o fechar do painel devolve o foco ao botão.
+  r = rodar(r.estado, clique('participantes'), clique('participantes'));
+  assert.equal(r.estado.gente, false);
+  assert.deepEqual(r.efeitos, []);
+  r = rodar(r.estado, clique('participantes'), clique('fecharParticipantes'));
+  assert.equal(r.estado.gente, false);
+  assert.deepEqual(r.efeitos, [focar('participantes')]);
+});
+
+test('aceitar e recusar', () => {
+  const e = colegaComLista();
+  let r = passo(e, cliqueEm('aceitar', MARIA.id));
+  assert.deepEqual(r.efeitos, [mandar({ tipo: 'aceitar', pedido: MARIA.id })]);
+  r = passo(e, cliqueEm('recusar', BIA.id));
+  assert.deepEqual(r.efeitos, [mandar({ tipo: 'recusar', pedido: BIA.id })]);
+  // Um pedido que não está na lista fica de fora. Sem o canal da pessoa, nada sai, e o aviso do servidor aparece (os
+  // testes "sem o canal", abaixo).
+  semMudar(e, cliqueEm('aceitar', 'a00000000000000f'));
+  semMudar(e, clique('aceitar'));
+  assert.deepEqual(passo(passo(e, canalFechou(1006)).estado, cliqueEm('aceitar', MARIA.id)).estado.avisoCurto, {
+    n: 1,
+    tipo: 'servidor',
+  });
+});
+
+test('o Tirar pede o segundo clique', () => {
+  const e = colegaComLista();
+  // A pergunta leva o foco ao Voltar dela, a escolha que não tira ninguém.
+  const r = passo(e, cliqueEm('tirar', PEDRO.id));
+  assert.equal(r.estado.tirando, PEDRO.id);
+  assert.deepEqual(r.efeitos, [focarEm('naoTirar', PEDRO.id)]);
+  let s = passo(r.estado, cliqueEm('tirarMesmo', PEDRO.id));
+  assert.deepEqual(s.efeitos, [mandar({ tipo: 'tirar', participante: PEDRO.id })]);
+  assert.equal(s.estado.tirando, null);
+  // O Voltar desfaz a pergunta, e o foco volta ao Tirar daquela pessoa.
+  s = passo(r.estado, clique('naoTirar'));
+  assert.equal(s.estado.tirando, null);
+  assert.deepEqual(s.efeitos, [focarEm('tirar', PEDRO.id)]);
+  // A lista nova sem aquela pessoa desfaz a pergunta; com ela, a pergunta fica.
+  assert.equal(passo(r.estado, lista([EU], [MARIA])).estado.tirando, null);
+  assert.equal(passo(r.estado, lista([EU, PEDRO], [])).estado.tirando, PEDRO.id);
+  // A própria pessoa não é tirada, e o tirarMesmo só vale com a pergunta daquela pessoa.
+  semMudar(e, cliqueEm('tirar', EU.id));
+  semMudar(e, cliqueEm('tirar', 'b00000000000000f'));
+  semMudar(e, cliqueEm('tirarMesmo', PEDRO.id));
+  semMudar(r.estado, cliqueEm('tirarMesmo', EU.id));
+});
+
+test('o Encerrar pergunta', () => {
+  const e = colegaComLista();
+  // A pergunta começa no Voltar, a escolha que não encerra.
+  const r = passo(e, clique('encerrar'));
+  assert.equal(r.estado.encerrando, true);
+  assert.deepEqual(r.efeitos, [focar('naoEncerrar')]);
+  let s = passo(r.estado, clique('encerrarMesmo'));
+  assert.deepEqual(s.efeitos, [mandar({ tipo: 'encerrar' })]);
+  assert.equal(s.estado.encerrando, false);
+  s = passo(r.estado, clique('naoEncerrar'));
+  assert.equal(s.estado.encerrando, false);
+  assert.deepEqual(s.efeitos, [focar('encerrar')]);
+  // Sem a pergunta, o encerrarMesmo não faz nada; o encerrada que chega é o fim de hoje.
+  semMudar(e, clique('encerrarMesmo'));
+  s = passo(r.estado, mensagem({ tipo: 'encerrada' }));
+  assert.equal(s.estado.aviso, 'encerrada');
+  assert.equal(s.estado.encerrando, false);
+});
+
+test('o Encerrar para todos não abre a pergunta antes de a lista chegar', () => {
+  semMudar(colegaNaReuniao(), cliqueEm('encerrar'));
+  assert.equal(passo(colegaComLista(), cliqueEm('encerrar')).estado.encerrando, true);
+});
+
+test('a recusa cheia aparece, e a jaRespondido não', () => {
+  const e = colegaComLista();
+  // A frase aparece no cartão e no painel, e o leitor de tela a ouve.
+  const r = rodar(e, cliqueEm('aceitar', MARIA.id), recusa('aceitar', 'cheia'));
+  assert.equal(r.estado.cheiaAoAceitar, true);
+  assert.deepEqual(r.efeitos, [dizer('A reunião está cheia: ninguém mais entra agora.')]);
+  // A cada vez que ela aparece de novo.
+  const outra = rodar(r.estado, cliqueEm('aceitar', MARIA.id), recusa('aceitar', 'cheia'));
+  assert.deepEqual(outra.efeitos, [dizer('A reunião está cheia: ninguém mais entra agora.')]);
+  // Ela sai com a lista nova, ou quando a pessoa responde de novo.
+  assert.equal(passo(r.estado, lista([EU, PEDRO], [MARIA, BIA])).estado.cheiaAoAceitar, false);
+  assert.equal(passo(r.estado, cliqueEm('recusar', BIA.id)).estado.cheiaAoAceitar, false);
+  for (const motivo of ['jaRespondido', 'naoEncontrado', 'foraDaReuniao']) {
+    semMudar(e, recusa('aceitar', motivo));
+    const s = rodar(e, cliqueEm('aceitar', MARIA.id), recusa('aceitar', motivo));
+    assert.equal(s.estado.cheiaAoAceitar, false);
+    assert.equal(s.estado.avisoCurto, null);
+    assert.deepEqual(s.efeitos, []);
+  }
+});
+
+test('a recusa servidorVideo mostra o aviso curto do servidor', () => {
+  const e = colegaComLista();
+  const r = rodar(e, cliqueEm('tirar', PEDRO.id), cliqueEm('tirarMesmo', PEDRO.id), recusa('tirar', 'servidorVideo'));
+  assert.deepEqual(r.estado.avisoCurto, { n: 1, tipo: 'servidor' });
+  assert.deepEqual(r.efeitos, [tempoDoAviso(1), dizer('O servidor de reuniões não respondeu')]);
+  // O aviso vive os 5 segundos dos outros.
+  assert.equal(passo(r.estado, tempo('avisoCurto:1')).estado.avisoCurto, null);
+  // O encerrar recusado também.
+  const s = rodar(e, clique('encerrar'), clique('encerrarMesmo'), recusa('encerrar', 'servidorVideo'));
+  assert.deepEqual(s.estado.avisoCurto, { n: 1, tipo: 'servidor' });
+});
+
+// O colega na reunião sem o canal: o religar em curso (o canal caiu, e a ligação segue no ar), e o colega que deixou
+// de cuidar da reunião (a chave recusada no religar: o canal não volta mais, e a lista sai).
+const RECUSADA_NO_RELIGAR = mensagem({ tipo: 'erro', erro: 'invalido' });
+const colegaSemCanal = () => ({
+  religando: passo(colegaComLista(), canalFechou(1006)).estado,
+  semCuidar: rodar(colegaComLista(), canalFechou(1006), tempo('religar:1'), abriu(3), CANAL_ABRIU, RECUSADA_NO_RELIGAR)
+    .estado,
+});
+// A resposta que não sai é como a recusa servidorVideo: nada vai ao canal, e o aviso curto do servidor aparece e é dito.
+function comOAvisoDoServidor(antes, r) {
+  const n = antes.avisos + 1;
+  assert.deepEqual(r.estado.avisoCurto, { n, tipo: 'servidor' });
+  assert.deepEqual(r.efeitos, [tempoDoAviso(n), dizer('O servidor de reuniões não respondeu')]);
+  assert.deepEqual(r.estado.respondendo, []);
+}
+// Quem deixou de cuidar não tem mais ninguém na lista, nem o Encerrar para todos: o clique não faz nada.
+function semCuidarNaoFazNada(e, ...cliques) {
+  assert.equal(e.semCuidar, true);
+  assert.deepEqual(e.lista, { participantes: [], pedidos: [] });
+  for (const c of cliques) semMudar(e, c);
+}
+
+test('o aceitar sem o canal mostra o aviso do servidor', () => {
+  for (const [quando, e] of Object.entries(colegaSemCanal())) assert.notEqual(e.canal, 'aberto', quando);
+  const { religando, semCuidar } = colegaSemCanal();
+  comOAvisoDoServidor(religando, passo(religando, cliqueEm('aceitar', MARIA.id)));
+  semCuidarNaoFazNada(semCuidar, cliqueEm('aceitar', MARIA.id));
+});
+
+test('o recusar sem o canal mostra o aviso do servidor', () => {
+  const { religando, semCuidar } = colegaSemCanal();
+  comOAvisoDoServidor(religando, passo(religando, cliqueEm('recusar', BIA.id)));
+  semCuidarNaoFazNada(semCuidar, cliqueEm('recusar', BIA.id));
+});
+
+test('o tirar sem o canal mostra o aviso do servidor, e a pergunta se desfaz', () => {
+  const { religando, semCuidar } = colegaSemCanal();
+  const perguntando = passo(religando, cliqueEm('tirar', PEDRO.id)).estado;
+  const r = passo(perguntando, cliqueEm('tirarMesmo', PEDRO.id));
+  comOAvisoDoServidor(perguntando, r);
+  assert.equal(r.estado.tirando, null);
+  // Sem a linha de Pedro, a pergunta nem abre.
+  semCuidarNaoFazNada(semCuidar, cliqueEm('tirar', PEDRO.id), cliqueEm('tirarMesmo', PEDRO.id));
+});
+
+test('o encerrar sem o canal mostra o aviso do servidor, e o diálogo fecha', () => {
+  const { religando, semCuidar } = colegaSemCanal();
+  const perguntando = passo(religando, clique('encerrar')).estado;
+  const r = passo(perguntando, clique('encerrarMesmo'));
+  comOAvisoDoServidor(perguntando, r);
+  assert.equal(r.estado.encerrando, false);
+  // Com o semCuidar, o Encerrar para todos não abre a pergunta, e sem ela o encerrarMesmo não manda nada.
+  semCuidarNaoFazNada(semCuidar, clique('encerrar'), clique('encerrarMesmo'));
+});
+
+const feito = (de, id) => mensagem({ tipo: 'feito', de, id });
+
+test('o resultado de cada resposta é dito', () => {
+  const e = colegaComLista();
+  let r = rodar(e, cliqueEm('aceitar', MARIA.id), feito('aceitar', MARIA.id));
+  assert.deepEqual(r.efeitos, [dizer('O pedido de Maria Lima foi aceito')]);
+  // Uma vez só.
+  assert.deepEqual(passo(r.estado, feito('aceitar', MARIA.id)).efeitos, []);
+  r = rodar(e, cliqueEm('recusar', BIA.id), feito('recusar', BIA.id));
+  assert.deepEqual(r.efeitos, [dizer('O pedido de Bia Ramos foi recusado')]);
+  r = rodar(e, cliqueEm('tirar', PEDRO.id), cliqueEm('tirarMesmo', PEDRO.id), feito('tirar', PEDRO.id));
+  assert.deepEqual(r.efeitos, [dizer('Pedro Nunes saiu da reunião')]);
+  // A lista, com o pedido fora ou dentro, não diz o resultado: só o feito diz.
+  r = rodar(e, cliqueEm('recusar', BIA.id), lista([EU, PEDRO], [MARIA]));
+  assert.deepEqual(r.efeitos, []);
+  r = rodar(e, cliqueEm('tirar', PEDRO.id), cliqueEm('tirarMesmo', PEDRO.id), lista([EU], [MARIA, BIA]));
+  assert.deepEqual(r.efeitos, []);
+  // Com um recusa no meio, nada é dito, nem com a lista nova, já sem o pedido: só o feito diz, e ele não vem.
+  r = rodar(e, cliqueEm('aceitar', MARIA.id), recusa('aceitar', 'jaRespondido'), lista([EU, PEDRO], [BIA]));
+  assert.deepEqual(r.efeitos, []);
+  r = rodar(e, cliqueEm('aceitar', MARIA.id), recusa('aceitar', 'cheia'), lista([EU, PEDRO], [BIA]));
+  assert.deepEqual(r.efeitos, []);
+});
+
+test('o resultado de uma resposta é dito quando o servidor a confirma', () => {
+  const respondeu = passo(colegaComLista(), cliqueEm('aceitar', MARIA.id));
+  assert.deepEqual(respondeu.efeitos, [mandar({ tipo: 'aceitar', pedido: MARIA.id })]);
+  // A lista nova, sem o pedido, não diz nada sozinha: outro colega pode ter respondido antes.
+  const semMaria = passo(respondeu.estado, lista([EU, PEDRO, MARIA_NA_REUNIAO], [BIA]));
+  assert.deepEqual(semMaria.efeitos, []);
+  assert.deepEqual(semMaria.estado.respondendo, [{ de: 'aceitar', id: MARIA.id, nome: 'Maria Lima' }]);
+  // O feito diz, antes ou depois da lista.
+  for (const antes of [respondeu.estado, semMaria.estado]) {
+    const r = passo(antes, feito('aceitar', MARIA.id));
+    assert.deepEqual(r.efeitos, [dizer('O pedido de Maria Lima foi aceito')]);
+    assert.deepEqual(r.estado.respondendo, []);
+  }
+  // A recusa (outro colega respondeu antes) não diz nada, mesmo com a lista já sem o pedido.
+  const perdeu = passo(semMaria.estado, recusa('aceitar', 'jaRespondido'));
+  assert.deepEqual(perdeu.efeitos, []);
+  assert.deepEqual(perdeu.estado.respondendo, []);
+  // O feito de outra resposta, de outro pedido, ou sem resposta esperando, fica de fora.
+  semMudar(respondeu.estado, feito('recusar', MARIA.id));
+  semMudar(respondeu.estado, feito('aceitar', BIA.id));
+  semMudar(colegaComLista(), feito('aceitar', MARIA.id));
+});
+
+test('o segundo clique na mesma resposta não manda de novo', () => {
+  const respondeu = passo(colegaComLista(), cliqueEm('aceitar', MARIA.id)).estado;
+  semMudar(respondeu, cliqueEm('aceitar', MARIA.id));
+  // Outra resposta ao mesmo pedido sai: a pessoa mudou de ideia, e o servidor decide qual vale.
+  const outra = passo(respondeu, cliqueEm('recusar', MARIA.id));
+  assert.deepEqual(outra.efeitos, [mandar({ tipo: 'recusar', pedido: MARIA.id })]);
+});
+
+test('a resposta que o limite ignorou sai de novo no mesmo clique', () => {
+  const respondeu = rodar(
+    colegaComLista(),
+    cliqueEm('aceitar', MARIA.id),
+    cliqueEm('tirar', PEDRO.id),
+    cliqueEm('tirarMesmo', PEDRO.id),
+  ).estado;
+  // O servidor responde na ordem: o erro do limite é da resposta mais antiga, que não espera mais o feito.
+  const r = passo(respondeu, LIMITE);
+  const n = respondeu.avisos + 1;
+  assert.deepEqual(r.estado.avisoCurto, { n, tipo: 'servidor' });
+  assert.deepEqual(r.efeitos, [tempoDoAviso(n), dizer('O servidor de reuniões não respondeu')]);
+  assert.deepEqual(r.estado.respondendo, [{ de: 'tirar', id: PEDRO.id, nome: 'Pedro Nunes' }]);
+  // O mesmo clique manda de novo.
+  assert.deepEqual(passo(r.estado, cliqueEm('aceitar', MARIA.id)).efeitos, [
+    mandar({ tipo: 'aceitar', pedido: MARIA.id }),
+  ]);
+  // O segundo erro é o do tirar, e o Tirar também manda de novo.
+  const s = passo(r.estado, LIMITE);
+  assert.deepEqual(s.estado.respondendo, []);
+  const tirou = rodar(s.estado, cliqueEm('tirar', PEDRO.id), cliqueEm('tirarMesmo', PEDRO.id));
+  assert.deepEqual(tirou.efeitos, [mandar({ tipo: 'tirar', participante: PEDRO.id })]);
+  // Sem resposta esperando, o erro não faz nada, como hoje; com quem é de fora também.
+  semMudar(colegaComLista(), LIMITE);
+  semMudar(s.estado, LIMITE);
+  semMudar(naReuniao(), LIMITE);
+  // A tela que espera a senha vem antes: o erro é dela, e a resposta continua esperando.
+  const comTela = rodar(colegaComLista(), cliqueEm('recusar', BIA.id), { tipo: 'telaCapturada', ok: true }).estado;
+  const t = passo(comTela, LIMITE);
+  assert.deepEqual(t.efeitos, [PARAR_CAPTURA]);
+  assert.deepEqual(t.estado.respondendo, comTela.respondendo);
+});
+
+test('as respostas que esperavam saem com o canal que cai', () => {
+  const r = rodar(colegaComLista(), cliqueEm('aceitar', MARIA.id), canalFechou(1006));
+  assert.deepEqual(r.estado.respondendo, []);
+});
+
+test('o pedido que chega é dito', () => {
+  const e = passo(colegaNaReuniao(), lista([EU], [])).estado;
+  let r = passo(e, lista([EU], [MARIA]));
+  assert.deepEqual(r.efeitos, [dizer('Maria Lima quer entrar')]);
+  // O mesmo pedido não é dito de novo; o próximo que chega, é.
+  r = passo(r.estado, lista([EU, PEDRO], [MARIA]));
+  assert.deepEqual(r.efeitos, []);
+  r = passo(r.estado, lista([EU, PEDRO], [MARIA, BIA]));
+  assert.deepEqual(r.efeitos, [dizer('Bia Ramos quer entrar')]);
+});
+
+// A região que o leitor de tela ouve guarda um texto só: o que um passo diz sai num dizer, os textos na ordem.
+test('o que um passo diz sai junto', () => {
+  const e = passo(colegaNaReuniao(), lista([EU], [])).estado;
+  // Dois pedidos na mesma lista.
+  assert.deepEqual(passo(e, lista([EU], [MARIA, BIA])).efeitos, [
+    dizer('Maria Lima quer entrar. Bia Ramos quer entrar'),
+  ]);
+  // O resultado de uma resposta vem no feito, num passo à parte da lista com o pedido novo.
+  const ROBERTO = { id: 'a000000000000003', nome: 'Roberto Alves' };
+  const r = rodar(colegaComLista(), cliqueEm('aceitar', MARIA.id), lista([EU, PEDRO, MARIA_NA_REUNIAO], [BIA, ROBERTO]));
+  assert.deepEqual(r.efeitos, [dizer('Roberto Alves quer entrar')]);
+  assert.deepEqual(passo(r.estado, feito('aceitar', MARIA.id)).efeitos, [dizer('O pedido de Maria Lima foi aceito')]);
+});
+
+test('quem é de fora ignora o que é do colega', () => {
+  const e = naReuniao();
+  semMudar(e, lista([EU], [MARIA]));
+  semMudar(e, recusa('aceitar', 'cheia'));
+  semMudar(e, recusa('tirar', 'servidorVideo'));
+  for (const botao of ['participantes', 'fecharParticipantes', 'verPedidos', 'naoTirar', 'encerrar']) {
+    semMudar(e, clique(botao));
+  }
+  for (const botao of ['encerrarMesmo', 'naoEncerrar', 'entrar']) semMudar(e, clique(botao));
+  for (const botao of ['aceitar', 'recusar', 'tirar', 'tirarMesmo']) semMudar(e, cliqueEm(botao, MARIA.id));
+  // Na entrada de quem é de fora, o Entrar não faz nada.
+  semMudar(naEntrada(), clique('entrar'));
+});
+
+test('o Entrar de novo do colega', () => {
+  // A página de quem é de fora, com o canal fechado, faria o abrir sem corpo e o pedir novo.
+  const antes = rodar(colegaNaReuniao(), canalFechou(1006), clique('sair')).estado;
+  assert.equal(antes.canal, 'fechado');
+  let r = passo(antes, clique('entrarDeNovo'));
+  assert.equal(r.estado.tela, 'entrando');
+  assert.equal(r.estado.aceito, false);
+  assert.deepEqual(r.efeitos, [PEDIR_MIDIA, abrirDoColega(3), FOCAR]);
+  r = rodar(r.estado, abriu(3), CANAL_ABRIU);
+  assert.deepEqual(r.efeitos, [ENTRAR]);
+  r = passo(r.estado, mensagem({ ...ACEITO_COM_CHAVE, senha: 'senha-2' }));
+  assert.equal(r.estado.aceito, true);
+  // O colega que sai antes do aceito larga o canal do entrar, e o Entrar de novo abre outro.
+  r = passo(colegaEntrando(), clique('sair'));
+  assert.equal(r.estado.aviso, 'saiu');
+  assert.equal(r.estado.canal, 'fechado');
+  assert.deepEqual(r.efeitos, [FECHAR_CANAL, PARAR_MIDIA, FOCAR]);
+  r = passo(r.estado, clique('entrarDeNovo'));
+  assert.deepEqual(r.efeitos, [PEDIR_MIDIA, abrirDoColega(3), FOCAR]);
+});
+
+test('o estado nunca muda no lugar', () => {
+  // O passo congela o estado antes de cada evento: um evento que o mudasse no lugar daria erro.
+  const r = rodar(
+    inicial(),
+    COMECAR_COM_PASSE,
+    abriuColega(1, COLEGA),
+    midia('ligado', 'ligado'),
+    clique('entrar'),
+    abriuColega(2),
+    CANAL_ABRIU,
+    mensagem(ACEITO_COM_CHAVE),
+    ligacao('principal', 'confirmada'),
+    lista([EU, PEDRO], [MARIA, BIA]),
+    clique('chat'),
+    clique('participantes'),
+    clique('verPedidos'),
+    cliqueEm('aceitar', MARIA.id),
+    recusa('aceitar', 'cheia'),
+    cliqueEm('recusar', BIA.id),
+    lista([EU, PEDRO], [MARIA]),
+    cliqueEm('tirar', PEDRO.id),
+    clique('naoTirar'),
+    cliqueEm('tirar', PEDRO.id),
+    cliqueEm('tirarMesmo', PEDRO.id),
+    recusa('tirar', 'servidorVideo'),
+    lista([EU], [MARIA]),
+    clique('fecharParticipantes'),
+    clique('encerrar'),
+    clique('naoEncerrar'),
+    clique('encerrar'),
+    clique('encerrarMesmo'),
+    tempo('avisoCurto:1'),
+    mensagem({ tipo: 'encerrada' }),
+  );
+  assert.equal(r.estado.aviso, 'encerrada');
+  rodar(inicial(), COMECAR_COM_PASSE, passeRecusado(1), abriu(2));
+  rodar(colegaNaEntrada(), clique('entrar'), passeRecusado(2));
+});
+
+test('o link que não vale tira o passe do estado', () => {
+  // O 404 do primeiro abrir é o fim: o passe que ele levava não fica para nada.
+  const r = rodar(inicial(), COMECAR_COM_PASSE, abrirFalhou(1, 404));
+  assert.equal(r.estado.aviso, 'linkInvalido');
+  assert.equal(r.estado.passe, null);
+  assert.ok(!JSON.stringify(r.estado).includes(PASSE));
+});
+
+// ---- A tela "o app ou o navegador" ----
+
+// A página no Windows, sem o passe; a reunião na hora e a de teste.
+const COMECAR_NO_WINDOWS = { tipo: 'comecar', passe: null, windows: true };
+const NA_HORA = { tipo: 'naHora', assunto: 'Conversa rápida', inicio: null };
+const DE_TESTE = { tipo: 'teste', assunto: null, inicio: null };
+const abriuA = (abertura, reuniao) => ({ ...abriu(abertura), reuniao });
+const NOME = { tipo: 'nome', valor: 'Maria Lima' };
+
+test('a escolha no Windows', () => {
+  for (const reuniao of [REUNIAO, NA_HORA]) {
+    const r = rodar(inicial(), COMECAR_NO_WINDOWS, abriuA(1, reuniao));
+    assert.equal(r.estado.tela, 'escolha');
+    assert.deepEqual(r.estado.reuniao, reuniao);
+    // A mídia não é pedida: só a entrada a pede.
+    assert.equal(r.estado.esperandoMidia, false);
+    assert.deepEqual(r.efeitos, [FOCAR]);
+    assert.equal(r.estado.semColega, false);
+  }
+  // O passe que não vale, no Windows: a escolha, com a faixa do colega que não foi reconhecido.
+  const r = rodar(inicial(), { ...COMECAR_NO_WINDOWS, passe: PASSE }, passeRecusado(1), abriu(2));
+  assert.equal(r.estado.tela, 'escolha');
+  assert.equal(r.estado.semColega, true);
+  assert.equal(r.estado.colega, null);
+  assert.deepEqual(r.efeitos, [FOCAR, dizer(FAIXA)]);
+  // Na escolha, o que é da entrada não faz nada.
+  for (const evento of [NOME, clique('pedir'), clique('entrar'), clique('tentarMidia')]) semMudar(r.estado, evento);
+});
+
+test('sem escolha', () => {
+  // Na reunião de teste, mesmo no Windows.
+  let r = rodar(inicial(), COMECAR_NO_WINDOWS, abriuA(1, DE_TESTE));
+  assert.equal(r.estado.tela, 'entrada');
+  assert.deepEqual(r.efeitos, [PEDIR_MIDIA, FOCAR]);
+  // Fora do Windows: o windows falso, ausente, ou que não é o true.
+  const foraDoWindows = [COMECAR, { tipo: 'comecar', passe: null, windows: false }, { tipo: 'comecar', windows: 'sim' }];
+  for (const comecar of foraDoWindows) {
+    r = rodar(inicial(), comecar, abriu(1));
+    assert.equal(r.estado.tela, 'entrada', JSON.stringify(comecar));
+    assert.deepEqual(r.efeitos, [PEDIR_MIDIA, FOCAR]);
+  }
+  // Com o colega reconhecido, no Windows: a entrada dele.
+  r = rodar(inicial(), { ...COMECAR_NO_WINDOWS, passe: PASSE }, abriuColega(1, COLEGA));
+  assert.equal(r.estado.tela, 'entrada');
+  assert.deepEqual(r.estado.colega, { nome: 'Júlia Martins', valeAte: VALE_ATE });
+  assert.deepEqual(r.efeitos, [PEDIR_MIDIA, FOCAR]);
+});
+
+test('Entrar pelo navegador', () => {
+  const naEscolha = rodar(inicial(), COMECAR_NO_WINDOWS, abriu(1)).estado;
+  // A entrada de quem é de fora, e a mídia é pedida só aqui.
+  let r = passo(naEscolha, clique('peloNavegador'));
+  assert.equal(r.estado.tela, 'entrada');
+  assert.equal(r.estado.colega, null);
+  assert.equal(r.estado.esperandoMidia, true);
+  assert.equal(r.estado.peloNavegador, true);
+  assert.deepEqual(r.efeitos, [PEDIR_MIDIA, FOCAR]);
+  // O nome e o Pedir para entrar de hoje: o abrir sem corpo, e o pedir.
+  r = rodar(r.estado, midia('ligado', 'ligado'), NOME, clique('pedir'));
+  assert.deepEqual(r.efeitos, [abrir(2), FOCAR]);
+  r = rodar(r.estado, abriu(2), CANAL_ABRIU);
+  assert.deepEqual(r.efeitos, [PEDIR]);
+  // A faixa do passe que não valeu fica na entrada.
+  r = rodar(inicial(), { ...COMECAR_NO_WINDOWS, passe: PASSE }, passeRecusado(1), abriu(2), clique('peloNavegador'));
+  assert.equal(r.estado.tela, 'entrada');
+  assert.equal(r.estado.semColega, true);
+  // Fora da escolha, o clique não faz nada.
+  semMudar(naEntrada(), clique('peloNavegador'));
+  semMudar(passo(inicial(), COMECAR_NO_WINDOWS).estado, clique('peloNavegador'));
+  semMudar(naReuniao(), clique('peloNavegador'));
+});
+
+test('os avisos passam na frente', () => {
+  for (const [falha, aviso] of [
+    [abrirFalhou(1, 404), 'linkInvalido'],
+    [abrirFalhou(1, 0), 'semServidor'],
+    [abrirFalhou(1, 429, 5), 'tentativas'],
+  ]) {
+    const r = rodar(inicial(), COMECAR_NO_WINDOWS, falha);
+    assert.equal(r.estado.tela, 'aviso');
+    assert.equal(r.estado.aviso, aviso);
+  }
+  // O Tentar de novo volta a carregar, e a escolha só vem com o abriu.
+  let r = rodar(inicial(), COMECAR_NO_WINDOWS, abrirFalhou(1, 0), clique('tentarDeNovo'));
+  assert.equal(r.estado.tela, 'carregando');
+  assert.deepEqual(r.efeitos, [abrir(2), FOCAR]);
+  r = passo(r.estado, abriu(2));
+  assert.equal(r.estado.tela, 'escolha');
+  assert.deepEqual(r.efeitos, [FOCAR]);
+});
+
+test('a escolha não volta', () => {
+  const pelaEscolha = rodar(
+    inicial(),
+    COMECAR_NO_WINDOWS,
+    abriu(1),
+    clique('peloNavegador'),
+    midia('ligado', 'ligado'),
+    NOME,
+  ).estado;
+  // O Tentar de novo: o pedido que falhou abre de novo, e segue na espera.
+  let r = rodar(pelaEscolha, clique('pedir'), abrirFalhou(2, 0), clique('tentarDeNovo'), abriu(3));
+  assert.equal(r.estado.tela, 'pedindo');
+  assert.equal(r.estado.canal, 'abrindo');
+  // A volta: na reunião, o canal cai e volta por trás com o abrir do voltar.
+  r = rodar(
+    pelaEscolha,
+    clique('pedir'),
+    abriu(2),
+    CANAL_ABRIU,
+    mensagem(ACEITO_COM_CHAVE),
+    ligacao('principal', 'confirmada'),
+    canalFechou(1006),
+    tempo('religar:1'),
+    abriu(3),
+  );
+  assert.equal(r.estado.tela, 'reuniao');
+  assert.deepEqual(r.efeitos, [abrirCanal(3)]);
+  // E um abriu do carregar, na mesma página, vai direto à entrada.
+  r = passo({ ...pelaEscolha, tela: 'carregando', abertura: 4 }, abriu(4));
+  assert.equal(r.estado.tela, 'entrada');
+  assert.deepEqual(r.efeitos, [PEDIR_MIDIA, FOCAR]);
+});
+
+const SEM_CUIDAR =
+  'Você deixou de cuidar desta reunião. Para aceitar pedidos ou encerrar, saia e abra a reunião de novo pelo app.';
+// O colega na reunião, com a partida do servidor no estado e a lista: no navegador e dentro do app.
+const colegaComPartida = () =>
+  rodar(inicial(), COMECAR_COM_PASSE, comPartida(abriuColega(1, COLEGA)), midia('ligado', 'ligado'), clique('entrar'),
+    comPartida(abriuColega(2)), CANAL_ABRIU, mensagem(ACEITO_COM_CHAVE), ligacao('principal', 'confirmada'),
+    lista([EU, PEDRO], [MARIA, BIA])).estado;
+const noAppComPartida = () =>
+  rodar(inicial(), COMECAR_NO_APP, passeDoApp(), comPartida(abriuColega(1, COLEGA)), midia('ligado', 'ligado'),
+    clique('entrar'), comPartida(abriuColega(2)), CANAL_ABRIU, mensagem(ACEITO_COM_CHAVE),
+    ligacao('principal', 'confirmada'), lista([EU, PEDRO], [MARIA, BIA])).estado;
+const deForaComPartida = () =>
+  rodar(inicial(), COMECAR, comPartida(abriu(1)), midia('ligado', 'ligado'), { tipo: 'nome', valor: 'Maria Lima' },
+    clique('pedir'), comPartida(abriu(2)), CANAL_ABRIU, mensagem({ tipo: 'aguardando' }), mensagem(ACEITO_COM_CHAVE),
+    ligacao('principal', 'confirmada')).estado;
+// O canal caiu, o religar abriu de novo, e o abrir respondeu com outra partida: o chat reiniciou.
+const REINICIOU = [canalFechou(1006), tempo('religar:1'), comPartida(abriu(3), 'partida-2')];
+
+test('o chat reiniciou com o colega na reunião, no navegador: ele deixa de cuidar', () => {
+  const r = rodar(colegaComPartida(), ...REINICIOU);
+  // O voltar não sai e o canal não abre: o chat não conhece mais a pessoa.
+  assert.deepEqual(r.efeitos, [dizer(SEM_CUIDAR)]);
+  assert.equal(r.estado.semCuidar, true);
+  assert.equal(r.estado.tela, 'reuniao');
+  assert.equal(r.estado.principal, 'noAr');
+  assert.equal(r.estado.canal, 'fechado');
+  assert.equal(r.estado.religando, 0);
+  assert.equal(r.estado.chave, null);
+  assert.equal(r.estado.partida, 'partida-2');
+  assert.deepEqual(r.estado.lista, { participantes: [], pedidos: [] });
+  assert.deepEqual(r.estado.respondendo, []);
+  assert.equal(r.estado.palco, null);
+  // Nada mais tenta voltar, e o bilhete daquele abrir não é usado.
+  semMudar(r.estado, CANAL_ABRIU);
+  semMudar(r.estado, tempo('prazo:1'));
+  semMudar(r.estado, tempo('religar:1'));
+});
+
+test('o abrir do voltar com a mesma partida, ou sem partida, segue como hoje', () => {
+  const mesma = rodar(colegaComPartida(), canalFechou(1006), tempo('religar:1'), comPartida(abriu(3)));
+  assert.deepEqual(mesma.efeitos, [abrirCanal(3)]);
+  assert.equal(mesma.estado.semCuidar, false);
+  // A resposta sem a partida, e o estado sem ela (um servidor de antes dela).
+  const semNaResposta = rodar(colegaComPartida(), canalFechou(1006), tempo('religar:1'), abriu(3));
+  assert.deepEqual(semNaResposta.efeitos, [abrirCanal(3)]);
+  assert.deepEqual(rodar(colegaComLista(), ...REINICIOU).efeitos, [abrirCanal(3)]);
+});
+
+test('o chat reiniciou com quem é de fora na reunião: segue como hoje, sem o voltar e sem aviso', () => {
+  const r = rodar(deForaComPartida(), ...REINICIOU);
+  assert.deepEqual(r.efeitos, []);
+  assert.equal(r.estado.semCuidar, false);
+  assert.equal(r.estado.religando, 0);
+  assert.equal(r.estado.chave, null);
+  assert.equal(r.estado.principal, 'noAr');
+  semMudar(r.estado, CANAL_ABRIU);
+});
+
+test('o chat reiniciou e a ligação também caiu: é o saiu, sem o voltar', () => {
+  for (const partida of [colegaComPartida, noAppComPartida, deForaComPartida]) {
+    const caiu = [canalFechou(1006), ligacao('principal', 'semConexao'), tempo('reconectar:2')];
+    const r = rodar(partida(), ...caiu, comPartida(abriu(3), 'partida-2'));
+    assert.equal(r.estado.aviso, 'saiu');
+    assert.equal(r.estado.queda, true);
+    assert.deepEqual(r.efeitos.filter((x) => x.tipo === 'mandar' || x.tipo === 'abrirCanal'), []);
+  }
+});
+
+test('a chave recusada, no religar do colega, é o deixou de cuidar', () => {
+  const voltando = [canalFechou(1006), tempo('religar:1'), abriu(3), CANAL_ABRIU];
+  const r = rodar(colegaComLista(), ...voltando, RECUSADA_NO_RELIGAR);
+  assert.deepEqual(r.efeitos, [FECHAR_CANAL, dizer(SEM_CUIDAR)]);
+  assert.equal(r.estado.semCuidar, true);
+  assert.deepEqual(r.estado.lista, { participantes: [], pedidos: [] });
+  // Quem é de fora segue como hoje.
+  const fora = rodar(naReuniaoComChave(), ...voltando, RECUSADA_NO_RELIGAR);
+  assert.deepEqual(fora.efeitos, [FECHAR_CANAL]);
+  assert.equal(fora.estado.semCuidar, false);
+});
+
+const LINK_VENCIDO =
+  'O link desta reunião deixou de valer. Você continua na reunião, mas não pode mais aceitar pedidos nem encerrar. ' +
+  'Se sair, não consegue voltar.';
+
+test('o link que deixou de valer, no religar do colega, mostra o aviso do link', () => {
+  const voltando = [canalFechou(1006), tempo('religar:1'), abriu(3), CANAL_ABRIU];
+  // A resposta linkInvalido do voltar.
+  const r = rodar(colegaComLista(), ...voltando, mensagem({ tipo: 'linkInvalido' }));
+  assert.deepEqual(r.efeitos, [FECHAR_CANAL, dizer(LINK_VENCIDO)]);
+  assert.equal(r.estado.semCuidar, true);
+  assert.equal(r.estado.linkVenceu, true);
+  assert.deepEqual(r.estado.lista, { participantes: [], pedidos: [] });
+  // O 404 do abrir do voltar é o mesmo link que deixou de valer.
+  const semLink = rodar(colegaComLista(), canalFechou(1006), tempo('religar:1'), abrirFalhou(3, 404));
+  assert.deepEqual(semLink.efeitos, [dizer(LINK_VENCIDO)]);
+  assert.equal(semLink.estado.linkVenceu, true);
+  // Dentro do app é igual: a página não tenta a entrada de novo.
+  const noApp = rodar(noAppComPartida(), canalFechou(1006), tempo('religar:1'), abrirFalhou(3, 404));
+  assert.deepEqual(noApp.efeitos, [dizer(LINK_VENCIDO)]);
+  assert.equal(noApp.estado.linkVenceu, true);
+  assert.equal(noApp.estado.reentrando, null);
+  // Quem é de fora segue como hoje.
+  const fora = rodar(naReuniaoComChave(), ...voltando, mensagem({ tipo: 'linkInvalido' }));
+  assert.deepEqual(fora.efeitos, [FECHAR_CANAL]);
+  assert.equal(fora.estado.semCuidar, false);
+  assert.equal(fora.estado.linkVenceu, false);
+});
+
+test('os outros motivos continuam com o aviso de sempre', () => {
+  const voltando = [canalFechou(1006), tempo('religar:1'), abriu(3), CANAL_ABRIU];
+  const recusada = rodar(colegaComLista(), ...voltando, RECUSADA_NO_RELIGAR);
+  assert.deepEqual(recusada.efeitos, [FECHAR_CANAL, dizer(SEM_CUIDAR)]);
+  assert.equal(recusada.estado.linkVenceu, false);
+  const reiniciou = rodar(colegaComPartida(), ...REINICIOU);
+  assert.deepEqual(reiniciou.efeitos, [dizer(SEM_CUIDAR)]);
+  assert.equal(reiniciou.estado.linkVenceu, false);
+});
+
+// O link que deixou de valer no religar guarda a chave: a ligação que cai depois volta com ela.
+const LINK_DO_RELIGAR = [
+  canalFechou(1006),
+  tempo('religar:1'),
+  abriu(3),
+  CANAL_ABRIU,
+  mensagem({ tipo: 'linkInvalido' }),
+];
+const VOLTA_DA_LIGACAO = [SEM_CONEXAO, tempo('reconectar:2'), abriu(4), CANAL_ABRIU, voltou(VOLTA_2)];
+
+test('o deixou de cuidar acaba com o voltou: o canal é de novo o da pessoa', () => {
+  const sem = rodar(colegaComLista(), ...LINK_DO_RELIGAR).estado;
+  assert.equal(sem.semCuidar, true);
+  const r = rodar(sem, ...VOLTA_DA_LIGACAO);
+  assert.deepEqual(r.efeitos, [SENHA, camera(true)]);
+  assert.equal(r.estado.semCuidar, false);
+  assert.equal(r.estado.canal, 'aberto');
+});
+
+test('o aviso do link acaba onde o deixou de cuidar acaba', () => {
+  const sem = rodar(colegaComLista(), ...LINK_DO_RELIGAR).estado;
+  assert.equal(sem.linkVenceu, true);
+  // O voltou da volta das duas.
+  assert.equal(rodar(sem, ...VOLTA_DA_LIGACAO).estado.linkVenceu, false);
+  // A saída da reunião.
+  assert.equal(passo(sem, clique('sair')).estado.linkVenceu, false);
+  // A ligação que cai: a volta das duas sai com a chave guardada, e o 404 do abrir dela é o fim.
+  const fim = rodar(sem, SEM_CONEXAO, tempo('reconectar:2'), abrirFalhou(4, 404)).estado;
+  assert.equal(fim.aviso, 'linkInvalido');
+  assert.equal(fim.semCuidar, false);
+  assert.equal(fim.linkVenceu, false);
+});
+
+test('o aviso do link não volta a ser o de sempre', () => {
+  // Um deixarDeCuidar por outro motivo, com o do link já em vigor: o estado montado à mão, porque nenhuma sequência
+  // de hoje chega aqui (o canal de quem deixou de cuidar não volta).
+  const sem = rodar(colegaComLista(), ...LINK_DO_RELIGAR).estado;
+  const r = passo({ ...sem, reentrando: 'entrando', canal: 'aberto' }, canalFechou(1006));
+  assert.equal(r.estado.semCuidar, true);
+  assert.equal(r.estado.linkVenceu, true);
+  assert.deepEqual(r.efeitos.filter((x) => x.tipo === 'dizer'), [dizer(LINK_VENCIDO)]);
+});
+
+test('dentro do app, o deixou de cuidar acaba também na entrada de novo', () => {
+  const r = rodar(
+    noAppComPartida(),
+    ...LINK_DO_RELIGAR,
+    ...VOLTA_DA_LIGACAO,
+    mensagem({ tipo: 'senha', senha: 'senha-2' }),
+    ligacao('principal', 'confirmada'),
+    canalFechou(1006),
+    tempo('religar:3'),
+    comPartida(abriu(5), 'partida-2'),
+  );
+  assert.equal(r.estado.reentrando, 'passe');
+  assert.equal(r.estado.semCuidar, false);
+  assert.equal(r.efeitos.some((x) => x.tipo === 'dizer'), false);
+});
+
+test('o deixou de cuidar acaba com a saída da reunião', () => {
+  const sem = rodar(colegaComPartida(), ...REINICIOU).estado;
+  // Sem a lista não há o que responder, e o Encerrar para todos não abre a pergunta.
+  semMudar(sem, cliqueEm('encerrar'));
+  assert.equal(passo(sem, clique('sair')).estado.semCuidar, false);
+  // A ligação que cai depois é o saiu: sem o canal e sem a chave, não há como voltar.
+  const caiu = passo(sem, ligacao('principal', 'semConexao')).estado;
+  assert.equal(caiu.aviso, 'saiu');
+  assert.equal(caiu.semCuidar, false);
+});
+
+test('o chat reiniciou com o colega na reunião, dentro do app: a página entra de novo sozinha', () => {
+  const OUTRO_PASSE = 'q'.repeat(43);
+  const OUTRA_CHAVE = 'd'.repeat(43);
+  const ACEITO_2 = { ...ACEITO, participante: 'participante-2', senha: 'senha-2', volta: VOLTA_2 };
+  let estado = seguir(
+    noAppComPartida(),
+    [
+      [canalFechou(1006), [esperar(2000, 'religar:1')]],
+      [tempo('religar:1'), [abrir(3), prazo(1)]],
+      // Outra partida: o voltar não sai, e a página pede outro passe ao app. A ligação de antes segue no ar.
+      [comPartida(abriu(3), 'partida-2'), [PRONTA, prazoDoPasse(2)]],
+      [passeDoApp(OUTRO_PASSE), [abrirCom(4, { passe: OUTRO_PASSE }), prazo(2)]],
+      [comPartida(abriuColega(4, { ...COLEGA, chave: OUTRA_CHAVE }), 'partida-2'), [abrirCanal(4)]],
+      [CANAL_ABRIU, [ENTRAR]],
+    ],
+    (e) => {
+      assert.equal(e.tela, 'reuniao');
+      assert.equal(e.principal, 'noAr');
+      assert.equal(e.semCuidar, false);
+    },
+  );
+  assert.equal(estado.reentrando, 'entrando');
+  assert.equal(estado.chaveDoColega, OUTRA_CHAVE);
+  assert.equal(estado.partida, 'partida-2');
+  assert.deepEqual(estado.lista, { participantes: [], pedidos: [] });
+  // O aceito do canal novo: as duas ligações de antes descem, e a volta de hoje sobe a nova, com uma senha nova.
+  let r = passo(estado, mensagem(ACEITO_2));
+  assert.deepEqual(r.efeitos, [...DESLIGAR_AS_DUAS, esperar(2000, 'reconectar:3'), camera(true)]);
+  assert.equal(r.estado.reentrando, null);
+  assert.equal(r.estado.reconectando, 1);
+  assert.equal(r.estado.canal, 'aberto');
+  assert.deepEqual(r.estado.chave, { participante: 'participante-2', volta: VOLTA_2 });
+  estado = seguir(r.estado, [
+    [tempo('reconectar:3'), [SENHA, prazo(3)]],
+    [mensagem({ tipo: 'senha', senha: 'senha-3' }), [ligar('principal', 'senha-3')]],
+  ]);
+  r = passo(estado, ligacao('principal', 'confirmada'));
+  assert.equal(r.estado.tela, 'reuniao');
+  assert.equal(r.estado.principal, 'noAr');
+  assert.equal(r.estado.reconectando, 0);
+  // O microfone e a câmera ficam como estavam, e a lista nova chega pelo canal novo.
+  assert.equal(r.estado.mic, 'ligado');
+  assert.equal(r.estado.cam, 'ligado');
+  assert.deepEqual(passo(r.estado, lista([EU], [])).estado.lista, { participantes: [EU], pedidos: [] });
+});
+
+test('a volta sozinha que não dá certo é o deixou de cuidar, com a ligação de antes no ar', () => {
+  const pedindo = rodar(noAppComPartida(), ...REINICIOU).estado;
+  const abrindo = passo(pedindo, passeDoApp('q'.repeat(43))).estado;
+  const entrando = rodar(abrindo, comPartida(abriuColega(4, COLEGA), 'partida-2'), CANAL_ABRIU).estado;
+  const falhas = [
+    [pedindo, tempo('passe:2'), []], // o app não mandou o passe
+    [abrindo, abrirFalhou(4, 0), []], // a rede
+    [abrindo, abrirFalhou(4, 429, 30), []],
+    [abrindo, abrirFalhou(4, 404), []], // o link deixou de valer: quem está na reunião continua nela
+    [abrindo, tempo('prazo:2'), []],
+    [abrindo, comPartida(abriu(4), 'partida-2'), []], // o abrir que não reconheceu o colega
+    [entrando, mensagem({ tipo: 'cheia' }), [FECHAR_CANAL]],
+    [entrando, mensagem({ tipo: 'semServidor' }), [FECHAR_CANAL]],
+    [entrando, mensagem({ tipo: 'linkInvalido' }), [FECHAR_CANAL]],
+    [entrando, mensagem({ tipo: 'erro', erro: 'invalido' }), [FECHAR_CANAL]],
+    [entrando, canalFechou(1006), []],
+    [entrando, tempo('prazo:2'), [FECHAR_CANAL]],
+  ];
+  for (const [antes, evento, antesDoAviso] of falhas) {
+    const r = passo(antes, evento);
+    assert.deepEqual(r.efeitos, [...antesDoAviso, dizer(SEM_CUIDAR)], JSON.stringify(evento));
+    assert.equal(r.estado.semCuidar, true);
+    assert.equal(r.estado.reentrando, null);
+    assert.equal(r.estado.principal, 'noAr');
+    assert.equal(r.estado.canal, 'fechado');
+    assert.equal(r.estado.esperandoPasse, false);
+    assert.equal(r.estado.passe, null);
+  }
+});
+
+test('na volta sozinha, o primeiro passe que não vale pede outro, e o segundo é o deixou de cuidar', () => {
+  const abrindo = rodar(noAppComPartida(), ...REINICIOU, passeDoApp('q'.repeat(43))).estado;
+  let r = passo(abrindo, passeRecusado(4));
+  assert.deepEqual(r.efeitos, [PRONTA, prazoDoPasse(3)]);
+  assert.equal(r.estado.reentrando, 'passe');
+  r = rodar(r.estado, passeDoApp('r'.repeat(43)), passeRecusado(5));
+  assert.deepEqual(r.efeitos, [dizer(SEM_CUIDAR)]);
+  assert.equal(r.estado.semCuidar, true);
+});
+
+test('a chave recusada sem o chat ter reiniciado nunca entra de novo sozinha', () => {
+  // A mesma partida: um colega tirou a pessoa, ou o servidor a esqueceu por outro motivo. Dentro do app, nada de
+  // pronta.
+  const voltando = [canalFechou(1006), tempo('religar:1'), comPartida(abriu(3)), CANAL_ABRIU];
+  const r = rodar(noAppComPartida(), ...voltando, RECUSADA_NO_RELIGAR);
+  assert.deepEqual(doAppNos(r.efeitos), []);
+  assert.equal(r.estado.reentrando, null);
+  assert.equal(r.estado.semCuidar, true);
+});
+
+test('quem sai no meio da volta sozinha não vira de fora quando o prazo do passe vence', () => {
+  const pedindo = rodar(noAppComPartida(), ...REINICIOU).estado;
+  const fora = passo(pedindo, clique('sair')).estado;
+  assert.equal(fora.reentrando, null);
+  assert.equal(fora.esperandoPasse, false);
+  semMudar(fora, tempo('passe:2'));
+  assert.notEqual(fora.colega, null);
+});
+
+// ---- A conversa com o app ----
+
+// A página dentro do iframe do app (o comecar com o noApp): o passe chega por mensagem, com os nomes dos aparelhos das
+// Configurações do app.
+const COMECAR_NO_APP = { tipo: 'comecar', passe: null, windows: false, noApp: true };
+const doApp = (m) => ({ tipo: 'app', m: { starsonic: 1, ...m } });
+const PASSE_2 = 'q'.repeat(43);
+const CHAVE_2 = 'd'.repeat(43);
+const APARELHOS = { microfone: 'Microfone USB', altoFalante: 'Fone Bluetooth', camera: 'Câmera HD' };
+const passeDoApp = (passe = PASSE, aparelhos = APARELHOS) => doApp({ tipo: 'passe', passe, aparelhos });
+const SAIR_DO_APP = doApp({ tipo: 'sair' });
+const avisarApp = (m) => ({ tipo: 'avisarApp', m });
+const PRONTA = avisarApp({ tipo: 'pronta' });
+const fim = (motivo) => avisarApp({ tipo: 'fim', motivo });
+const prazoDoPasse = (n) => esperar(15000, `passe:${n}`);
+const doAppNos = (efeitos) => efeitos.filter((x) => x.tipo === 'avisarApp');
+
+// Os estados de partida do colega no app. O abrir 1 é o do passe que o app mandou, e o 2, o do Entrar, com a chave.
+const noAppNaEntrada = () =>
+  rodar(inicial(), COMECAR_NO_APP, passeDoApp(), abriuColega(1, COLEGA), midia('ligado', 'ligado')).estado;
+const noAppEntrando = () => rodar(noAppNaEntrada(), clique('entrar'), abriuColega(2), CANAL_ABRIU).estado;
+const noAppNaReuniao = () =>
+  rodar(noAppEntrando(), mensagem(ACEITO_COM_CHAVE), ligacao('principal', 'confirmada')).estado;
+
+test('dentro do app, a página pede o passe', () => {
+  const r = passo(inicial(), COMECAR_NO_APP);
+  assert.equal(r.estado.tela, 'carregando');
+  assert.equal(r.estado.noApp, true);
+  assert.equal(r.estado.esperandoPasse, true);
+  // O pronta, e o prazo de 15 s: nenhum abrir antes do passe.
+  assert.deepEqual(r.efeitos, [PRONTA, prazoDoPasse(1)]);
+  // O passe do endereço não vale dentro do app: o passe é o da mensagem.
+  const s = passo(inicial(), { ...COMECAR_NO_APP, passe: PASSE });
+  assert.equal(s.estado.passe, null);
+  assert.deepEqual(s.efeitos, [PRONTA, prazoDoPasse(1)]);
+});
+
+test('o passe do app começa tudo', () => {
+  let r = rodar(inicial(), COMECAR_NO_APP, passeDoApp());
+  assert.equal(r.estado.passe, PASSE);
+  assert.equal(r.estado.esperandoPasse, false);
+  assert.deepEqual(r.estado.aparelhos, APARELHOS);
+  assert.deepEqual(r.efeitos, [abrirCom(1, { passe: PASSE })]);
+  r = passo(r.estado, abriuColega(1, COLEGA));
+  assert.equal(r.estado.tela, 'entrada');
+  assert.deepEqual(r.estado.colega, { nome: 'Júlia Martins', valeAte: VALE_ATE });
+  assert.equal(r.estado.chaveDoColega, CHAVE_DO_COLEGA);
+  assert.deepEqual(r.efeitos, [PEDIR_MIDIA, FOCAR]);
+  // O prazo do pronta que vence depois, e outro passe que chega sem um pronta, não mudam nada.
+  semMudar(r.estado, tempo('passe:1'));
+  semMudar(r.estado, passeDoApp(PASSE_2));
+  // Um nome que falta, ou vazio, é o padrão do sistema.
+  const s = rodar(inicial(), COMECAR_NO_APP, passeDoApp(PASSE, { microfone: 'Microfone USB', camera: '' }));
+  assert.deepEqual(s.estado.aparelhos, { microfone: 'Microfone USB', altoFalante: '', camera: '' });
+  // O maior nome que vale: 200 caracteres.
+  const longo = 'ã'.repeat(200);
+  const t = rodar(inicial(), COMECAR_NO_APP, passeDoApp(PASSE, { camera: longo }));
+  assert.equal(t.estado.aparelhos.camera, longo);
+});
+
+test('sem o passe em 15 s', () => {
+  let r = rodar(inicial(), COMECAR_NO_APP, tempo('passe:1'));
+  assert.equal(r.estado.tela, 'carregando');
+  assert.equal(r.estado.semColega, true);
+  assert.equal(r.estado.esperandoPasse, false);
+  assert.deepEqual(r.efeitos, [abrir(1)]);
+  r = passo(r.estado, abriu(1));
+  assert.equal(r.estado.tela, 'entrada');
+  assert.equal(r.estado.colega, null);
+  assert.deepEqual(r.efeitos, [PEDIR_MIDIA, FOCAR, dizer(FAIXA)]);
+  // O passe que chega depois fica de fora.
+  semMudar(r.estado, passeDoApp());
+  // O prazo de outro pronta também.
+  semMudar(passo(inicial(), COMECAR_NO_APP).estado, tempo('passe:2'));
+});
+
+test('o passe que não valeu, dentro do app', () => {
+  // O passe venceu antes de a página carregar: ela diz pronta de novo, uma vez.
+  let r = rodar(inicial(), COMECAR_NO_APP, passeDoApp(), passeRecusado(1));
+  assert.equal(r.estado.tela, 'carregando');
+  assert.equal(r.estado.semColega, false);
+  assert.equal(r.estado.passe, null);
+  assert.deepEqual(r.efeitos, [PRONTA, prazoDoPasse(2)]);
+  // O prazo do primeiro pronta não vale mais.
+  semMudar(r.estado, tempo('passe:1'));
+  r = passo(r.estado, passeDoApp(PASSE_2));
+  assert.deepEqual(r.efeitos, [abrirCom(2, { passe: PASSE_2 })]);
+  // O segundo passe que vale: o colega.
+  const ok = passo(r.estado, abriuColega(2, COLEGA));
+  assert.equal(ok.estado.tela, 'entrada');
+  assert.deepEqual(ok.estado.colega, { nome: 'Júlia Martins', valeAte: VALE_ATE });
+  // O segundo que também não vale: o abrir sem corpo, e a entrada de quem é de fora, com a faixa.
+  r = passo(r.estado, passeRecusado(2));
+  assert.equal(r.estado.semColega, true);
+  assert.equal(r.estado.passe, null);
+  assert.deepEqual(r.efeitos, [abrir(3)]);
+  r = passo(r.estado, abriu(3));
+  assert.equal(r.estado.tela, 'entrada');
+  assert.equal(r.estado.colega, null);
+  assert.deepEqual(r.efeitos, [PEDIR_MIDIA, FOCAR, dizer(FAIXA)]);
+  assert.ok(!JSON.stringify(r.estado).includes(PASSE_2));
+});
+
+test('o Entrar de novo com a chave vencida, dentro do app', () => {
+  // O chat reiniciou, e a chave do colega não vale mais: a página pede outro passe sozinha, na tela entrando.
+  let r = rodar(noAppNaEntrada(), clique('entrar'), passeRecusado(2));
+  assert.equal(r.estado.tela, 'entrando');
+  assert.equal(r.estado.semColega, false);
+  assert.equal(r.estado.chaveDoColega, null);
+  assert.deepEqual(r.efeitos, [PRONTA, prazoDoPasse(2)]);
+  r = passo(r.estado, passeDoApp(PASSE_2));
+  assert.deepEqual(r.efeitos, [abrirCom(3, { passe: PASSE_2 })]);
+  r = passo(r.estado, abriuColega(3, { ...COLEGA, chave: CHAVE_2 }));
+  assert.equal(r.estado.chaveDoColega, CHAVE_2);
+  assert.equal(r.estado.passe, null);
+  assert.deepEqual(r.efeitos, [abrirCanal(3)]);
+  // O canal de colega, e o entrar, sem outro clique.
+  r = passo(r.estado, CANAL_ABRIU);
+  assert.equal(r.estado.tela, 'entrando');
+  assert.deepEqual(r.efeitos, [ENTRAR]);
+  // A chave nova que deixa de valer depois pede outro passe de novo.
+  const outra = rodar(r.estado, mensagem({ tipo: 'cheia' }), canalFechou(1000), clique('tentarDeNovo'), passeRecusado(4));
+  assert.deepEqual(outra.efeitos, [PRONTA, prazoDoPasse(3)]);
+
+  // O Entrar de novo depois do Sair, com o canal caído: o mesmo caminho.
+  const deNovo = rodar(noAppNaReuniao(), canalFechou(1006), clique('sair'), clique('entrarDeNovo'));
+  assert.deepEqual(deNovo.efeitos, [PEDIR_MIDIA, abrirDoColega(3), FOCAR]);
+  const e = seguir(deNovo.estado, [
+    [passeRecusado(3), [PRONTA, prazoDoPasse(2)]],
+    [passeDoApp(PASSE_2), [abrirCom(4, { passe: PASSE_2 })]],
+    [abriuColega(4, { ...COLEGA, chave: CHAVE_2 }), [abrirCanal(4)]],
+    [CANAL_ABRIU, [ENTRAR]],
+  ]);
+  assert.equal(e.chaveDoColega, CHAVE_2);
+
+  // O passe novo que também não vale: a entrada de quem é de fora, com a faixa.
+  r = rodar(noAppNaEntrada(), clique('entrar'), passeRecusado(2), passeDoApp(PASSE_2), passeRecusado(3));
+  assert.equal(r.estado.tela, 'entrada');
+  assert.equal(r.estado.semColega, true);
+  assert.equal(r.estado.colega, null);
+  assert.deepEqual(r.efeitos, [FOCAR, dizer(FAIXA)]);
+  // O prazo que vence sem o passe novo, também.
+  r = rodar(noAppNaEntrada(), clique('entrar'), passeRecusado(2), tempo('passe:2'));
+  assert.equal(r.estado.tela, 'entrada');
+  assert.equal(r.estado.semColega, true);
+  assert.deepEqual(r.efeitos, [FOCAR, dizer(FAIXA)]);
+});
+
+test('o estado vai ao app quando muda', () => {
+  // Carregando, nada.
+  assert.equal(paraOApp(inicial()), null);
+  assert.equal(paraOApp(passo(inicial(), COMECAR_NO_APP).estado), null);
+  // A entrada, e o microfone que os outros ouvem.
+  const entrada = noAppNaEntrada();
+  assert.deepEqual(paraOApp(entrada), { fase: 'entrada', microfone: true });
+  assert.deepEqual(paraOApp(passo(entrada, clique('microfone')).estado), { fase: 'entrada', microfone: false });
+  // Os avisos de antes de entrar, e a tela entrando.
+  for (const e of [
+    rodar(noAppNaEntrada(), clique('entrar'), abrirFalhou(2, 0)).estado,
+    rodar(inicial(), COMECAR_NO_APP, passeDoApp(), abrirFalhou(1, 404)).estado,
+    noAppEntrando(),
+  ]) {
+    assert.deepEqual(paraOApp(e), { fase: 'entrada', microfone: true });
+  }
+  // A reunião, também com a conexão caída.
+  const reuniao = noAppNaReuniao();
+  assert.deepEqual(paraOApp(reuniao), { fase: 'naReuniao', microfone: true });
+  assert.deepEqual(paraOApp(passo(reuniao, clique('microfone')).estado), { fase: 'naReuniao', microfone: false });
+  assert.deepEqual(paraOApp(passo(reuniao, SEM_CONEXAO).estado), { fase: 'naReuniao', microfone: true });
+  // A queda: o "Você saiu da reunião" sem o Sair é o fora; o do Sair é a entrada.
+  const caiu = rodar(reuniao, ligacao('principal', 'terminou'), tempo('fimSemAviso')).estado;
+  assert.equal(caiu.aviso, 'saiu');
+  assert.deepEqual(paraOApp(caiu), { fase: 'fora', microfone: true });
+  const saiuPeloBotao = passo(reuniao, clique('sair')).estado;
+  assert.equal(saiuPeloBotao.aviso, 'saiu');
+  assert.deepEqual(paraOApp(saiuPeloBotao), { fase: 'entrada', microfone: true });
+  // O Entrar de novo depois da queda volta à entrada.
+  assert.deepEqual(paraOApp(passo(caiu, clique('entrarDeNovo')).estado), { fase: 'entrada', microfone: true });
+});
+
+test('o fim de cada jeito', () => {
+  const e = noAppNaReuniao();
+  let r = passo(e, clique('sair'));
+  assert.equal(r.estado.aviso, 'saiu');
+  assert.deepEqual(doAppNos(r.efeitos), [fim('saiu')]);
+  for (const [m, motivo] of [
+    [{ tipo: 'tirado' }, 'tirado'],
+    [{ tipo: 'encerrada' }, 'acabou'],
+    [{ tipo: 'linkInvalido' }, 'linkInvalido'],
+  ]) {
+    r = passo(e, mensagem(m));
+    assert.equal(r.estado.aviso, m.tipo);
+    assert.deepEqual(doAppNos(r.efeitos), [fim(motivo)], motivo);
+  }
+  // O linkInvalido de antes de entrar não é um fim.
+  r = rodar(inicial(), COMECAR_NO_APP, passeDoApp(), abrirFalhou(1, 404));
+  assert.equal(r.estado.aviso, 'linkInvalido');
+  assert.deepEqual(doAppNos(r.efeitos), []);
+  // A queda não é um fim: é o fora do estado.
+  r = rodar(e, ligacao('principal', 'terminou'), tempo('fimSemAviso'));
+  assert.equal(r.estado.aviso, 'saiu');
+  assert.deepEqual(doAppNos(efeitosDe(e, ligacao('principal', 'terminou'), tempo('fimSemAviso')).efeitos), []);
+  // Fora do app, nenhum fim.
+  assert.deepEqual(doAppNos(passo(naReuniao(), clique('sair')).efeitos), []);
+  assert.deepEqual(doAppNos(passo(naReuniao(), mensagem({ tipo: 'tirado' })).efeitos), []);
+});
+
+test('o sair do app', () => {
+  // Na reunião, o mesmo que o clique Sair, com o fim.
+  const e = noAppNaReuniao();
+  const r = passo(e, SAIR_DO_APP);
+  assert.deepEqual(r, passo(e, clique('sair')));
+  assert.equal(r.estado.aviso, 'saiu');
+  assert.deepEqual(doAppNos(r.efeitos), [fim('saiu')]);
+  // Entrando, também.
+  assert.deepEqual(passo(noAppEntrando(), SAIR_DO_APP), passo(noAppEntrando(), clique('sair')));
+  // Antes de entrar: a página fica, e o fim responde.
+  for (const antes of [noAppNaEntrada(), passo(inicial(), COMECAR_NO_APP).estado]) {
+    assert.deepEqual(passo(antes, SAIR_DO_APP), { estado: antes, efeitos: [fim('saiu')] });
+  }
+  // Na espera (quem é de fora, depois da faixa): o Desistir de hoje, e o fim.
+  const esperando = rodar(
+    inicial(),
+    COMECAR_NO_APP,
+    tempo('passe:1'),
+    abriu(1),
+    midia('ligado', 'ligado'),
+    NOME,
+    clique('pedir'),
+    abriu(2),
+    CANAL_ABRIU,
+  ).estado;
+  const s = passo(esperando, SAIR_DO_APP);
+  const desistiu = passo(esperando, clique('desistir'));
+  assert.deepEqual(s.estado, desistiu.estado);
+  assert.deepEqual(
+    s.efeitos.filter((x) => x.tipo !== 'avisarApp'),
+    desistiu.efeitos,
+  );
+  assert.deepEqual(doAppNos(s.efeitos), [fim('saiu')]);
+});
+
+test('os aparelhos trocados no meio', () => {
+  const OUTROS = { microfone: 'Headset Bluetooth', altoFalante: 'Headset Bluetooth', camera: 'Câmera do notebook' };
+  const trocar = doApp({ tipo: 'aparelhos', aparelhos: OUTROS });
+  const e = noAppNaReuniao();
+  // Na reunião: a troca do microfone e a da câmera de hoje, com os nomes novos.
+  let r = passo(e, trocar);
+  assert.deepEqual(r.estado.aparelhos, OUTROS);
+  assert.equal(r.estado.trocandoCamera, true);
+  assert.deepEqual(r.efeitos, [
+    { tipo: 'trocarMicrofone', ligado: true, nome: 'Headset Bluetooth' },
+    { tipo: 'trocarCamera', ligada: true, nome: 'Câmera do notebook' },
+  ]);
+  r = passo(r.estado, { tipo: 'cameraTrocada', ok: true });
+  assert.equal(r.estado.cam, 'ligado');
+  assert.equal(r.estado.trocandoCamera, false);
+  // O microfone desligado continua desligado; a câmera desligada só guarda o nome (o ligar dela usa o novo).
+  r = rodar(e, clique('microfone'), clique('camera'), { tipo: 'cameraTrocada', ok: true }, trocar);
+  assert.deepEqual(r.efeitos, [{ tipo: 'trocarMicrofone', ligado: false, nome: 'Headset Bluetooth' }]);
+  assert.deepEqual(r.estado.aparelhos, OUTROS);
+  // Só o alto-falante: nenhum efeito do cérebro (o desenho o acerta).
+  r = passo(e, doApp({ tipo: 'aparelhos', aparelhos: { ...APARELHOS, altoFalante: 'Caixa de som' } }));
+  assert.deepEqual(r.efeitos, []);
+  assert.equal(r.estado.aparelhos.altoFalante, 'Caixa de som');
+  // Os mesmos nomes não mudam nada.
+  semMudar(e, doApp({ tipo: 'aparelhos', aparelhos: APARELHOS }));
+  // Na entrada, a câmera e o microfone são pedidos de novo, com os nomes novos.
+  r = passo(noAppNaEntrada(), trocar);
+  assert.equal(r.estado.esperandoMidia, true);
+  assert.deepEqual(r.efeitos, [PEDIR_MIDIA]);
+});
+
+test('um campo que não vale', () => {
+  const esperando = passo(inicial(), COMECAR_NO_APP).estado;
+  // O passe que não é um texto de 43 caracteres base64url.
+  for (const passe of ['p'.repeat(42), 'p'.repeat(44), `${'p'.repeat(42)}=`, `${'p'.repeat(42)}+`, 43, null, [PASSE]]) {
+    semMudar(esperando, doApp({ tipo: 'passe', passe, aparelhos: APARELHOS }));
+  }
+  semMudar(esperando, doApp({ tipo: 'passe', aparelhos: APARELHOS }));
+  const e = noAppNaReuniao();
+  // Os aparelhos que não são um objeto, ou com um nome que não vale, leem como os padrões do sistema, que não são os
+  // nomes em uso: uma troca de verdade, com o microfone e a câmera ligados trocados para o padrão.
+  const padroes = { microfone: '', altoFalante: '', camera: '' };
+  const ruins = [undefined, null, 'Microfone USB', ['Microfone USB'], 7, { microfone: 7 }, { camera: 'x'.repeat(201) }];
+  for (const aparelhos of ruins) {
+    const r = passo(e, doApp({ tipo: 'aparelhos', aparelhos }));
+    assert.deepEqual(r.estado.aparelhos, padroes, JSON.stringify(aparelhos));
+    assert.deepEqual(
+      r.efeitos,
+      [{ tipo: 'trocarMicrofone', ligado: true, nome: '' }, { tipo: 'trocarCamera', ligada: true, nome: '' }],
+      JSON.stringify(aparelhos),
+    );
+    assert.equal(r.estado.trocandoCamera, true);
+  }
+  // Sem o m, ou um tipo que o cérebro não conhece.
+  semMudar(e, { tipo: 'app' });
+  semMudar(e, doApp({ tipo: 'abrir' }));
+});
+
+test('um nome de aparelho que não serve é o padrão do sistema, e o passe vale', () => {
+  const esperando = rodar(inicial(), COMECAR_NO_APP).estado;
+  const ruins = [undefined, null, 'texto', 7, [], { microfone: 7, altoFalante: 'x'.repeat(201), camera: 'Câmera HD' }];
+  for (const aparelhos of ruins) {
+    const r = passo(esperando, doApp({ tipo: 'passe', passe: PASSE, aparelhos }));
+    assert.deepEqual(r.efeitos, [abrirCom(1, { passe: PASSE })], JSON.stringify(aparelhos));
+  }
+  const r = passo(esperando, doApp({ tipo: 'passe', passe: PASSE, aparelhos: ruins.at(-1) }));
+  assert.deepEqual(r.estado.aparelhos, { microfone: '', altoFalante: '', camera: 'Câmera HD' });
+  // O passe continua recusado pelo que é dele: a forma.
+  semMudar(esperando, doApp({ tipo: 'passe', passe: 'curto', aparelhos: {} }));
+});
+
+test('a troca de aparelhos com um nome que não serve usa o padrão para ele', () => {
+  const r = passo(noAppNaEntrada(), doApp({ tipo: 'aparelhos', aparelhos: { ...APARELHOS, microfone: 7 } }));
+  assert.deepEqual(r.estado.aparelhos, { ...APARELHOS, microfone: '' });
+  assert.deepEqual(r.efeitos, [PEDIR_MIDIA]);
+});
+
+test('dentro do app não há escolha', () => {
+  // Também no Windows (o WebView2 do app diz que é o Windows): a entrada, pelo passe que faltou ou que não valeu.
+  for (const comecar of [COMECAR_NO_APP, { ...COMECAR_NO_APP, windows: true }]) {
+    let r = rodar(inicial(), comecar, tempo('passe:1'), abriu(1));
+    assert.equal(r.estado.tela, 'entrada');
+    r = rodar(inicial(), comecar, passeDoApp(), passeRecusado(1), passeDoApp(PASSE_2), passeRecusado(2), abriu(3));
+    assert.equal(r.estado.tela, 'entrada');
+    assert.equal(r.estado.semColega, true);
+    r = rodar(inicial(), comecar, passeDoApp(), abriuColega(1, COLEGA));
+    assert.equal(r.estado.tela, 'entrada');
+  }
+});
+
+test('fora do app, nada do app vale', () => {
+  const mensagens = [
+    { tipo: 'passe', passe: PASSE, aparelhos: APARELHOS },
+    { tipo: 'aparelhos', aparelhos: APARELHOS },
+    { tipo: 'sair' },
+    { tipo: 'pausar' },
+    { tipo: 'retomar' },
+    { tipo: 'bloqueio', ligado: true },
+  ];
+  const estados = [inicial(), passo(inicial(), COMECAR).estado, naEntrada(), naReuniao(), colegaNaReuniao()];
+  for (const e of estados) {
+    for (const m of mensagens) semMudar(e, doApp(m));
+    semMudar(e, tempo('passe:1'));
+  }
+});
+
+test('a faixa do colega não reconhecido é dita', () => {
+  // No navegador: o passe que não valeu leva à entrada de quem é de fora, e a faixa é dita quando aparece.
+  let r = rodar(inicial(), COMECAR_COM_PASSE, passeRecusado(1));
+  assert.ok(!r.efeitos.some((x) => x.tipo === 'dizer'));
+  r = passo(r.estado, abriu(2));
+  assert.deepEqual(r.efeitos, [PEDIR_MIDIA, FOCAR, dizer(FAIXA)]);
+  // Uma vez: o Desistir que volta à entrada não a diz de novo.
+  r = rodar(r.estado, midia('ligado', 'ligado'), NOME, clique('pedir'), abriu(3), CANAL_ABRIU, clique('desistir'));
+  assert.equal(r.estado.tela, 'entrada');
+  assert.ok(!r.efeitos.some((x) => x.tipo === 'dizer'));
+  // A chave que deixou de valer no Entrar.
+  r = rodar(colegaNaEntrada(), clique('entrar'), passeRecusado(2));
+  assert.deepEqual(r.efeitos, [FOCAR, dizer(FAIXA)]);
+  // No Windows, na escolha; e a entrada depois dela não a diz de novo.
+  r = rodar(inicial(), { ...COMECAR_NO_WINDOWS, passe: PASSE }, passeRecusado(1), abriu(2));
+  assert.deepEqual(r.efeitos, [FOCAR, dizer(FAIXA)]);
+  assert.deepEqual(passo(r.estado, clique('peloNavegador')).efeitos, [PEDIR_MIDIA, FOCAR]);
+});
+
+test('o sair do app com o passe pedido de novo', () => {
+  // A chave do colega não valeu no Entrar, e a página pediu outro passe ao app: o sair do app, nessa hora, acaba a
+  // espera do passe, e o prazo dela, depois, não leva à entrada de quem é de fora.
+  const pedindo = rodar(noAppNaEntrada(), clique('entrar'), passeRecusado(2)).estado;
+  assert.equal(pedindo.esperandoPasse, true);
+  const r = passo(pedindo, SAIR_DO_APP);
+  assert.equal(r.estado.aviso, 'saiu');
+  assert.equal(r.estado.esperandoPasse, false);
+  semMudar(r.estado, tempo('passe:2'));
+});
+
+// ---- A pausa (as seções 7.8 e 7.9 da spec) ----
+
+const PAUSAR = doApp({ tipo: 'pausar' });
+const RETOMAR = doApp({ tipo: 'retomar' });
+const bloqueio = (ligado) => doApp({ tipo: 'bloqueio', ligado });
+const pausa = (pausada, vez = 'v1') => mensagem({ tipo: 'pausa', pausada, vez });
+const calar = (calado) => ({ tipo: 'calar', calado });
+const trocarMicrofone = (ligado) => ({ tipo: 'trocarMicrofone', ligado });
+const trocarCamera = (ligada) => ({ tipo: 'trocarCamera', ligada });
+const CAMERA_TROCADA = { tipo: 'cameraTrocada', ok: true };
+const FRASE_DA_PAUSA = 'Você está numa ligação no Starsonic Phone. A reunião não ouve nem vê você.';
+
+// A tela compartilhada no ar, na reunião.
+const compartilhando = (e) =>
+  rodar(
+    e,
+    { tipo: 'telaCapturada', ok: true },
+    mensagem({ tipo: 'tela', senha: 'senha-da-tela' }),
+    ligacao('tela', 'confirmada'),
+  ).estado;
+// A página aceita, com a ligação principal subindo: no app e no navegador.
+const noAppAceito = () => passo(noAppEntrando(), mensagem(ACEITO_COM_CHAVE)).estado;
+const colegaAceito = () => passo(colegaEntrando(), mensagem(ACEITO_COM_CHAVE)).estado;
+
+test('a pausa desliga tudo', () => {
+  const e = compartilhando(noAppNaReuniao());
+  assert.equal(e.telaCompartilhada, 'noAr');
+  let r = passo(e, PAUSAR);
+  // Os caminhos de hoje do Microfone, da Câmera e do Parar de compartilhar; o aviso da câmera; e o som calado.
+  assert.deepEqual(r.efeitos, [
+    trocarMicrofone(false),
+    trocarCamera(false),
+    { tipo: 'desligar', qual: 'tela' },
+    camera(false),
+    calar(true),
+  ]);
+  assert.equal(r.estado.mic, 'desligado');
+  assert.equal(r.estado.cam, 'desligado');
+  assert.deepEqual(r.estado.pausa, { origem: 'app', vez: null, mic: 'ligado', cam: 'ligado' });
+  assert.equal(r.estado.tela, 'reuniao');
+  // O app sabe que os outros não ouvem a pessoa.
+  assert.deepEqual(paraOApp(r.estado), { fase: 'naReuniao', microfone: false });
+  // A ligação da tela desce, e a captura para.
+  r = passo(r.estado, ligacao('tela', 'terminou'));
+  assert.equal(r.estado.telaCompartilhada, 'nenhuma');
+  assert.deepEqual(r.efeitos, [PARAR_CAPTURA]);
+  // O pedido da tela que esperava a senha para já.
+  r = rodar(noAppNaReuniao(), { tipo: 'telaCapturada', ok: true }, PAUSAR);
+  assert.equal(r.estado.telaCompartilhada, 'nenhuma');
+  assert.ok(r.efeitos.some((x) => x.tipo === 'pararCaptura'));
+
+  // A câmera que ainda estava ligando (o clique de antes da pausa): ela apaga assim que a troca responder.
+  const ligando = rodar(noAppNaReuniao(), clique('camera'), CAMERA_TROCADA, clique('camera')).estado;
+  assert.equal(ligando.trocandoCamera, true);
+  r = passo(ligando, PAUSAR);
+  assert.equal(r.estado.cam, 'desligado');
+  assert.deepEqual(r.estado.pausa.cam, 'ligado');
+  assert.deepEqual(r.efeitos, [trocarMicrofone(false), camera(false), calar(true)]);
+  r = passo(r.estado, CAMERA_TROCADA);
+  assert.deepEqual(r.efeitos, [trocarCamera(false)]);
+  assert.equal(r.estado.trocandoCamera, true);
+  r = passo(r.estado, CAMERA_TROCADA);
+  assert.deepEqual(r.efeitos, []);
+  assert.equal(r.estado.trocandoCamera, false);
+  assert.equal(r.estado.cam, 'desligado');
+  // A troca que não deu certo na pausa não acende a câmera.
+  r = rodar(noAppNaReuniao(), PAUSAR, { tipo: 'cameraTrocada', ok: false });
+  assert.equal(r.estado.cam, 'desligado');
+  assert.equal(r.estado.trocandoCamera, false);
+
+  // Com a conexão caída, só o estado muda: o ligar da volta lê o fluxo.
+  const caiu = passo(noAppNaReuniao(), SEM_CONEXAO).estado;
+  r = passo(caiu, PAUSAR);
+  assert.deepEqual(r.efeitos, [camera(false), calar(true)]);
+  assert.equal(r.estado.mic, 'desligado');
+  assert.equal(r.estado.cam, 'desligado');
+  // Com a ligação da volta subindo, o microfone vai à ligação também (o mute dela); a câmera, ao fluxo.
+  const subindo = rodar(caiu, tempo('reconectar:1'), mensagem({ tipo: 'senha', senha: 'senha-2' })).estado;
+  assert.equal(subindo.principal, 'ligando');
+  assert.deepEqual(passo(subindo, PAUSAR).efeitos, [trocarMicrofone(false), camera(false), calar(true)]);
+});
+
+test('a volta devolve o que era', () => {
+  // O microfone desligado e a câmera ligada antes da pausa.
+  const e = rodar(noAppNaReuniao(), clique('microfone'), PAUSAR, CAMERA_TROCADA).estado;
+  assert.deepEqual(e.pausa, { origem: 'app', vez: null, mic: 'desligado', cam: 'ligado' });
+  const r = passo(e, RETOMAR);
+  assert.equal(r.estado.mic, 'desligado');
+  assert.equal(r.estado.cam, 'ligado');
+  assert.equal(r.estado.pausa, null);
+  assert.deepEqual(r.efeitos, [trocarCamera(true), camera(true), calar(false)]);
+  // O contrário: o microfone ligado e a câmera desligada.
+  const outro = rodar(noAppNaReuniao(), clique('camera'), CAMERA_TROCADA, PAUSAR, RETOMAR);
+  assert.equal(outro.estado.mic, 'ligado');
+  assert.equal(outro.estado.cam, 'desligado');
+  assert.deepEqual(outro.efeitos, [trocarMicrofone(true), calar(false)]);
+  assert.deepEqual(paraOApp(outro.estado), { fase: 'naReuniao', microfone: true });
+  // A câmera que ainda estava apagando quando a pausa acabou acende assim que a troca responder.
+  let v = rodar(noAppNaReuniao(), PAUSAR, RETOMAR);
+  assert.deepEqual(v.efeitos, [trocarMicrofone(true), camera(true), calar(false)]);
+  assert.equal(v.estado.cam, 'ligado');
+  v = passo(v.estado, CAMERA_TROCADA);
+  assert.deepEqual(v.efeitos, [trocarCamera(true)]);
+  v = passo(v.estado, CAMERA_TROCADA);
+  assert.deepEqual(v.efeitos, []);
+  assert.equal(v.estado.trocandoCamera, false);
+  // O aparelho que saiu durante a pausa continua faltando.
+  const semMic = rodar(noAppNaReuniao(), PAUSAR, CAMERA_TROCADA, midia('indisponivel', 'ligado'), RETOMAR);
+  assert.equal(semMic.estado.mic, 'indisponivel');
+  assert.equal(semMic.estado.cam, 'ligado');
+});
+
+test('a tela compartilhada não volta', () => {
+  const r = rodar(compartilhando(noAppNaReuniao()), PAUSAR, ligacao('tela', 'terminou'), CAMERA_TROCADA, RETOMAR);
+  assert.equal(r.estado.telaCompartilhada, 'nenhuma');
+  assert.ok(!r.efeitos.some((x) => x.tipo === 'ligar' || (x.tipo === 'mandar' && x.m.tipo === 'tela')));
+});
+
+test('a pausa pelo canal', () => {
+  const e = colegaNaReuniao();
+  let r = passo(e, pausa(true, 'v1'));
+  assert.deepEqual(r.estado.pausa, { origem: 'canal', vez: 'v1', mic: 'ligado', cam: 'ligado' });
+  assert.equal(r.estado.mic, 'desligado');
+  assert.equal(r.estado.cam, 'desligado');
+  // O cartão aparece, e o leitor de tela ouve a frase dele.
+  assert.deepEqual(r.efeitos, [
+    trocarMicrofone(false),
+    trocarCamera(false),
+    camera(false),
+    calar(true),
+    dizer(FRASE_DA_PAUSA),
+  ]);
+  r = rodar(r.estado, CAMERA_TROCADA, pausa(false, 'v1'));
+  assert.equal(r.estado.pausa, null);
+  assert.equal(r.estado.mic, 'ligado');
+  assert.equal(r.estado.cam, 'ligado');
+  assert.deepEqual(r.efeitos, [trocarMicrofone(true), trocarCamera(true), camera(true), calar(false)]);
+  // A mensagem que não vale: o pausada que não é um sim ou não, e o vez que não é de 1 a 32 letras ou números.
+  for (const m of [
+    { tipo: 'pausa', pausada: 'sim', vez: 'v1' },
+    { tipo: 'pausa', vez: 'v1' },
+    { tipo: 'pausa', pausada: true },
+    { tipo: 'pausa', pausada: true, vez: '' },
+    { tipo: 'pausa', pausada: true, vez: 'v'.repeat(33) },
+    { tipo: 'pausa', pausada: true, vez: 'v-1' },
+    { tipo: 'pausa', pausada: true, vez: 7 },
+  ]) {
+    semMudar(e, mensagem(m));
+  }
+  assert.equal(passo(e, pausa(true, 'V'.repeat(32))).estado.pausa.vez, 'V'.repeat(32));
+});
+
+test('o Voltar para a reunião', () => {
+  const e = passo(colegaNaReuniao(), pausa(true, 'v1')).estado;
+  let r = rodar(e, CAMERA_TROCADA, clique('voltarDaPausa'));
+  assert.equal(r.estado.pausa, null);
+  assert.deepEqual(r.estado.vezesDesfeitas, ['v1']);
+  assert.equal(r.estado.mic, 'ligado');
+  assert.equal(r.estado.cam, 'ligado');
+  assert.deepEqual(r.efeitos, [trocarMicrofone(true), trocarCamera(true), camera(true), calar(false)]);
+  // A repetição da mesma vez não pausa de novo; outra vez pausa.
+  const voltou = r.estado;
+  semMudar(voltou, pausa(true, 'v1'));
+  r = passo(voltou, pausa(true, 'v2'));
+  assert.deepEqual(r.estado.pausa, { origem: 'canal', vez: 'v2', mic: 'ligado', cam: 'ligado' });
+  // A página lembra as últimas 8 vezes desfeitas.
+  let f = rodar(voltou, CAMERA_TROCADA).estado;
+  for (let i = 2; i <= 9; i++) {
+    f = rodar(f, pausa(true, `v${i}`), CAMERA_TROCADA, clique('voltarDaPausa'), CAMERA_TROCADA).estado;
+  }
+  assert.deepEqual(f.vezesDesfeitas, ['v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9']);
+  assert.equal(passo(f, pausa(true, 'v1')).estado.pausa?.vez, 'v1');
+  semMudar(f, pausa(true, 'v9'));
+  // Sem pausa, ou com a pausa do app (que não tem o cartão), o clique não muda nada.
+  semMudar(colegaNaReuniao(), clique('voltarDaPausa'));
+  semMudar(passo(noAppNaReuniao(), PAUSAR).estado, clique('voltarDaPausa'));
+});
+
+test('pausa em cima de pausa', () => {
+  // O segundo pausar não muda nada: a volta devolve o de antes do primeiro.
+  const e = rodar(noAppNaReuniao(), clique('microfone'), PAUSAR, CAMERA_TROCADA).estado;
+  semMudar(e, PAUSAR);
+  let r = passo(e, RETOMAR);
+  assert.equal(r.estado.mic, 'desligado');
+  assert.equal(r.estado.cam, 'ligado');
+  // A repetição do pausa, a cada 10 s, não muda nada; uma ligação nova (outra vez) só troca a vez.
+  const c = rodar(colegaNaReuniao(), clique('camera'), CAMERA_TROCADA, pausa(true, 'v1')).estado;
+  semMudar(c, pausa(true, 'v1'));
+  r = passo(c, pausa(true, 'v2'));
+  assert.deepEqual(r.efeitos, []);
+  assert.deepEqual(r.estado.pausa, { origem: 'canal', vez: 'v2', mic: 'ligado', cam: 'desligado' });
+  r = passo(r.estado, clique('voltarDaPausa'));
+  assert.deepEqual(r.estado.vezesDesfeitas, ['v2']);
+  assert.equal(r.estado.mic, 'ligado');
+  assert.equal(r.estado.cam, 'desligado');
+});
+
+test('o retomar sem pausa', () => {
+  semMudar(noAppNaReuniao(), RETOMAR);
+  semMudar(colegaNaReuniao(), pausa(false, 'v1'));
+  // A volta da pausa já desfeita também não muda nada.
+  const voltou = rodar(colegaNaReuniao(), pausa(true, 'v1'), CAMERA_TROCADA, clique('voltarDaPausa'), CAMERA_TROCADA);
+  semMudar(voltou.estado, pausa(false, 'v1'));
+});
+
+test('a pausa com a página entrando', () => {
+  // No app: o pausar vale na hora (o microfone vai à ligação subindo, e o som cala), e fica guardado.
+  const e = noAppAceito();
+  assert.equal(e.tela, 'entrando');
+  let r = passo(e, PAUSAR);
+  assert.deepEqual(r.efeitos, [trocarMicrofone(false), camera(false), calar(true)]);
+  assert.deepEqual(r.estado.pausaPendente, { origem: 'app', vez: null, mic: 'ligado', cam: 'ligado' });
+  assert.equal(r.estado.pausa, null);
+  assert.equal(r.estado.mic, 'desligado');
+  assert.equal(r.estado.cam, 'desligado');
+  // A página entra com tudo desligado e o som já calado; a câmera que subiu com a ligação é desligada nela.
+  r = passo(r.estado, ligacao('principal', 'confirmada'));
+  assert.equal(r.estado.tela, 'reuniao');
+  assert.equal(r.estado.pausaPendente, null);
+  assert.deepEqual(r.estado.pausa, { origem: 'app', vez: null, mic: 'ligado', cam: 'ligado' });
+  assert.equal(r.estado.mic, 'desligado');
+  assert.equal(r.estado.cam, 'desligado');
+  assert.deepEqual(r.efeitos, [trocarCamera(false), FOCAR]);
+  // O retomar antes disso a apaga: a página entra como entraria.
+  assert.deepEqual(
+    rodar(e, PAUSAR, RETOMAR, ligacao('principal', 'confirmada')),
+    passo(e, ligacao('principal', 'confirmada')),
+  );
+  // No navegador, o pausa do canal: vale na hora e fica guardado, e o cartão aparece quando a página entra.
+  r = passo(colegaAceito(), pausa(true, 'v1'));
+  assert.deepEqual(r.efeitos, [trocarMicrofone(false), camera(false), calar(true)]);
+  assert.deepEqual(r.estado.pausaPendente, { origem: 'canal', vez: 'v1', mic: 'ligado', cam: 'ligado' });
+  semMudar(r.estado, pausa(true, 'v1'));
+  r = passo(r.estado, ligacao('principal', 'confirmada'));
+  assert.deepEqual(r.estado.pausa, { origem: 'canal', vez: 'v1', mic: 'ligado', cam: 'ligado' });
+  assert.deepEqual(r.efeitos, [trocarCamera(false), FOCAR, dizer(FRASE_DA_PAUSA)]);
+  // O pausada falso antes disso também a apaga; a repetição com outra vez fica com a vez nova.
+  const c = colegaAceito();
+  assert.deepEqual(
+    rodar(c, pausa(true, 'v1'), pausa(false, 'v1'), ligacao('principal', 'confirmada')),
+    passo(c, ligacao('principal', 'confirmada')),
+  );
+  const outraVez = rodar(c, pausa(true, 'v1'), pausa(true, 'v2')).estado;
+  assert.deepEqual(outraVez.pausaPendente, { origem: 'canal', vez: 'v2', mic: 'ligado', cam: 'ligado' });
+  // A pausa guardada some com a saída: o som volta, e o microfone e a câmera ficam como ela os deixou.
+  r = rodar(e, PAUSAR, clique('sair'));
+  assert.equal(r.estado.pausaPendente, null);
+  assert.deepEqual(r.efeitos.filter((x) => x.tipo === 'calar'), [calar(false)]);
+  assert.equal(r.estado.mic, 'desligado');
+  assert.equal(r.estado.cam, 'desligado');
+});
+
+test('a pausa que chega com a página entrando cala e desliga na hora', () => {
+  let r = passo(noAppAceito(), PAUSAR);
+  assert.deepEqual(r.efeitos, [trocarMicrofone(false), camera(false), calar(true)]);
+  assert.equal(r.estado.mic, 'desligado');
+  assert.equal(r.estado.cam, 'desligado');
+  assert.deepEqual(r.estado.pausaPendente, { origem: 'app', vez: null, mic: 'ligado', cam: 'ligado' });
+  // Ao entrar, a pausa vale com o que era antes dela, e a câmera que subiu com a ligação é desligada nela.
+  r = passo(r.estado, ligacao('principal', 'confirmada'));
+  assert.deepEqual(r.estado.pausa, { origem: 'app', vez: null, mic: 'ligado', cam: 'ligado' });
+  assert.equal(r.estado.pausaPendente, null);
+  assert.deepEqual(r.efeitos.filter((x) => x.tipo === 'trocarCamera'), [trocarCamera(false)]);
+  assert.equal(r.estado.trocandoCamera, true);
+  assert.deepEqual(r.efeitos.filter((x) => x.tipo === 'calar'), []); // já estava calado
+  // O retomar devolve os dois.
+  r = rodar(r.estado, CAMERA_TROCADA, RETOMAR);
+  assert.equal(r.estado.mic, 'ligado');
+  assert.equal(r.estado.cam, 'ligado');
+});
+
+test('o retomar antes de entrar devolve o que a pausa guardada desligou', () => {
+  const r = rodar(noAppAceito(), PAUSAR, RETOMAR);
+  assert.equal(r.estado.pausaPendente, null);
+  assert.equal(r.estado.mic, 'ligado');
+  assert.equal(r.estado.cam, 'ligado');
+  assert.deepEqual(r.efeitos, [trocarMicrofone(true), camera(true), calar(false)]);
+  // A ligação subiu com a câmera, e o estado a quer ligada: nada a acertar ao entrar.
+  const dentro = passo(r.estado, ligacao('principal', 'confirmada'));
+  assert.deepEqual(dentro.efeitos.filter((x) => x.tipo === 'trocarCamera'), []);
+});
+
+test('o bloqueio que chega com a página entrando desliga a câmera, e ela volta ao desbloquear', () => {
+  let r = passo(noAppAceito(), bloqueio(true));
+  assert.equal(r.estado.cam, 'desligado');
+  assert.deepEqual(r.estado.bloqueio, { cam: 'ligado' });
+  r = passo(r.estado, ligacao('principal', 'confirmada'));
+  assert.deepEqual(r.efeitos.filter((x) => x.tipo === 'trocarCamera'), [trocarCamera(false)]);
+  r = rodar(r.estado, CAMERA_TROCADA, bloqueio(false));
+  assert.equal(r.estado.cam, 'ligado');
+  assert.deepEqual(r.efeitos.filter((x) => x.tipo === 'trocarCamera'), [trocarCamera(true)]);
+});
+
+test('a câmera que mudou com a ligação da volta subindo é acertada quando ela entra', () => {
+  // Na volta depois da conexão caída, em pausa: a ligação sobe sem a câmera, e o retomar chega com ela subindo.
+  const queda = [
+    ligacao('principal', 'semConexao'),
+    tempo('reconectar:1'),
+    mensagem({ tipo: 'senha', senha: 'senha-r1' }),
+  ];
+  const subindo = rodar(noAppNaReuniao(), PAUSAR, CAMERA_TROCADA, ...queda);
+  assert.deepEqual(subindo.efeitos, [ligar('principal', 'senha-r1')]);
+  let r = passo(subindo.estado, RETOMAR);
+  assert.equal(r.estado.cam, 'ligado');
+  r = passo(r.estado, ligacao('principal', 'confirmada'));
+  assert.deepEqual(r.efeitos.filter((x) => x.tipo === 'trocarCamera'), [trocarCamera(true)]);
+  assert.equal(r.estado.trocandoCamera, true);
+});
+
+test('dentro do app, a pausa do canal não vale', () => {
+  semMudar(noAppNaReuniao(), pausa(true, 'v1'));
+  semMudar(noAppAceito(), pausa(true, 'v1'));
+  // A pausa do app continua só dele.
+  const e = passo(noAppNaReuniao(), PAUSAR).estado;
+  semMudar(e, pausa(false, 'v1'));
+  semMudar(e, pausa(true, 'v1'));
+});
+
+test('os botões na pausa', () => {
+  for (const e of [passo(noAppNaReuniao(), PAUSAR).estado, passo(colegaNaReuniao(), pausa(true, 'v1')).estado]) {
+    const f = passo(e, CAMERA_TROCADA).estado;
+    semMudar(f, clique('microfone'));
+    semMudar(f, clique('camera'));
+    // A captura da tela que chega na pausa para, e nada vai ao canal.
+    assert.deepEqual(passo(f, { tipo: 'telaCapturada', ok: true }), { estado: f, efeitos: [PARAR_CAPTURA] });
+  }
+});
+
+test('fora da reunião, a pausa não faz nada', () => {
+  // Na entrada, e antes dela.
+  for (const e of [noAppNaEntrada(), passo(inicial(), COMECAR_NO_APP).estado]) {
+    for (const m of [PAUSAR, RETOMAR, bloqueio(true), bloqueio(false)]) semMudar(e, m);
+  }
+  semMudar(colegaNaEntrada(), pausa(true, 'v1'));
+  // Nos avisos, também com o canal ainda aberto (o do saiu, para o Entrar de novo).
+  const avisos = [
+    passo(noAppNaReuniao(), clique('sair')).estado,
+    passo(noAppNaReuniao(), mensagem({ tipo: 'tirado' })).estado,
+    passo(noAppAceito(), ligacao('principal', 'falhou', 500)).estado,
+  ];
+  for (const e of avisos) {
+    assert.equal(e.tela, 'aviso');
+    for (const m of [PAUSAR, RETOMAR, bloqueio(true), bloqueio(false)]) semMudar(e, m);
+  }
+  const saiu = passo(colegaNaReuniao(), clique('sair')).estado;
+  assert.equal(saiu.canal, 'aberto');
+  semMudar(saiu, pausa(true, 'v1'));
+  semMudar(saiu, clique('voltarDaPausa'));
+});
+
+test('a pausa não segura a saída', () => {
+  const e = passo(noAppNaReuniao(), PAUSAR).estado;
+  for (const evento of [mensagem({ tipo: 'tirado' }), mensagem({ tipo: 'encerrada' }), clique('sair'), SAIR_DO_APP]) {
+    const r = passo(e, evento);
+    assert.equal(r.estado.tela, 'aviso', JSON.stringify(evento));
+    assert.equal(r.estado.pausa, null);
+    // O som da reunião volta a valer para a próxima entrada.
+    assert.ok(r.efeitos.some((x) => x.tipo === 'calar' && x.calado === false));
+    // O resto é o de hoje.
+    const semPausa = passo(noAppNaReuniao(), evento);
+    assert.equal(r.estado.aviso, semPausa.estado.aviso);
+    assert.deepEqual(
+      r.efeitos.filter((x) => x.tipo !== 'calar'),
+      semPausa.efeitos,
+    );
+  }
+  // A queda que não volta, também; e o cartão do canal some com a saída.
+  let r = rodar(e, ligacao('principal', 'terminou'), tempo('fimSemAviso'));
+  assert.equal(r.estado.aviso, 'saiu');
+  assert.equal(r.estado.pausa, null);
+  r = rodar(colegaNaReuniao(), pausa(true, 'v1'), clique('sair'));
+  assert.equal(r.estado.pausa, null);
+  // O Entrar de novo não traz a pausa de volta.
+  r = passo(r.estado, clique('entrarDeNovo'));
+  assert.equal(r.estado.pausa, null);
+  assert.ok(!r.efeitos.some((x) => x.tipo === 'calar'));
+});
+
+test('o bloqueio', () => {
+  const e = noAppNaReuniao();
+  // Ligado, só a câmera desliga; desligado, ela volta.
+  let r = passo(e, bloqueio(true));
+  assert.deepEqual(r.efeitos, [trocarCamera(false), camera(false)]);
+  assert.equal(r.estado.cam, 'desligado');
+  assert.equal(r.estado.mic, 'ligado');
+  assert.deepEqual(r.estado.bloqueio, { cam: 'ligado' });
+  assert.equal(r.estado.pausa, null);
+  r = rodar(r.estado, CAMERA_TROCADA, bloqueio(false));
+  assert.deepEqual(r.efeitos, [trocarCamera(true), camera(true)]);
+  assert.equal(r.estado.cam, 'ligado');
+  assert.equal(r.estado.bloqueio, null);
+  // A câmera desligada antes continua desligada; o bloqueio repetido não muda nada.
+  const semCam = rodar(e, clique('camera'), CAMERA_TROCADA).estado;
+  r = passo(semCam, bloqueio(true));
+  assert.deepEqual(r.efeitos, []);
+  semMudar(r.estado, bloqueio(true));
+  r = passo(r.estado, bloqueio(false));
+  assert.equal(r.estado.cam, 'desligado');
+  assert.deepEqual(r.efeitos, []);
+  semMudar(e, bloqueio(false));
+  // O bloqueio sem o ligado não muda nada.
+  for (const ligado of [undefined, 'sim', 1, null]) semMudar(e, doApp({ tipo: 'bloqueio', ligado }));
+  semMudar(e, doApp({ tipo: 'bloqueio' }));
+
+  // Junto com a pausa: a volta de um não desfaz o outro. O bloqueio primeiro.
+  let f = seguir(e, [
+    [bloqueio(true), [trocarCamera(false), camera(false)]],
+    [CAMERA_TROCADA, []],
+    [PAUSAR, [trocarMicrofone(false), calar(true)]],
+    [RETOMAR, [trocarMicrofone(true), calar(false)]],
+  ]);
+  assert.equal(f.cam, 'desligado');
+  f = seguir(f, [[bloqueio(false), [trocarCamera(true), camera(true)]]]);
+  assert.equal(f.cam, 'ligado');
+  // A pausa primeiro.
+  f = seguir(e, [
+    [PAUSAR, [trocarMicrofone(false), trocarCamera(false), camera(false), calar(true)]],
+    [CAMERA_TROCADA, []],
+    [bloqueio(true), []],
+    [bloqueio(false), []],
+  ]);
+  assert.equal(f.cam, 'desligado');
+  assert.equal(f.bloqueio, null);
+  f = seguir(f, [
+    [bloqueio(true), []],
+    [RETOMAR, [trocarMicrofone(true), calar(false)]],
+  ]);
+  assert.equal(f.cam, 'desligado');
+  assert.equal(f.mic, 'ligado');
+  f = seguir(f, [[bloqueio(false), [trocarCamera(true), camera(true)]]]);
+  assert.equal(f.cam, 'ligado');
+  // No bloqueio, a Câmera não muda nada; o Microfone, sim.
+  const bloqueada = rodar(e, bloqueio(true), CAMERA_TROCADA).estado;
+  semMudar(bloqueada, clique('camera'));
+  assert.deepEqual(passo(bloqueada, clique('microfone')).efeitos, [trocarMicrofone(false)]);
+  // O bloqueio some com a saída.
+  assert.equal(passo(bloqueada, clique('sair')).estado.bloqueio, null);
+});
+
+test('quem é de fora', () => {
+  semMudar(naReuniao(), pausa(true, 'v1'));
+  semMudar(naReuniao(), pausa(false, 'v1'));
+  semMudar(naReuniao(), clique('voltarDaPausa'));
 });

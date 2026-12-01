@@ -301,6 +301,79 @@ export async function naReuniao(page: Page): Promise<NaReuniao> {
   return { rede, canal: await rede.canalNumero(1) };
 }
 
+// ---- A página do colega. ----
+
+/** O passe que a página do colega recebe (43 caracteres base64url, como o de verdade). */
+export const PASSE = 'passeDoColegaNosTestesDaPagina'.padEnd(43, '0');
+
+/** A ligação falsa (ou a dada) e o relógio parado às 10:00, antes de a página abrir. */
+export async function prepararAPagina(page: Page, ligacao = LIGACAO_FALSA): Promise<void> {
+  await page.route('**/r/estatico/ligacao.js', (r) =>
+    r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: ligacao }),
+  );
+  await page.clock.install({ time: AGORA - 1000 });
+  await page.clock.pauseAt(AGORA);
+}
+
+/**
+ * A página aberta no endereço (o caminho do link e, se houver, o que vem depois do #), com a ligação falsa e o relógio
+ * parado, até a entrada: a câmera e o microfone já chegaram.
+ */
+export async function abrirNaEntrada(page: Page, endereco: string, ligacao = LIGACAO_FALSA): Promise<void> {
+  await prepararAPagina(page, ligacao);
+  await page.goto(endereco);
+  await expect
+    .poll(() => page.locator('video.previa').first().evaluate((v: HTMLVideoElement) => v.srcObject !== null))
+    .toBe(true);
+}
+
+/**
+ * A página do colega na entrada dele: o PASSE no fim do endereço, depois do #, como o app a abre no navegador; a rede
+ * falsa (já instalada) o reconhece pelo colega dela.
+ */
+export async function abrirComoColega(page: Page, ligacao = LIGACAO_FALSA): Promise<void> {
+  await abrirNaEntrada(page, `/r/${CODIGO}#p=${PASSE}`, ligacao);
+}
+
+/**
+ * O colega na reunião, pelo Entrar, sem a espera: a rede (já instalada) aceita o entrar. A ligação é a falsa, ou a
+ * dada. Devolve o canal 1.
+ */
+export async function entrarComoColega(page: Page, rede: RedeFalsa, ligacao = LIGACAO_FALSA): Promise<Canal> {
+  await abrirComoColega(page, ligacao);
+  rede.aoEntrar = (c) => c.mandar(ACEITO);
+  await botao(page, 'Entrar').click();
+  // A ligação falsa confirma num setTimeout, que só roda com o relógio andando.
+  await subir(page, () => page.getByRole('navigation', { name: 'Controles da reunião' }).isVisible());
+  return rede.canalNumero(1);
+}
+
+/** Uma pessoa da lista da reunião, como a mensagem participantes a traz. */
+export interface NaLista {
+  id: string;
+  nome: string;
+  deFora?: boolean;
+  tela?: boolean;
+  voce?: boolean;
+}
+
+/** O servidor manda a lista inteira ao colega: quem está na reunião e quem espera para entrar ({id, nome}). */
+export function mandarLista(
+  canal: Canal,
+  lista: { participantes?: NaLista[]; pedidos?: Array<{ id: string; nome: string }> },
+): void {
+  canal.mandar({
+    tipo: 'participantes',
+    participantes: (lista.participantes ?? []).map((p) => ({
+      deFora: false,
+      tela: false,
+      voce: false,
+      ...p,
+    })),
+    pedidos: lista.pedidos ?? [],
+  });
+}
+
 /** O palco chega, e o mosaico dele também; 600 ms depois, com a imagem seguinte, os quadros mostram o vídeo. */
 export async function comOPalco(page: Page, canal: Canal, p: Palco): Promise<void> {
   canal.mandar(mensagemDo(p));

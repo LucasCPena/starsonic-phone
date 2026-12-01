@@ -3,7 +3,9 @@ pixels lógicos, a leitura do registro de ligações e a porta de controle do re
 import pathlib
 import socket
 import sys
+import types
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "smoke"))
@@ -22,6 +24,63 @@ class BrowserArgumentsTest(unittest.TestCase):
         self.assertEqual(windows_smoke.browser_arguments(),
                          "--remote-debugging-port=9333 --autoplay-policy=no-user-gesture-required")
 
+    def test_the_policy_value_is_named_by_the_file_name_of_the_exe(self):
+        for exe in ("C:\\Temp\\starsonic-instalado-1\\StarsonicPhone.exe", "D:/x/StarsonicPhone.exe",
+                    "StarsonicPhone.exe"):
+            self.assertEqual(windows_smoke.policy_value_name(exe), "StarsonicPhone.exe", exe)
+
+    def test_the_arguments_never_go_in_the_environment_of_the_app(self):
+        inherited = {"PATH": "C:\\Windows", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--velho"}
+        environment, arguments = windows_smoke.launch_environment(inherited, None)
+        self.assertEqual(arguments, windows_smoke.browser_arguments())
+        self.assertNotIn("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", environment)
+        self.assertEqual(environment["PATH"], "C:\\Windows")
+        self.assertEqual(environment["STARSONIC_SOM_NULO"], "1")
+        self.assertEqual(environment["STARSONIC_PERFIL"], windows_smoke.TEST_PROFILE)
+        # O inherited de quem chama não muda.
+        self.assertEqual(inherited["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"], "--velho")
+
+    def test_the_arguments_of_an_item_come_from_its_extra_environment(self):
+        extra = {"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9333 --use-fake-device-for-media-stream",
+                 "STARSONIC_TESTE_DNS_MS": "2000"}
+        environment, arguments = windows_smoke.launch_environment({}, extra)
+        self.assertEqual(arguments, "--remote-debugging-port=9333 --use-fake-device-for-media-stream")
+        self.assertNotIn("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", environment)
+        self.assertEqual(environment["STARSONIC_TESTE_DNS_MS"], "2000")
+        self.assertIn("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", extra)
+
+
+
+class PolicyWriteTest(unittest.TestCase):
+    def test_a_write_that_fails_midway_is_still_undone(self):
+        # Um winreg de mentira (nenhum registro é tocado): a escrita na segunda vista falha.
+        calls = []
+
+        class Key:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        def create_key(_root, _path, _reserved, access):
+            calls.append(access)
+            if len(calls) == 2:
+                raise PermissionError("acesso negado")
+            return Key()
+
+        fake = types.SimpleNamespace(HKEY_LOCAL_MACHINE=1, KEY_SET_VALUE=2, REG_SZ=1, CreateKeyEx=create_key,
+                                     SetValueEx=lambda *_: None)
+        with mock.patch.dict(sys.modules, {"winreg": fake}), \
+                mock.patch.object(windows_smoke, "_policy_views", return_value={"64": 256, "32": 512}), \
+                mock.patch.object(windows_smoke, "_policy_state", return_value=(4, None)), \
+                mock.patch.object(windows_smoke, "_POLICY_BEFORE", {}), \
+                mock.patch.object(windows_smoke, "_POLICY_NAME", []):
+            with self.assertRaises(PermissionError):
+                windows_smoke.write_browser_policy("C:\\x\\StarsonicPhone.exe", "--remote-debugging-port=9333")
+            # O nome fica guardado antes da primeira escrita: o undo restaura e confere as duas vistas.
+            self.assertEqual(windows_smoke._POLICY_NAME, ["StarsonicPhone.exe"])
+            self.assertEqual(windows_smoke._POLICY_BEFORE, {"64": (4, None), "32": (4, None)})
 
 
 class WorkAreaTest(unittest.TestCase):

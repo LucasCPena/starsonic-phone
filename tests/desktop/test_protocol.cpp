@@ -1,8 +1,10 @@
 // Testes do protocolo da ponte (starsonic/desktop/Protocol.h; o contrato e o docs/ponte-windows.md).
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Protocol.h"
+#include "Reunioes.h"
 #include "nlohmann/json.hpp"
 #include "test_support.h"
 
@@ -851,6 +853,7 @@ TEST_CASE("toast and ring messages") {
 TEST_CASE("the state serializes the video block, letter by letter, between the company and the chat") {
     BridgeState state;
     state.video.on = true;
+    state.video.voiceOnly = true;
     state.video.cameras = {"Integrated Camera", "USB 2.0 Camera"};
     state.video.camera = "USB 2.0 Camera";
     state.video.cameraDisconnected = true;
@@ -861,7 +864,8 @@ TEST_CASE("the state serializes the video block, letter by letter, between the c
     state.video.window = "telaCheia";
     const std::string text = StateMessage(state);
     const std::string video =
-        R"("video":{"ligado":true,"cameras":["Integrated Camera","USB 2.0 Camera"],"camera":"USB 2.0 Camera",)"
+        R"("video":{"ligado":true,"soVoz":true,"cameras":["Integrated Camera","USB 2.0 Camera"],)"
+        R"("camera":"USB 2.0 Camera",)"
         R"("cameraDesconectada":true,"teste":true,"h264":{"cartao":true,"pessoa":false,"situacao":"falhou"},)"
         R"("janela":"telaCheia"})";
     CHECK(text.find(video) != std::string::npos);
@@ -903,12 +907,40 @@ TEST_CASE("setVideo, cameraTest, videoViews, videoWindow and h264Retry are read 
     const std::optional<Command> window = ParseCommand(R"({"v":1,"cmd":"videoWindow","modo":"grande"})");
     REQUIRE(window);
     CHECK(window->mode == "grande");
+    CHECK(window->fixed == false);
     CHECK_FALSE(ParseCommand(R"({"v":1,"cmd":"videoWindow"})"));
+    // O fixo e opcional e booleano: um tamanho que nenhuma ligacao pediu.
+    const std::optional<Command> fixed = ParseCommand(R"({"v":1,"cmd":"videoWindow","modo":"grande","fixo":true})");
+    REQUIRE(fixed);
+    CHECK(fixed->mode == "grande");
+    CHECK(fixed->fixed == true);
+    CHECK(ParseCommand(R"({"v":1,"cmd":"videoWindow","modo":"normal","fixo":false})")->fixed == false);
+    CHECK_FALSE(ParseCommand(R"({"v":1,"cmd":"videoWindow","modo":"grande","fixo":"sim"})"));
+    CHECK_FALSE(ParseCommand(R"({"v":1,"cmd":"videoWindow","modo":"grande","fixo":1})"));
+    std::string error;
+    CHECK_FALSE(ParseCommand(R"({"v":1,"cmd":"videoWindow","modo":"grande","fixo":null})", &error));
+    CHECK(error.find("fixo") != std::string::npos);
 
     const std::optional<Command> retry = ParseCommand(R"({"v":1,"cmd":"h264Retry"})");
     REQUIRE(retry);
     CHECK(retry->kind == CommandKind::H264Retry);
     CHECK(std::string(CommandName(CommandKind::VideoViews)) == "videoViews");
+}
+
+TEST_CASE("soVoz is read with its required boolean") {
+    const std::optional<Command> on = ParseCommand(R"({"v":1,"cmd":"soVoz","ligado":true})");
+    REQUIRE(on);
+    CHECK(on->kind == CommandKind::VoiceOnly);
+    CHECK(on->on == std::optional<bool>(true));
+    const std::optional<Command> off = ParseCommand(R"({"v":1,"cmd":"soVoz","ligado":false})");
+    REQUIRE(off);
+    CHECK(off->on == std::optional<bool>(false));
+    CHECK(std::string(CommandName(CommandKind::VoiceOnly)) == "soVoz");
+    std::string error;
+    CHECK_FALSE(ParseCommand(R"({"v":1,"cmd":"soVoz"})", &error));
+    CHECK(error.find("ligado") != std::string::npos);
+    CHECK_FALSE(ParseCommand(R"({"v":1,"cmd":"soVoz","ligado":"sim"})"));
+    CHECK_FALSE(ParseCommand(R"({"v":1,"cmd":"soVoz","ligado":1})"));
 }
 
 TEST_CASE("noticeHeight takes a whole height between 168 and 480") {
@@ -963,4 +995,201 @@ TEST_CASE("the room commands parse") {
     CHECK(std::string(CommandName(CommandKind::RoomRemove)) == "salaTirar");
     CHECK(std::string(CommandName(CommandKind::RoomEnd)) == "salaEncerrar");
     CHECK(std::string(CommandName(CommandKind::RoomReturn)) == "salaVoltar");
+}
+
+// ---------------------------------------------------------------- as reunioes (a etapa 2)
+
+namespace {
+
+// Os valores inventados das reunioes (nunca de verdade): o codigo, o passe (43 de [A-Za-z0-9_-]) e o id de um pedido.
+const char* const kMeetingCode = "k7q49xwpht";
+const char* const kMeetingPass = "Passe_de-teste-inventado-0123456789-ABCDxyz";
+const char* const kMeetingRequestId = "8899aabbccddeeff";
+
+std::string MeetingBrowserCommand(const json& codigo, const json& passe = nullptr) {
+    json message = {{"v", 1}, {"cmd", "reuniaoNavegador"}, {"codigo", codigo}};
+    if (!passe.is_null()) message["passe"] = passe;
+    return message.dump();
+}
+std::string MeetingRequestCommand(const json& pedido, const json& escondida = true) {
+    json message = {{"v", 1}, {"cmd", "reuniaoPedido"}, {"pedido", pedido}};
+    if (!escondida.is_null()) message["escondida"] = escondida;
+    return message.dump();
+}
+json MeetingRequest(const json& id, const json& nome, const json& assunto) {
+    return {{"id", id}, {"nome", nome}, {"assunto", assunto}};
+}
+std::string MeetingAnswerCommand(const json& pedido, const json& resposta) {
+    json message = {{"v", 1}, {"cmd", "reuniaoResposta"}, {"pedido", pedido}};
+    if (!resposta.is_null()) message["resposta"] = resposta;
+    return message.dump();
+}
+
+}  // namespace
+
+TEST_CASE("the meeting commands are read with their fields") {
+    // reuniaoNavegador: com e sem o passe.
+    Command c = Parsed(MeetingBrowserCommand(kMeetingCode, kMeetingPass));
+    CHECK(c.kind == CommandKind::MeetingBrowser);
+    CHECK(std::string(CommandName(c.kind)) == "reuniaoNavegador");
+    CHECK(c.meeting.code == kMeetingCode);
+    CHECK(c.meeting.pass == kMeetingPass);
+    c = Parsed(MeetingBrowserCommand(kMeetingCode));
+    CHECK(c.kind == CommandKind::MeetingBrowser);
+    CHECK(c.meeting.code == kMeetingCode);
+    CHECK(c.meeting.pass.empty());
+
+    // reuniaoPedido: o nome com acento e o assunto com texto, vazio e null.
+    c = Parsed(MeetingRequestCommand(MeetingRequest(kMeetingRequestId, "Maria Lima", "Planejamento de dezembro")));
+    CHECK(c.kind == CommandKind::MeetingRequest);
+    CHECK(std::string(CommandName(c.kind)) == "reuniaoPedido");
+    CHECK(c.meeting.hasRequest);
+    CHECK(c.meeting.requestId == kMeetingRequestId);
+    CHECK(c.meeting.requestName == "Maria Lima");
+    REQUIRE(c.meeting.requestSubject.has_value());
+    CHECK(*c.meeting.requestSubject == "Planejamento de dezembro");
+    CHECK(c.meeting.hidden);
+    c = Parsed(MeetingRequestCommand(MeetingRequest(kMeetingRequestId, "Jos\xc3\xa9 \xc3\x82ngelo", ""), false));
+    CHECK(c.meeting.requestName == "Jos\xc3\xa9 \xc3\x82ngelo");
+    REQUIRE(c.meeting.requestSubject.has_value());
+    CHECK(*c.meeting.requestSubject == "");
+    CHECK_FALSE(c.meeting.hidden);
+    c = Parsed(MeetingRequestCommand(MeetingRequest(kMeetingRequestId, "Maria Lima", nullptr)));
+    CHECK(c.meeting.hasRequest);
+    CHECK_FALSE(c.meeting.requestSubject.has_value());
+    // Os limites contam os caracteres: 120 de dois bytes valem.
+    c = Parsed(MeetingRequestCommand(MeetingRequest(kMeetingRequestId, Accented(120), Accented(120))));
+    CHECK(c.meeting.requestName == Accented(120));
+    CHECK(*c.meeting.requestSubject == Accented(120));
+    // Sem o pedido: nenhum para mostrar.
+    c = Parsed(R"({"v":1,"cmd":"reuniaoPedido"})");
+    CHECK(c.kind == CommandKind::MeetingRequest);
+    CHECK_FALSE(c.meeting.hasRequest);
+
+    // reuniaoResposta: as tres respostas.
+    for (const char* answer : {"aceitar", "recusar", "fechar"}) {
+        INFO(answer);
+        c = Parsed(MeetingAnswerCommand(kMeetingRequestId, answer));
+        CHECK(c.kind == CommandKind::MeetingAnswer);
+        CHECK(std::string(CommandName(c.kind)) == "reuniaoResposta");
+        CHECK(c.meeting.requestId == kMeetingRequestId);
+        CHECK(c.meeting.answer == answer);
+    }
+
+    // reuniaoMostrar.
+    c = Parsed(R"({"v":1,"cmd":"reuniaoMostrar"})");
+    CHECK(c.kind == CommandKind::MeetingShow);
+    CHECK(std::string(CommandName(c.kind)) == "reuniaoMostrar");
+}
+
+TEST_CASE("the meeting commands with bad fields are refused without the values") {
+    const std::string pass = kMeetingPass;
+    std::vector<std::pair<std::string, std::string>> refusals;   // o comando e o motivo esperado
+    auto expect = [&](const std::string& command, const std::string& reason) {
+        refusals.emplace_back(command, reason);
+    };
+
+    // O codigo de 9 e de 11 caracteres, em maiusculas, e com "i", "l", "o", "u", "0" ou "1".
+    for (const char* code : {"k7q49xwph", "k7q49xwpht2", "K7Q49XWPHT", "k7q49xwpil", "k7q49xwpho", "k7q49xwphu",
+                             "k7q49xwph0", "k7q49xwph1", ""}) {
+        expect(MeetingBrowserCommand(code), "reuniaoNavegador: codigo invalido");
+    }
+    expect(MeetingBrowserCommand(7), "reuniaoNavegador: o campo codigo precisa ser texto");
+    expect(R"({"v":1,"cmd":"reuniaoNavegador"})", "reuniaoNavegador: falta o campo codigo");
+    // O passe de 42 caracteres, de 44, ou com "+".
+    expect(MeetingBrowserCommand(kMeetingCode, pass.substr(0, 42)), "reuniaoNavegador: passe invalido");
+    expect(MeetingBrowserCommand(kMeetingCode, pass + "x"), "reuniaoNavegador: passe invalido");
+    expect(MeetingBrowserCommand(kMeetingCode, pass.substr(0, 42) + "+"), "reuniaoNavegador: passe invalido");
+    expect(MeetingBrowserCommand(kMeetingCode, 5), "reuniaoNavegador: o campo passe precisa ser texto");
+
+    // O pedido que nao e objeto; o id de 15 caracteres ou em maiusculas; o nome vazio, de 121 ou com "\n"; o assunto
+    // de 121 caracteres ou um numero.
+    const std::string id = kMeetingRequestId;
+    expect(MeetingRequestCommand("Maria Lima"), "reuniaoPedido: pedido invalido");
+    expect(MeetingRequestCommand(json::array()), "reuniaoPedido: pedido invalido");
+    expect(MeetingRequestCommand(MeetingRequest(id.substr(0, 15), "Maria Lima", "x")),
+           "reuniaoPedido: pedido invalido");
+    expect(MeetingRequestCommand(MeetingRequest("8899AABBCCDDEEFF", "Maria Lima", "x")),
+           "reuniaoPedido: pedido invalido");
+    expect(MeetingRequestCommand(MeetingRequest(5, "Maria Lima", "x")), "reuniaoPedido: pedido invalido");
+    expect(MeetingRequestCommand(MeetingRequest(id, "", "x")), "reuniaoPedido: pedido invalido");
+    expect(MeetingRequestCommand(MeetingRequest(id, Accented(121), "x")), "reuniaoPedido: pedido invalido");
+    expect(MeetingRequestCommand(MeetingRequest(id, "Maria\nLima", "x")), "reuniaoPedido: pedido invalido");
+    expect(MeetingRequestCommand(MeetingRequest(id, "Maria Lima", Accented(121))), "reuniaoPedido: pedido invalido");
+    expect(MeetingRequestCommand(MeetingRequest(id, "Maria Lima", "Pauta\tde dezembro")),
+           "reuniaoPedido: pedido invalido");
+    expect(MeetingRequestCommand(MeetingRequest(id, "Maria Lima", 7)), "reuniaoPedido: pedido invalido");
+    // O pedido sem um dos campos.
+    expect(MeetingRequestCommand(json{{"nome", "Maria Lima"}, {"assunto", "x"}}), "reuniaoPedido: pedido invalido");
+    expect(MeetingRequestCommand(json{{"id", id}, {"assunto", "x"}}), "reuniaoPedido: pedido invalido");
+    expect(MeetingRequestCommand(json{{"id", id}, {"nome", "Maria Lima"}}), "reuniaoPedido: pedido invalido");
+    // O pedido sem o escondida, e o escondida que nao e booleano.
+    expect(MeetingRequestCommand(MeetingRequest(id, "Maria Lima", "x"), nullptr),
+           "reuniaoPedido: falta o campo escondida");
+    expect(MeetingRequestCommand(MeetingRequest(id, "Maria Lima", "x"), "sim"),
+           "reuniaoPedido: o campo escondida precisa ser booleano");
+
+    // O reuniaoResposta sem a resposta, com outra palavra ou com o pedido que nao e um id.
+    expect(MeetingAnswerCommand(id, nullptr), "reuniaoResposta: falta o campo resposta");
+    expect(MeetingAnswerCommand(id, "sim"), "reuniaoResposta: resposta invalida");
+    expect(MeetingAnswerCommand(id, "Aceitar"), "reuniaoResposta: resposta invalida");
+    expect(MeetingAnswerCommand("8899aabbccddeef", "aceitar"), "reuniaoResposta: pedido invalido");
+    expect(MeetingAnswerCommand("8899AABBCCDDEEFF", "aceitar"), "reuniaoResposta: pedido invalido");
+    expect(MeetingAnswerCommand(5, "aceitar"), "reuniaoResposta: o campo pedido precisa ser texto");
+    expect(R"({"v":1,"cmd":"reuniaoResposta","resposta":"aceitar"})", "reuniaoResposta: falta o campo pedido");
+
+    for (const auto& refusal : refusals) {
+        INFO(refusal.first);
+        const std::string reason = RefusalOf(refusal.first);
+        CHECK(reason == refusal.second);
+        // Em todas as recusas: o texto nao leva nenhum dos valores mandados.
+        for (const char* value : {kMeetingCode, kMeetingPass, kMeetingRequestId, "Maria Lima", "Maria\nLima"}) {
+            CHECK(reason.find(value) == std::string::npos);
+        }
+    }
+}
+
+TEST_CASE("the meeting messages to the interface") {
+    CHECK(Parse(MeetingAnswerMessage(kMeetingRequestId, "aceitar")) ==
+          json({{"v", 1}, {"type", "reuniaoResposta"}, {"pedido", kMeetingRequestId}, {"resposta", "aceitar"}}));
+    CHECK(Parse(OpenMeetingsMessage()) == json({{"v", 1}, {"type", "abrir"}, {"tela", "reunioes"}}));
+}
+
+TEST_CASE("the meeting link command is read with its url") {
+    Command c = Parsed(R"({"v":1,"cmd":"reuniaoLink","url":"https://exemplo.com/a?b=1"})");
+    CHECK(c.kind == CommandKind::MeetingLink);
+    CHECK(std::string(CommandName(c.kind)) == "reuniaoLink");
+    CHECK(c.url == "https://exemplo.com/a?b=1");
+    c = Parsed(R"({"v":1,"cmd":"reuniaoLink","url":"HTTP://exemplo.com"})");
+    CHECK(c.url == "HTTP://exemplo.com");
+}
+
+TEST_CASE("the meeting link command with a bad url is refused without the url") {
+    const std::string tooLong = "https://exemplo.com/" + std::string(2029, 'a');   // 2049 caracteres
+    REQUIRE(tooLong.size() == 2049);
+    std::vector<std::string> commands = {
+        R"({"v":1,"cmd":"reuniaoLink"})",
+        R"({"v":1,"cmd":"reuniaoLink","url":7})",
+        R"({"v":1,"cmd":"reuniaoLink","url":"ftp://x"})",
+        R"({"v":1,"cmd":"reuniaoLink","url":"https://"})",
+        R"({"v":1,"cmd":"reuniaoLink","url":"https://a b"})",
+        "{\"v\":1,\"cmd\":\"reuniaoLink\",\"url\":\"https://a\\u0007b\"}",
+        R"j({"v":1,"cmd":"reuniaoLink","url":"javascript:alert(1)"})j",
+        json({{"v", 1}, {"cmd", "reuniaoLink"}, {"url", tooLong}}).dump(),
+    };
+    for (const std::string& command : commands) {
+        INFO(command.substr(0, 60));
+        const std::string reason = RefusalOf(command);
+        CHECK(reason == "reuniaoLink: endereco invalido");
+        CHECK(reason.find("exemplo") == std::string::npos);
+        CHECK(reason.find("alert") == std::string::npos);
+    }
+    // Com 2048 caracteres vale.
+    const std::string longest = "https://exemplo.com/" + std::string(2028, 'a');
+    Parsed(json({{"v", 1}, {"cmd", "reuniaoLink"}, {"url", longest}}).dump());
+}
+
+TEST_CASE("the session message to the interface") {
+    CHECK(Parse(SessionMessage(true)) == json({{"v", 1}, {"type", "sessao"}, {"bloqueada", true}}));
+    CHECK(Parse(SessionMessage(false)) == json({{"v", 1}, {"type", "sessao"}, {"bloqueada", false}}));
 }

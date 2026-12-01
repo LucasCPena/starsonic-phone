@@ -3,9 +3,12 @@
 
 Fumaça (padrão), contra o StarsonicPhone.exe instalado do build de teste (STARSONIC_TEST_HOOKS; o mesmo instalador):
 1. sobe o registrador falso (tests/smoke/fake_registrar.py, UDP e TCP na 5060, ramal 2001, e a PORTA do vídeo na 40002);
-2. abre o app com WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333 (e o
-   --autoplay-policy do próprio app, que a variável substitui), o perfil de teste (STARSONIC_PERFIL: o registrador
-   falso na 5060 por UDP), o dispositivo de som nulo (STARSONIC_SOM_NULO: o runner não tem placa de som) e
+2. abre o app com os argumentos do WebView2 --remote-debugging-port=9333 e o --autoplay-policy do próprio app, pela
+   política da máquina (o valor StarsonicPhone.exe da chave
+   HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments, escrito antes de cada abertura e
+   desfeito no fim: o WebView2 150 e os seguintes ignoram a variável WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS num
+   processo elevado, e o do runner do GitHub é elevado), o perfil de teste (STARSONIC_PERFIL: o registrador falso na
+   5060 por UDP), o dispositivo de som nulo (STARSONIC_SOM_NULO: o runner não tem placa de som) e
    "--dados <pasta nova>", e liga o Playwright pelo CDP;
 3. entra no registrador falso por UDP (servidor 127.0.0.1, ramal 2001) e confere "Conectado · 127.0.0.1"; captura
    janela-principal.png;
@@ -67,7 +70,26 @@ Fumaça (padrão), contra o StarsonicPhone.exe instalado do build de teste (STAR
    crescendo); com o H.264 instalado, o meio de cada "Vídeo de <número>" fica perto da cor dele (± 8) numa captura; o
    Desligar, a pergunta e o Encerrar: o bye-in do 2002 e do 2004 chega ao registrador em até 15 s; o diagnostico.log
    tem as linhas "sala:" (comecou, entrou e acabou) sem nenhum dos números. O resultado vai na chave "sala".
-Os itens 7 a 11 juntam o que falhou e reprovam no fim (um não esconde o outro).
+13. (0.5.0) a reunião dentro da janela do app, aberta pelo link starsonic://reuniao/<código> na vista de verdade, com a
+   conta do ramal no registrador falso, o computador ligado ao chat (o comando chatLink da ponte), o "Copiar link" da
+   aba (a área de transferência do Windows), o "Entrar" da página e as sondas das regras do quadro (o microfone, a
+   mensagem ao executável, a janela nova, a janela de cima e a tela cheia)
+   (tests/smoke/reuniao_fumaca.py), depois do item 11: o programa do chat
+   (--chat) em modo de teste, atrás de uma frente TLS no endereço privado da máquina e na porta 8443, com uma
+   autoridade feita na hora na lista do Windows (certutil) e o nome do chat no hosts; antes de abrir o app, o nome
+   leva só à frente e um pedido https por ele, que só confia nessa autoridade, responde 200 por ela. Em aberturas
+   novas do app, cada uma numa pasta de dados nova, a fumaça abre a reunião pelo link do app (o quadro é o da vista):
+   a principal (a entrada do colega, a câmera e o microfone de mentira no quadro, a câmera pedida depois dele pela
+   página do app, que não vem, uma mensagem do quadro ao executável, o alto-falante, a captura reuniao-entrada.png
+   e a tela, com a captura que escolhe a tela inteira sozinha: a que capturou no WebView2 de verdade), uma com a
+   proteção Local Network Access ligada (só registra) e, por último, as recusas (a câmera e a tela pedidas pela
+   página do app, três quadros que não entram, um quadro do app sem endereço, que não ganha a câmera nem a tela, e
+   o quadro da reunião mandado para outro endereço do chat: fora da reunião, a câmera e a tela pedidas por ele não
+   vêm). Cada linha das regras do quadro que fecha a prova é procurada inteira no diagnostico.log da abertura que
+   tem de escrevê-la (a de outra abertura não responde por ela), e a principal e a das recusas fecham com o --sair.
+   O hosts e a lista do Windows voltam ao que eram. O resultado vai na chave "reuniao", sem o código, o passe nem a
+   chave.
+Os itens 7 a 11 juntam o que falhou e reprovam no fim (um não esconde o outro); o 13 também, ao fim dele.
 O item 12 fica à parte: junta os problemas dele (um não esconde o outro) e reprova ao fim dele mesmo, antes dos itens
 seguintes (o app já foi fechado e reaberto neles).
 Na escala de 100%, a área da interface tem 400x720 lógicos (as bordas invisíveis de redimensionar ficam fora dela). A escala de 150% de verdade (outro DPI) não dá para mudar no runner.
@@ -77,9 +99,13 @@ ambiente do instalador). Confere "Conectado · 127.0.0.1" (a conta e a senha que
 Contatos; captura ensaio-conectado.png e ensaio-contatos.png; fecha com --sair. O registrador falso é de quem chama
 (--controle: a porta de controle dele).
 
-Grava <capturas>/resultado.json (o que foi visto) e imprime o diagnostico.log no fim. Código 0 = passou.
+Grava <capturas>/resultado-<modo>.json (o modo: fumaca, ensaio ou reuniao; o que foi visto) e imprime o
+diagnostico.log no fim. Código 0 = passou.
 
 Uso: python tests/smoke/windows_smoke.py --exe <pasta>\\StarsonicPhone.exe --capturas capturas-windows
+                                         --chat <pasta>\\starsonic-chat.exe
+     python tests/smoke/windows_smoke.py --reuniao --exe <pasta>\\StarsonicPhone.exe --chat <pasta>\\starsonic-chat.exe
+                                         --capturas capturas-windows\\webview2-atual   (só o item 13)
      python tests/smoke/windows_smoke.py --ensaio --exe <pasta>\\StarsonicPhone.exe --controle 5070
                                          --contato "Ana Ensaio" --capturas capturas-windows
 Precisa do Playwright para Python (tests/smoke/requirements-windows.txt); o Chromium dele não é usado.
@@ -102,9 +128,15 @@ HERE = pathlib.Path(__file__).resolve().parent
 CDP_PORT = 9333
 CDP_URL = "http://127.0.0.1:%d" % CDP_PORT
 DEBUG_ARGUMENT = "--remote-debugging-port=%d" % CDP_PORT
-# A variável WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS toma o lugar dos argumentos que o app passa ao WebView2: o do
-# toque (windows/app/src/WebViewHost.cpp) vai junto, para o app rodar como roda sem a variável.
+# Os argumentos do WebView2 da fumaça vão pela política da máquina, e não pela variável
+# WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: desde o WebView2 150, um processo elevado (o do runner do GitHub) ignora a
+# variável e a política do usuário (HKCU); a da máquina (HKLM) continua valendo. O valor tem o nome do arquivo do exe
+# (o app não tem um Application User Model ID próprio) e vai depois dos argumentos que o app passa; o do toque
+# (windows/app/src/WebViewHost.cpp) vai junto mesmo assim, como ia quando a variável tomava o lugar deles.
 APP_ARGUMENT = "--autoplay-policy=no-user-gesture-required"
+BROWSER_ARGUMENTS_VARIABLE = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
+WEBVIEW2_POLICY_KEY = "Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments"
+POLICY_WAY = "politica da maquina"
 SHORT_HEIGHT = 640   # a área de trabalho baixa da fumaça, em pixels lógicos
 WINDOW_CLASS = "Starsonic Phone"
 NOTICE_CLASS = "Starsonic Phone Aviso"
@@ -187,8 +219,127 @@ class SmokeFailure(Exception):
 
 
 def browser_arguments():
-    """O valor de WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: o CDP na 9333 e o argumento do app."""
+    """Os argumentos do WebView2 de uma abertura da fumaça: o CDP na 9333 e o argumento do app."""
     return " ".join([DEBUG_ARGUMENT, APP_ARGUMENT])
+
+
+def policy_value_name(exe):
+    """O nome do valor da política dos argumentos para este exe: o nome do arquivo ("StarsonicPhone.exe")."""
+    return pathlib.PureWindowsPath(str(exe)).name
+
+
+def launch_environment(inherited, extra_environment):
+    """(o ambiente do app, os argumentos do WebView2): os argumentos vêm da WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS do
+    extra_environment, quando ela está lá (o item 13), ou do browser_arguments(); a variável não fica no ambiente,
+    nem a herdada (ela iria por cima da política num WebView2 antigo)."""
+    extra = dict(extra_environment or {})
+    arguments = extra.pop(BROWSER_ARGUMENTS_VARIABLE, None) or browser_arguments()
+    environment = {key: value for key, value in inherited.items() if key.upper() != BROWSER_ARGUMENTS_VARIABLE}
+    environment["STARSONIC_PERFIL"] = TEST_PROFILE
+    environment["STARSONIC_SOM_NULO"] = "1"
+    environment.update(extra)
+    return environment, arguments
+
+
+# O que havia na política antes da primeira escrita da fumaça, em cada vista do registro: {vista: estado}.
+_POLICY_BEFORE = {}
+_POLICY_NAME = []
+
+
+def _policy_views():
+    import winreg
+    # As duas vistas do registro (a de 64 bits e a de 32 bits): o app é de 32 bits e o Python, de 64, e não se sabe em
+    # qual delas o WebView2 lê a política; se a chave for compartilhada pelas duas, as duas escritas caem no mesmo lugar.
+    return {"64": winreg.KEY_WOW64_64KEY, "32": winreg.KEY_WOW64_32KEY}
+
+
+def _policy_state(view, name):
+    """(as partes do caminho da chave que existem, (o valor, o tipo) ou None)."""
+    import winreg
+    parts = WEBVIEW2_POLICY_KEY.split("\\")
+    existing = 0
+    for depth in range(1, len(parts) + 1):
+        try:
+            winreg.CloseKey(winreg.OpenKeyEx(winreg.HKEY_LOCAL_MACHINE, "\\".join(parts[:depth]), 0,
+                                             winreg.KEY_READ | view))
+        except OSError:
+            break
+        existing = depth
+    value = None
+    if existing == len(parts):
+        with winreg.OpenKeyEx(winreg.HKEY_LOCAL_MACHINE, WEBVIEW2_POLICY_KEY, 0, winreg.KEY_READ | view) as key:
+            try:
+                value = winreg.QueryValueEx(key, name)
+            except OSError:
+                value = None
+    return existing, value
+
+
+def write_browser_policy(exe, arguments):
+    """Os argumentos do WebView2 na política da máquina, para este exe; o estado de antes fica guardado na primeira
+    vez."""
+    import winreg
+    name = policy_value_name(exe)
+    views = _policy_views()
+    # Todas as vistas lidas antes de qualquer escrita: numa chave compartilhada, a escrita numa apareceria na outra.
+    for label, view in views.items():
+        if label not in _POLICY_BEFORE:
+            _POLICY_BEFORE[label] = _policy_state(view, name)
+    # O nome antes da primeira escrita: uma escrita que falha no meio (a segunda vista, um PermissionError) ainda é
+    # desfeita e conferida pelo undo_browser_policy.
+    if name not in _POLICY_NAME:
+        _POLICY_NAME.append(name)
+    for view in views.values():
+        with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, WEBVIEW2_POLICY_KEY, 0,
+                                winreg.KEY_SET_VALUE | view) as key:
+            winreg.SetValueEx(key, name, 0, winreg.REG_SZ, arguments)
+
+
+def undo_browser_policy(result):
+    """A política de volta ao que era (o valor, ou a falta dele, e as chaves que a fumaça criou), conferida pela
+    leitura: result["argumentos_do_webview2"] = {"por", "desfeito"}."""
+    record = result["argumentos_do_webview2"] = {"por": POLICY_WAY, "desfeito": True}
+    if not _POLICY_NAME:
+        return
+    import winreg
+    name = _POLICY_NAME[0]
+    parts = WEBVIEW2_POLICY_KEY.split("\\")
+    done = True
+    for label, view in _policy_views().items():
+        existing, value = _POLICY_BEFORE.get(label, (len(parts), None))
+        try:
+            if existing == len(parts) and value is not None:
+                with winreg.OpenKeyEx(winreg.HKEY_LOCAL_MACHINE, WEBVIEW2_POLICY_KEY, 0,
+                                      winreg.KEY_SET_VALUE | view) as key:
+                    winreg.SetValueEx(key, name, 0, value[1], value[0])
+            else:
+                try:
+                    with winreg.OpenKeyEx(winreg.HKEY_LOCAL_MACHINE, WEBVIEW2_POLICY_KEY, 0,
+                                          winreg.KEY_SET_VALUE | view) as key:
+                        winreg.DeleteValue(key, name)
+                except FileNotFoundError:
+                    pass
+                # As chaves que a fumaça criou, da mais funda para cima, só se ficaram vazias.
+                for depth in range(len(parts), existing, -1):
+                    path = "\\".join(parts[:depth])
+                    try:
+                        with winreg.OpenKeyEx(winreg.HKEY_LOCAL_MACHINE, path, 0, winreg.KEY_READ | view) as key:
+                            subkeys, values, _ = winreg.QueryInfoKey(key)
+                        if subkeys or values:
+                            break
+                        winreg.DeleteKeyEx(winreg.HKEY_LOCAL_MACHINE, path, view, 0)
+                    except FileNotFoundError:
+                        continue
+        except OSError as error:
+            log("a politica do WebView2 (vista de %s bits) nao foi desfeita: %s" % (label, type(error).__name__))
+        try:
+            now = _policy_state(view, name)
+        except OSError:
+            now = None
+        if now != (existing, value):
+            done = False
+    record["desfeito"] = done
+    log("a politica do WebView2 da maquina: desfeita %s" % done)
 
 
 def short_work_area(work, logical_height, dpi):
@@ -670,7 +821,7 @@ def webview_process_rows():
 
 def wait_app_gone(exe, timeout=40):
     """Fecha o app aberto (o que o instalador abriu, por exemplo) e espera o WebView2 dele sair: os argumentos da
-    variável só valem para um WebView2 que ainda não está aberto."""
+    política só valem para um WebView2 que ainda não está aberto."""
     subprocess.run([str(exe), "--sair"], timeout=30)
     if not wait_for(lambda: webview_processes() == 0, timeout, interval=1):
         raise SmokeFailure("o WebView2 de um app anterior continua aberto")
@@ -714,12 +865,10 @@ class App:
 
     def __init__(self, exe, data_dir, extra_environment=None):
         self.exe = pathlib.Path(exe)
-        environment = dict(os.environ)
-        environment["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = browser_arguments()
-        environment["STARSONIC_PERFIL"] = TEST_PROFILE
-        environment["STARSONIC_SOM_NULO"] = "1"
-        environment.update(extra_environment or {})
-        log("abrindo %s --dados %s (%s)" % (self.exe, data_dir, environment["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"]))
+        environment, arguments = launch_environment(os.environ, extra_environment)
+        # Os argumentos pela política da máquina, logo antes do processo (o WebView2 a lê quando o app o abre).
+        write_browser_policy(self.exe, arguments)
+        log("abrindo %s --dados %s (%s)" % (self.exe, data_dir, arguments))
         self.process = subprocess.Popen([str(self.exe), "--dados", str(data_dir)], env=environment,
                                         cwd=str(self.exe.parent))
 
@@ -829,13 +978,25 @@ def main_window(win, pid, timeout=30):
     return hwnd
 
 
+def meeting_inputs(args, exe):
+    """O programa do chat do --chat, conferido com a interface instalada ao lado do exe. O item 13 precisa dele: sem
+    ele, a fumaça falha logo, antes de abrir qualquer coisa."""
+    if not args.chat:
+        raise SmokeFailure("falta o --chat: o programa do chat da fumaca")
+    chat = pathlib.Path(args.chat)
+    if not chat.is_file():
+        raise SmokeFailure("o programa do chat da fumaca nao existe: %s" % chat)
+    if not (exe.parent / "ui" / "index.html").is_file():
+        raise SmokeFailure("a interface nao foi instalada: falta %s" % (exe.parent / "ui" / "index.html"))
+    return chat
+
+
 def run_smoke(args, result):
     from playwright.sync_api import sync_playwright
 
     win = Win32()
     exe = pathlib.Path(args.exe).resolve()
-    if not (exe.parent / "ui" / "index.html").is_file():
-        raise SmokeFailure("a interface nao foi instalada: falta %s" % (exe.parent / "ui" / "index.html"))
+    chat = meeting_inputs(args, exe)
     data_dir = pathlib.Path(tempfile.mkdtemp(prefix="starsonic-fumaca-"))
     result["dados"] = str(data_dir)
     capturas = pathlib.Path(args.capturas)
@@ -1034,11 +1195,21 @@ def run_smoke(args, result):
             log("OK: a lista da empresa veio do caminho (tambem aberto como no Excel), os erros do caminho apareceram, "
                 "o nome dela chegou a recebida, as janelas de arquivo abriram e cancelaram, e o --sair fechou com uma "
                 "delas aberta")
+
+            # 13. (0.5.0) A reunião dentro da janela do app (reuniao_fumaca.py recebe este módulo: um import daria uma
+            # segunda cópia dele, com outra SmokeFailure).
+            from reuniao_fumaca import run_meeting
+            run_meeting(sys.modules[__name__], pw, win, exe, capturas, result, problems, chat)
+            if problems:
+                raise SmokeFailure("; ".join(problems))
+            log("OK: a pagina da reuniao abriu no quadro da janela do app, a camera, o microfone, o alto-falante e a "
+                "tela chegaram a ela pela regra do app, e as recusas aconteceram")
     finally:
         if app:
             app.kill()
         registrar.stop()
         show_log(data_dir / "diagnostico.log")
+        undo_browser_policy(result)
 
 
 PAGE_STATE_SCRIPT = """() => ({
@@ -2445,6 +2616,35 @@ def quit_with_file_dialog_open(win, exe, app, hwnd, page, browser, data_dir, rec
         problems.append("o --sair com a janela de importar aberta nao fechou sozinho: %s" % info)
 
 
+def run_meeting_only(args, result):
+    """--reuniao: só o item 13 (a reunião dentro da janela do app), como na fumaça inteira. O job windows o roda de novo
+    depois de atualizar o WebView2 da máquina."""
+    from playwright.sync_api import sync_playwright
+    from reuniao_fumaca import run_meeting
+
+    win = Win32()
+    exe = pathlib.Path(args.exe).resolve()
+    chat = meeting_inputs(args, exe)
+    capturas = pathlib.Path(args.capturas)
+    problems = []
+    registrar = None
+    try:
+        wait_app_gone(exe)
+        # A conta da pessoa (o ramal 2001) entra no registrador falso: o chat só conhece a pessoa de uma conta conectada.
+        registrar = Registrar(args.controle, python=args.python)
+        with sync_playwright() as pw:
+            # reuniao_fumaca.py recebe este módulo: um import daria uma segunda cópia dele, com outra SmokeFailure.
+            run_meeting(sys.modules[__name__], pw, win, exe, capturas, result, problems, chat)
+        if problems:
+            raise SmokeFailure("; ".join(problems))
+        log("OK: a pagina da reuniao abriu no quadro da janela do app, a camera, o microfone, o alto-falante e a "
+            "tela chegaram a ela pela regra do app, e as recusas aconteceram")
+    finally:
+        if registrar is not None:
+            registrar.stop()
+        undo_browser_policy(result)
+
+
 def run_rehearsal(args, result):
     from playwright.sync_api import sync_playwright
 
@@ -2494,7 +2694,9 @@ def main(argv):
     parser.add_argument("--capturas", default="capturas-windows")
     parser.add_argument("--controle", type=int, default=5070, help="porta de controle do registrador falso")
     parser.add_argument("--python", default=sys.executable, help="o Python que roda o registrador falso")
+    parser.add_argument("--chat", default="", help="o programa do chat da fumaca (starsonic-chat.exe), para o item 13")
     parser.add_argument("--ensaio", action="store_true", help="o ensaio da atualizacao da rc.7 (app ja aberto)")
+    parser.add_argument("--reuniao", action="store_true", help="so o item 13: a reuniao dentro da janela do app")
     parser.add_argument("--contato", default="Ana Ensaio", help="no ensaio: o contato que veio da rc.7")
     parser.add_argument("--registros-antes", type=int, default=0,
                         help="no ensaio: quantos REGISTER do ramal o registrador aceitou antes do app novo (os da rc.7)")
@@ -2505,10 +2707,10 @@ def main(argv):
         except AttributeError:
             pass
     pathlib.Path(args.capturas).mkdir(parents=True, exist_ok=True)
-    result = {"modo": "ensaio" if args.ensaio else "fumaca"}
+    result = {"modo": "ensaio" if args.ensaio else "reuniao" if args.reuniao else "fumaca"}
     code = 0
     try:
-        (run_rehearsal if args.ensaio else run_smoke)(args, result)
+        {"ensaio": run_rehearsal, "reuniao": run_meeting_only, "fumaca": run_smoke}[result["modo"]](args, result)
         result["ok"] = True
     except Exception as error:   # noqa: BLE001 - qualquer falha reprova o teste com a mensagem
         result["ok"] = False
@@ -2517,6 +2719,15 @@ def main(argv):
         if os.environ.get("GITHUB_ACTIONS") == "true":
             text = str(error).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
             print("::error title=windows_smoke::" + text, flush=True)
+        code = 1
+    # A política da máquina que não voltou ao que era reprova, depois de tudo.
+    if (result.get("argumentos_do_webview2") or {}).get("desfeito") is False:
+        sentence = "a politica dos argumentos do WebView2 nao voltou ao que era na maquina"
+        result["erro"] = (result["erro"] + "; " + sentence) if result.get("erro") else sentence
+        result["ok"] = False
+        print("FALHOU: " + sentence, flush=True)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print("::error title=windows_smoke::" + sentence, flush=True)
         code = 1
     (pathlib.Path(args.capturas) / ("resultado-%s.json" % result["modo"])).write_text(
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

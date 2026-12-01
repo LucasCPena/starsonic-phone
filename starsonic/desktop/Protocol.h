@@ -89,6 +89,13 @@ enum class CommandKind {
     RoomRemove,      // tirar o convidado do id da sala (salaTirar)
     RoomEnd,         // encerrar a sala para todos (salaEncerrar)
     RoomReturn,      // voltar para a sala, com a ligacao de fora (salaVoltar)
+    MeetingBrowser,  // as reunioes (so no Windows; os campos em Command::meeting): reuniaoNavegador
+    MeetingRequest,  // o pedido para entrar que o aviso mostra, ou nenhum (reuniaoPedido)
+    MeetingAnswer,   // a resposta da pagina do aviso a esse pedido (reuniaoResposta)
+    MeetingShow,     // o clique fora dos botoes do aviso (reuniaoMostrar)
+    MeetingLink,     // o link do chat da reuniao, no navegador padrao (reuniaoLink; o campo url; so no Windows)
+    VoiceOnly,       // as ligacoes so de voz enquanto ligado: o answer e o dial sem o video (soVoz; o ligado em
+                     // Command::on; so no Windows)
 };
 
 // Um servidor da lista do administrador (adminSet e o estado): o endereco (UTF-8) e a porta (UDP e TCP).
@@ -128,6 +135,19 @@ struct ChatFields {
     std::string fileName;         // chatDownload: nome (1 a 255 caracteres)
 };
 
+// Os campos dos comandos das reunioes, ja conferidos (docs/ponte-windows.md). O codigo, o passe, o id, o nome e o
+// assunto nunca vao ao diagnostico.
+struct MeetingFields {
+    std::string code;            // reuniaoNavegador: codigo (ValidMeetingCode)
+    std::string pass;            // reuniaoNavegador: passe (ValidMeetingPass; "" sem ele)
+    bool hasRequest = false;     // reuniaoPedido: veio o pedido
+    std::string requestId;       // reuniaoPedido: pedido.id; reuniaoResposta: pedido (ValidMeetingRequestId)
+    std::string requestName;     // reuniaoPedido: pedido.nome (1 a 120 caracteres, sem controle)
+    std::optional<std::string> requestSubject;   // reuniaoPedido: pedido.assunto (0 a 120, sem controle); null
+    bool hidden = false;         // reuniaoPedido: escondida
+    std::string answer;          // reuniaoResposta: resposta ("aceitar", "recusar" ou "fechar")
+};
+
 // Um comando lido. So os campos do comando valem; os outros ficam vazios.
 struct Command {
     CommandKind kind = CommandKind::Ready;
@@ -147,7 +167,7 @@ struct Command {
     // hangup: o id do cartao (ausente: a ligacao ativa; 0: a feita que ainda nao tem id). salaTirar (0.4.0): o id do
     // convidado (sempre presente, de 1 para cima).
     std::optional<int> callId;
-    // hold e mute (ausente: troca); setDnd e setAutoAnswer (sempre presente).
+    // hold e mute (ausente: troca); setDnd, setAutoAnswer e soVoz (o ligado; sempre presente).
     std::optional<bool> on;
     // setAutoAnswer (ausente: o tempo de agora).
     std::optional<int> seconds;
@@ -179,15 +199,20 @@ struct Command {
     std::string link;
     // Os do chat (0.2.0).
     ChatFields chat;
+    // As das reunioes.
+    MeetingFields meeting;
     // 0.3.0: o video. video: o dial (tambem com contato) e o answer com video; ausente, false. camera: o on. setVideo:
     // cameraName ("" = a primeira camera) e h264 (a chave da pessoa); ausentes ficam como estao. cameraTest: o on. videoViews: page
-    // ("principal" | "aviso") e views, como vieram. videoWindow: mode, como veio (o nucleo ignora o que nao e dos tres).
+    // ("principal" | "aviso") e views, como vieram. videoWindow: mode, como veio (o nucleo ignora o que nao e dos
+    // tres), e fixed (o fixo; ausente, false): um tamanho que nenhuma ligacao pediu, e o fim da ultima nao o toma de
+    // volta.
     bool video = false;
     std::optional<std::string> cameraName;
     std::optional<bool> h264;
     std::string page;
     std::vector<std::string> views;
     std::string mode;
+    bool fixed = false;
     // noticeHeight: a altura pedida (de 168 a 480, pixels logicos).
     int noticeHeight = 0;
 };
@@ -324,6 +349,7 @@ struct ChatView {                   // chat (0.2.0, so no Windows). A chave nunc
 // video (0.3.0): as escolhas do video e o estado da camera e do modulo H.264. No iPhone, tudo neutro (ligado false).
 struct VideoView {
     bool on = false;                            // ligado: ha algum codec ligado (VideoEnabled, sem olhar o modulo)
+    bool voiceOnly = false;                     // soVoz: as ligacoes so de voz (o ultimo soVoz da interface)
     std::vector<std::string> cameras;           // cameras: os nomes, na ordem do motor
     std::string camera;                         // camera: o nome escolhido ("" = a primeira)
     bool cameraDisconnected = false;            // cameraDesconectada: o nome escolhido nao esta em cameras
@@ -332,6 +358,14 @@ struct VideoView {
     bool h264Person = false;                    // h264.pessoa: a chave da pessoa
     H264State h264State = H264State::Off;       // h264.situacao: "desligado" | "baixando" | "instalado" | "falhou"
     std::string window = "normal";              // janela: "normal" | "grande" | "telaCheia"
+};
+
+// reuniao (so no Windows): o pedido para entrar que o aviso mostra. So na memoria; nunca no diagnostico.
+struct MeetingRequestView {
+    std::string id;                          // reuniao.pedido.id
+    std::string name;                        // reuniao.pedido.nome
+    std::optional<std::string> subject;      // reuniao.pedido.assunto (null: o app nao sabe)
+    bool hidden = true;                      // reuniao.escondida
 };
 
 struct BridgeState {
@@ -358,6 +392,7 @@ struct BridgeState {
     CompanyView company;                    // empresa (rc.4)
     std::optional<ChatView> chat;           // chat (0.2.0): so no Windows; nada no iPhone
     VideoView video;                        // video (0.3.0)
+    std::optional<MeetingRequestView> meeting;   // reuniao: so com um pedido guardado (Windows)
     // O modo iPhone: plataforma "ios", agenda, rotaAudio e config.bipeTecla. Nada (o Windows): o estado de sempre,
     // sem nenhum campo a mais.
     std::optional<IPhoneView> iphone;
@@ -393,5 +428,11 @@ std::string WindowMessage(bool inFront);
 // {"v":1,"type":"abrir","tela":"chat","conversa":N} (0.2.0): a pessoa clicou no aviso do chat; com a conversa 0, a aba
 // Chat.
 std::string OpenChatMessage(int64_t conversation);
+// {"v":1,"type":"reuniaoResposta","pedido":"...","resposta":"aceitar"|"recusar"|"fechar"}: a resposta da pagina do
+// aviso ao pedido que ele mostra, para a interface da janela principal.
+std::string MeetingAnswerMessage(const std::string& requestId, const std::string& answer);
+// {"v":1,"type":"abrir","tela":"reunioes"}: a pessoa clicou no aviso de um pedido, e a interface vai para a aba
+// Reunioes.
+std::string OpenMeetingsMessage();
 
 }  // namespace starsonic

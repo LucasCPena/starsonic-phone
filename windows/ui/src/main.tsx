@@ -26,6 +26,14 @@
 // saem para a aba Chat quando ela sai da lista (R26), e todas, quando a pessoa não está mais no chat. O toast delas é
 // o mesmo da ponte (R31), também o dos arquivos da conversa (Task 7). Um arquivo arrastado para a janela nunca navega
 // (R39).
+// (Reuniões) A sexta aba (Ctrl+6) é do reunioes/: o cliente das reuniões (reunioes/cliente.ts) usa a sessão do cliente
+// do chat, e a aba só aparece depois da primeira leitura que dá certo (as reuniões liberadas para a empresa).
+// (3b) A reunião dentro do app (reunioes/vista.ts e telas/Reuniao.tsx): a vista é montada uma vez, junto da tela de
+// agora e fora da raiz dela (o `comVista`): enquanto a reunião está na vista, a tela de baixo fica inerte e o aviso
+// curto vai para a vista. Ao fechar, a aba Reuniões. (Task 6) A ligação que toca com a vista à vista é o cartão da tela
+// 12, por cima da página (telas/CartaoDaLigacao.tsx), e a janela não muda; na pausa (a vista escondida), a tela da
+// ligação de sempre, só de voz e sem o grande, com a faixa da tela 13; com a ligação em espera pelo "Voltar para a
+// reunião", o cartão da espera. As ligações e o emEspera vão às duas pausas: a da vista e a do navegador.
 // (0.3.0) O vídeo: as memórias das vistas desta página (video/vistas.ts) são guardadas uma vez, junto com a ponte, e vão
 // às vistas de vídeo pelo VideoContexto. Os avisos do vídeo (os toasts do AVISOS_DE_5_S) ficam 5 s na tela; os outros,
 // os 2 s de sempre. (Task 8) O chat na ligação: numa ligação com um colega do chat (video/chatDaLigacao.ts), o Chat da
@@ -36,7 +44,7 @@
 // `salaEmCima`, só no Windows) toma o lugar da tela da ligação na janela normal (sala/TelaDaSala.tsx). Com você fora dela
 // (a ligação de fora atendida, ou a sala de volta ainda em espera: o `foraDaSala`), a faixa "Você está fora da sala"
 // (sala/FaixaForaDaSala.tsx) fica entre a barra da ligação e a tela; com a sala embaixo, a tela é a de uma ligação, sem o Chat.
-import { render } from 'preact';
+import { render, type JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { createBridge } from './bridge';
 import { ChatCliente } from './chat/cliente';
@@ -49,6 +57,16 @@ import { NovoGrupo } from './chat/telas/NovoGrupo';
 import { PorPessoas } from './chat/telas/PorPessoas';
 import type { Conversa as ConversaDaLista } from './chat/tipos';
 import { useAcao, useVistaChat } from './chat/usarChat';
+import { ReunioesCliente } from './reunioes/cliente';
+import { podeVoltarDaLigacao, ReuniaoNoApp } from './reunioes/vista';
+import { Aba as AbaReunioes, type LinkDoApp } from './reunioes/telas/Aba';
+import { SEM_CHAT_ENTRE_PELO_NAVEGADOR, SERVIDOR_NAO_RESPONDEU } from './reunioes/textos';
+import { Fechar } from './reunioes/telas/Fechar';
+import { Nova as NovaReuniao } from './reunioes/telas/Nova';
+import { avisoDaLigacao, CartaoDaLigacao } from './reunioes/telas/CartaoDaLigacao';
+import { FaixaDoTelefone, FaixaForaDaReuniao } from './reunioes/telas/Faixas';
+import { Reuniao, useVistaDaReuniao } from './reunioes/telas/Reuniao';
+import { useVistaReunioes } from './reunioes/usarReunioes';
 import { AdminLogin } from './components/AdminLogin';
 import { Atualizacao } from './components/Atualizacao';
 import { BackBar } from './components/BackBar';
@@ -80,13 +98,16 @@ import { useLayout } from './layout';
 import { applyIphoneViewport, IPHONE_TABS, isIos } from './plataforma';
 import type { Send, Tab, View } from './types';
 import { useColegaDaLigacao } from './video/chatDaLigacao';
-import { videoDoApp } from './video/estado';
+import { soVozDoApp, videoDoApp } from './video/estado';
 import { FaixaDaLigacao } from './video/FaixaDaLigacao';
+import { AvisoOuvindo } from './reunioes/AvisoOuvindo';
 import { AVISOS_DE_5_S } from './video/textos';
 import { criarVideoDaPagina, VideoContexto } from './video/vistas';
 
 const bridge = createBridge();
 const chatCliente = new ChatCliente({ bridge, base: enderecoDoChat() });
+const reunioesCliente = new ReunioesCliente({ chat: chatCliente, bridge, base: enderecoDoChat() });
+const reuniaoNoApp = new ReuniaoNoApp({ reunioes: reunioesCliente, chat: chatCliente, bridge, base: enderecoDoChat() });
 const videoDaPagina = criarVideoDaPagina(bridge, 'principal');
 // (0.2.0, R39) Um arquivo arrastado para a janela nunca navega, em lugar nenhum dela: sem isto, o WebView2 abriria o
 // file:// do arquivo (e o núcleo gravaria o caminho dele no diagnóstico). Só a conversa que recebe arquivos (com o
@@ -97,13 +118,17 @@ for (const tipo of ['dragover', 'drop'] as const) {
   });
 }
 const ringer = createRinger();
+const ORIGEM_DO_CHAT = new URL(enderecoDoChat()).origin;
 const TOAST_MS = 2000;
 /** (vídeo, etapa 2) Os avisos do vídeo (a câmera, o H.264, a recusa) ficam mais tempo: dizem o que fazer. */
 const TOAST_DO_VIDEO_MS = 5000;
-/** As abas do Windows, na ordem da navegação: com o computador ligado ao chat, também o Chat. */
-const ABAS_COM_CHAT = TABS.map((t) => t.tab);
+/** As abas do Windows, na ordem da navegação: com o computador ligado ao chat, também o Chat e, com as reuniões
+ *  liberadas, as Reuniões. */
+const ABAS_COM_REUNIOES = TABS.map((t) => t.tab);
+const ABAS_COM_CHAT = ABAS_COM_REUNIOES.filter((t) => t !== 'reunioes');
 const ABAS_SEM_CHAT = ABAS_COM_CHAT.filter((t) => t !== 'chat');
-/** Ctrl+1 a 5: as abas na ordem da navegação (o 5, o Chat, só com o computador ligado ao chat). */
+/** Ctrl+1 a 6: as abas na ordem da navegação (o 5, o Chat, só com o computador ligado ao chat; o 6, as Reuniões,
+ *  só com a aba à vista). */
 const TECLA_ABA: Record<string, Tab> = Object.fromEntries(TABS.map((t, i) => [String(i + 1), t.tab]));
 
 /**
@@ -150,17 +175,29 @@ function conversaDaTela(v: View): number | null {
 }
 
 const ABA_CHAT: View = { kind: 'tab', tab: 'chat' };
+const ABA_REUNIOES: View = { kind: 'tab', tab: 'reunioes' };
+
+/** O mais que o link do app espera o chat decidir se a aba Reuniões aparece. */
+const ESPERA_DO_LINK_MS = 30_000;
 
 function App() {
   const [state, setState] = useState<AppState | null>(null);
   const [view, setView] = useState<View>(initialView);
   const [toast, setToast] = useState<{ texto: string; vez: number } | null>(null);
+  // (Reuniões) O link do app que espera a aba Reuniões pôr no campo e entrar.
+  // Ele espera no App até o chat responder (`pronto` falso) e então vai à aba, que o serve uma vez. A `vez` nunca
+  // volta.
+  const [linkDoApp, setLinkDoApp] = useState<(LinkDoApp & { conta: string | null; pronto: boolean }) | null>(null);
+  const contadorDoLink = useRef(0);
   // O último toast e quantos chegaram (nunca volta a zero): a edição do atalho sabe que o C++ recusou (o motivo vem num
   // toast, com o texto da loja) e distingue essa resposta de um aviso de outra coisa.
   const [toasts, setToasts] = useState({ n: 0, texto: '' });
   const [reinstalar, setReinstalar] = useState(false);
   // A pergunta da atualização aberta (o `update` do C++), até a resposta.
   const [atualizacao, setAtualizacao] = useState<{ versao: string; notas: string; vez: number } | null>(null);
+  // (3b) A pergunta "Sair da reunião?" (o fechar da janela e o "Atualizar agora" com a pessoa na reunião): `saindo` é o
+  // `sair` no ar.
+  const [pergunta, setPergunta] = useState<{ para: 'fechar' | 'atualizar'; saindo: boolean } | null>(null);
   // (rc.4) A lista da empresa da última contatosEmpresa (a de `vez` mais alta: uma mais velha que chega atrasada não vale).
   const [daEmpresa, setDaEmpresa] = useState<{ vez: number; contatos: CompanyContact[] }>({ vez: 0, contatos: [] });
   // (iPhone) A agenda da última mensagem `agenda` (a de `vez` mais alta, como a da empresa) e as sugestões dela.
@@ -182,8 +219,6 @@ function App() {
   const send = useCallback<Send>((command) => bridge.send(command), []);
   const layout = useLayout();
   const ios = isIos(state);
-  // (vídeo, etapa 2) O Ligar com vídeo das telas: só com o vídeo ligado (neutro no iPhone).
-  const comVideo = state !== null && videoDoApp(state).ligado;
 
   useEffect(() => {
     bridge.onVersionMismatch(() => setReinstalar(true));
@@ -220,7 +255,21 @@ function App() {
         if (noIphone.current && msg.tela === 'recentes') setView({ kind: 'tab', tab: 'recentes' });
         else if (!noIphone.current && msg.tela === 'chat') {
           setView(msg.conversa > 0 ? { kind: 'chatConversa', conversa: msg.conversa, back: ABA_CHAT } : ABA_CHAT);
+        } else if (!noIphone.current && msg.tela === 'reunioes') {
+          // (Reuniões) O clique fora dos botões do aviso do pedido: a aba Reuniões, se ela existe (a tecla Ctrl + 6 tem
+          // a mesma regra). Sem ela, a pessoa fica onde estava.
+          // A reunião do app, escondida pelo "Telefone" e sem ligação: o clique volta para ela.
+          if (reuniaoNoApp.vista().fase === 'naReuniao' && !atual.current?.ligacao) reuniaoNoApp.voltar();
+          else if (atual.current?.chat?.ligado && reunioesCliente.vista().aba) setView(ABA_REUNIOES);
+        } else if (!noIphone.current && msg.tela === 'reuniao') {
+          // (Reuniões) O link do app (starsonic://reuniao/<código>): espera o chat responder (o efeito do `linkDoApp`)
+          // e então vai à aba Reuniões, com o link no campo e o "Entrar" dele. Um link novo toma o lugar do que espera.
+          const conta = atual.current?.conta?.id ?? null;
+          setLinkDoApp({ codigo: msg.codigo, vez: ++contadorDoLink.current, conta, pronto: false });
         }
+      } else if (msg.type === 'reuniaoResposta') {
+        // (Reuniões) A resposta do aviso ao pedido que ele mostra: o cliente tira o pedido e chama a rota.
+        if (!noIphone.current) void reunioesCliente.responder(msg.pedido, msg.resposta);
       }
     });
     bridge.send({ cmd: 'ready' });
@@ -252,6 +301,161 @@ function App() {
     contaEmUso?.status,
   ]);
 
+  // As reuniões: a aba só existe com o chat ligado e depois de uma leitura que deu certo (vistaReunioes.aba). Com ela
+  // na vista (a aba aberta, sem ligação nem tela por cima), o cliente lê a lista na hora e a cada 30 s.
+  const vistaReunioes = useVistaReunioes(reunioesCliente);
+  const vistaDaReuniao = useVistaDaReuniao(reuniaoNoApp);
+  const reuniaoAberta = vistaDaReuniao.fase !== 'nenhuma';
+  // (vídeo, etapa 2) O Ligar com vídeo das telas: só com o vídeo ligado (neutro no iPhone). (3b) Com a reunião aberta
+  // dentro do app (e com o soVoz do núcleo), nenhum: as ligações são só de voz, e a câmera é da reunião.
+  const comVideo = state !== null && videoDoApp(state).ligado && !soVozDoApp(state) && !reuniaoAberta;
+  // A vista cobre a janela (e a tela de baixo fica inerte) enquanto não está escondida pelo "Telefone".
+  const reuniaoCobre = reuniaoAberta && !vistaDaReuniao.escondida;
+  const reunioesNaVista =
+    !ios &&
+    !reuniaoCobre &&
+    resumoDoChat?.ligado === true &&
+    vistaReunioes.aba &&
+    view.kind === 'tab' &&
+    view.tab === 'reunioes' &&
+    !state?.ligacao &&
+    state?.tela !== 'entrar';
+  // Um efeito de layout: a leitura sai na hora que a aba entra na vista (o useEffect espera o próximo quadro).
+  useLayoutEffect(() => {
+    reunioesCliente.abaAVista(reunioesNaVista);
+  }, [reunioesNaVista]);
+  // As ligações do estado vão à reunião do app (a pausa dela e o emEspera do "Voltar para a reunião") e, com o emEspera
+  // dela, à pausa da reunião aberta no navegador: a mesma regra. O emEspera também muda sem estado novo (o Voltar e o
+  // Voltar à ligação). Um efeito de layout: o useEffect não roda com o relógio da página parado nos testes.
+  const ligacaoDoEstado = state?.ligacao ?? null;
+  const emEsperaNoApp = vistaDaReuniao.emEspera;
+  useLayoutEffect(() => {
+    if (!ios) {
+      reuniaoNoApp.ligacoes(ligacaoDoEstado);
+      reunioesCliente.ligacoes(ligacaoDoEstado, reuniaoNoApp.vista().emEspera);
+    }
+  }, [ligacaoDoEstado, emEsperaNoApp]);
+  // A reunião da vista é dita ao cliente das reuniões: os pedidos dela vão ao aviso com o `escondida`, e ela fica
+  // fora da pausa do navegador. Um efeito de layout: o useEffect não roda com o relógio da página parado nos testes.
+  // Com a página no `fora` (a queda, a vista à vista), a pessoa deixa de estar na reunião para o app: o aviso do canto
+  // e a pausa do navegador a esquecem.
+  const codigoNoApp = vistaDaReuniao.fase === 'fora' ? null : (vistaDaReuniao.reuniao?.codigo ?? null);
+  const escondidaNoApp = vistaDaReuniao.escondida;
+  useLayoutEffect(() => {
+    reunioesCliente.reuniaoNoApp(codigoNoApp === null ? null : { codigo: codigoNoApp, escondida: escondidaNoApp });
+  }, [codigoNoApp, escondidaNoApp]);
+  // Os aparelhos das Configurações vão à reunião no app: no passe e, depois, a cada troca.
+  const microfoneDoEstado = state?.audio.microfone;
+  const altoFalanteDoEstado = state?.audio.altoFalante;
+  const cameraDoEstado = state?.video?.camera;
+  useLayoutEffect(() => {
+    if (microfoneDoEstado === undefined || altoFalanteDoEstado === undefined) return;
+    reuniaoNoApp.aparelhos({
+      microfone: microfoneDoEstado,
+      altoFalante: altoFalanteDoEstado,
+      camera: cameraDoEstado ?? '',
+    });
+  }, [microfoneDoEstado, altoFalanteDoEstado, cameraDoEstado]);
+  // A aba some com a pessoa nela (o semReunioes, o chat desligado): a vista vai para o Teclado de fato, e não só a
+  // tela.
+  // Sem isto, a aba que volta (as reuniões liberadas de novo) puxaria a pessoa de volta para ela sozinha.
+  const abaDasReunioes = !ios && resumoDoChat?.ligado === true && vistaReunioes.aba;
+  useLayoutEffect(() => {
+    if (abaDasReunioes) return;
+    setView((v) => {
+      const daAba = v.kind === 'tab' && v.tab === 'reunioes';
+      return daAba || v.kind === 'reuniaoNova' ? { kind: 'tab', tab: 'teclado' } : v;
+    });
+  }, [abaDasReunioes]);
+  // O link que ainda espera a aba é largado 30 s depois de chegar, com o aviso do sem chat (o chat fica em
+  // `precisaConta` enquanto a conta do telefone não conecta, sem prazo). O efeito sai (e o relógio com ele) quando o
+  // link é decidido.
+  const vezDoLinkQueEspera = linkDoApp !== null && !linkDoApp.pronto ? linkDoApp.vez : null;
+  useEffect(() => {
+    if (vezDoLinkQueEspera === null) return;
+    const relogio = setTimeout(() => {
+      reunioesCliente.avisar(SEM_CHAT_ENTRE_PELO_NAVEGADOR);
+      setLinkDoApp((x) => (x?.vez === vezDoLinkQueEspera ? null : x));
+    }, ESPERA_DO_LINK_MS);
+    return () => clearTimeout(relogio);
+  }, [vezDoLinkQueEspera]);
+  // O clique num link de reunião numa conversa do chat segue o caminho do link do app: o mesmo `linkDoApp`, servido
+  // uma vez pelo efeito de baixo para a conta do momento (um clique novo toma o lugar do que espera).
+  const entrarPelaConversa = useCallback((codigo: string) => {
+    setLinkDoApp({ codigo, vez: ++contadorDoLink.current, conta: atual.current?.conta?.id ?? null, pronto: false });
+  }, []);
+  // O link do app (starsonic://reuniao/<código>) espera o chat responder pela primeira vez e é servido ou largado uma
+  // única vez, só para a pessoa de quando chegou (a troca de conta o larga, sem aviso). O app nunca entra sozinho:
+  // largado, ele não volta quando a conexão voltar.
+  const situacaoDoChat = vistaChat.situacao;
+  useEffect(() => {
+    const l = linkDoApp;
+    if (ios || l === null || l.pronto) return;
+    const largar = (aviso?: string) => {
+      if (aviso !== undefined) reunioesCliente.avisar(aviso);
+      setLinkDoApp((x) => (x?.vez === l.vez ? null : x));
+    };
+    // Um link que chegou sem conta conhecida (o primeiro estado ainda não desenhado, ou a conta que aparece depois)
+    // adota a primeira conta que aparecer; entre duas contas conhecidas, a troca larga o link, sem aviso.
+    if (l.conta === null && contaEmUso !== null) return setLinkDoApp({ ...l, conta: contaEmUso.id });
+    if (l.conta !== null && contaEmUso?.id !== l.conta) return largar();
+    if (resumoDoChat?.ligado !== true) return largar(SEM_CHAT_ENTRE_PELO_NAVEGADOR);
+    if (situacaoDoChat === 'fora') return largar(SERVIDOR_NAO_RESPONDEU);
+    if (situacaoDoChat !== 'pronto' || !vistaReunioes.respondeu) return;
+    // A leitura que falhou (ou a lista sem conexão) é o chat que não respondeu; sem a aba e sem falha, é o chat sem as
+    // reuniões (o 403 semReunioes).
+    if (!vistaReunioes.conectado) return largar(SERVIDOR_NAO_RESPONDEU);
+    if (!vistaReunioes.aba) return largar(SEM_CHAT_ENTRE_PELO_NAVEGADOR);
+    if (state?.ligacao) {
+      // A aba não é desenhada com a tela da ligação por cima: o Entrar recusa direto, e o erro dele vai ao aviso curto.
+      void reuniaoNoApp.entrar(l.codigo).then((r) => {
+        if (!r.ok && r.erro !== null) reunioesCliente.avisar(r.erro);
+      });
+      return largar();
+    }
+    setView(ABA_REUNIOES);
+    setLinkDoApp({ ...l, pronto: true });
+  }, [
+    linkDoApp,
+    contaEmUso?.id,
+    resumoDoChat?.ligado,
+    situacaoDoChat,
+    vistaReunioes.respondeu,
+    vistaReunioes.aba,
+    vistaReunioes.conectado,
+    state?.ligacao != null,
+  ]);
+  // A vista da reunião fechou: a aba Reuniões (e, com ela de volta à vista, a lista lida de novo). Sem a aba (ela sumiu
+  // com a vista aberta), o Teclado: a pessoa não é puxada para a aba quando ela voltar.
+  // (Task 7) A vista que fecha escondida (o fim ou a queda no "Telefone" ou na pausa de uma ligação) deixa a pessoa
+  // onde está, com o aviso curto.
+  const reuniaoEstavaAberta = useRef(false);
+  const reuniaoCobriaAntes = useRef(false);
+  useLayoutEffect(() => {
+    if (reuniaoEstavaAberta.current && !reuniaoAberta && reuniaoCobriaAntes.current) {
+      setView(abaDasReunioes ? ABA_REUNIOES : { kind: 'tab', tab: 'teclado' });
+    }
+    reuniaoEstavaAberta.current = reuniaoAberta;
+    reuniaoCobriaAntes.current = reuniaoCobre;
+  }, [reuniaoAberta, reuniaoCobre]);
+  // A pergunta de sair some se a pessoa deixa a reunião sozinha (o fim, a queda) sem ter escolhido; com o `sair` no ar,
+  // ela fica até ele terminar.
+  useLayoutEffect(() => {
+    if (pergunta && !pergunta.saindo && vistaDaReuniao.fase !== 'naReuniao') setPergunta(null);
+  }, [pergunta, vistaDaReuniao.fase]);
+  // A pergunta dá lugar a uma ligação que começa a tocar (o "Atender" do cartão fica sob a pergunta modal) e, a da
+  // atualização, a qualquer ligação (o núcleo não atualiza com uma). Com o `sair` no ar, ela fica.
+  const tocandoAgora = state?.ligacao?.top.phase === 'ringing';
+  const comLigacao = state?.ligacao != null;
+  const tocavaAntes = useRef(false);
+  useLayoutEffect(() => {
+    const comecouATocar = tocandoAgora && !tocavaAntes.current;
+    tocavaAntes.current = tocandoAgora;
+    if (pergunta && !pergunta.saindo && (comecouATocar || (pergunta.para === 'atualizar' && comLigacao))) {
+      setPergunta(null);
+    }
+  }, [pergunta, tocandoAgora, comLigacao]);
+
   // (0.2.0) A conversa das vistas chatConversa, chatMembros e chatPor, quando a lista já a tem. Uma que não está nela
   // com a lista já lida (o aviso de uma conversa que saiu, ou que não existe; o grupo de que a pessoa saiu ou foi tirada,
   // R26) leva à aba Chat; as telas do chat fora da aba também vão para ela quando a pessoa não está mais no chat.
@@ -265,6 +469,25 @@ function App() {
   // (0.2.0) O toast das telas do chat (R31): o mesmo da ponte, sem contar como um toast do C++ (os `toasts` da edição do
   // atalho são só os dele).
   const avisarNaTela = useCallback((texto: string) => setToast((t) => ({ texto, vez: (t?.vez ?? 0) + 1 })), []);
+  // (Reuniões) O aviso curto do cliente das reuniões (o erro do "Abrir no navegador" do menu) é um toast como os
+  // outros: cada `vez` nova é um aviso novo (o da vista de quando a tela abriu já passou).
+  const avisoDasReunioes = useRef(vistaReunioes.avisoCurto?.vez ?? 0);
+  useLayoutEffect(() => {
+    const aviso = vistaReunioes.avisoCurto;
+    if (aviso && aviso.vez !== avisoDasReunioes.current) {
+      avisoDasReunioes.current = aviso.vez;
+      avisarNaTela(aviso.texto);
+    }
+  }, [vistaReunioes.avisoCurto, avisarNaTela]);
+  // (Task 7) O aviso curto do fim da reunião (cada `vez` nova é um fim; o que não diz nada vem com o texto null).
+  const fimDaReuniao = useRef(vistaDaReuniao.fim?.vez ?? 0);
+  useLayoutEffect(() => {
+    const fim = vistaDaReuniao.fim;
+    if (fim && fim.vez !== fimDaReuniao.current) {
+      fimDaReuniao.current = fim.vez;
+      if (fim.texto !== null) avisarNaTela(fim.texto);
+    }
+  }, [vistaDaReuniao.fim, avisarNaTela]);
   // (vídeo, etapa 2) O chat na ligação: o colega da ligação de cima no chat (o Chat), a ação do Chat (a falha do pedido é
   // o toast das telas do chat), a conversa que ele abriu, com o id da ligação de cima (ela sai quando a de cima muda), e a
   // conversa da ligação na tela no último desenho com a ligação (no fim dela, ela fica).
@@ -278,9 +501,20 @@ function App() {
   }, [idDeCima]);
   // Outra pessoa no chat (a troca de conta, o chat que desligou ou saiu): as telas do chat da de antes saem.
   const euNoChat = vistaChat.eu?.id ?? null;
+  // A chave da lista segue o último id da pessoa: do chat entrando (sem pessoa) para o primeiro id não muda (a lista
+  // não nasce de novo, o menu do "+" aberto fica aberto); de um id para outro, muda.
+  const daLista = useRef<{ ultimo: number | null; chave: number }>({ ultimo: null, chave: 0 });
+  if (euNoChat !== null) {
+    if (daLista.current.ultimo !== null && daLista.current.ultimo !== euNoChat) daLista.current.chave += 1;
+    daLista.current.ultimo = euNoChat;
+  }
+  const chaveDaLista = daLista.current.chave;
   const euAntes = useRef<number | null>(null);
   useEffect(() => {
-    if (euAntes.current !== null && euAntes.current !== euNoChat) setView((v) => (telaDoChat(v) ? ABA_CHAT : v));
+    if (euAntes.current !== null && euAntes.current !== euNoChat) {
+      // A Nova reunião é da pessoa de antes: com outra, a aba (ou o Teclado, se a aba sumiu: o efeito acima).
+      setView((v) => (telaDoChat(v) ? ABA_CHAT : v.kind === 'reuniaoNova' ? ABA_REUNIOES : v));
+    }
     euAntes.current = euNoChat;
   }, [euNoChat]);
   // O Esc, sem diálogo nem menu aberto (e fora da ligação), volta da conversa para a lista.
@@ -334,7 +568,9 @@ function App() {
   const toqueNoGrande = state?.ligacao != null && state.ligacao.top.phase === 'ringing' && state.video != null && videoDoApp(state).janela !== 'normal';
   const foraDaSalaNoGrande =
     state?.ligacao != null && state.video != null && salaEmbaixo(state.ligacao, salaDe(state)) && videoDoApp(state).janela !== 'normal';
-  const idQueToca = toqueNoGrande || foraDaSalaNoGrande ? state!.ligacao!.top.id : null;
+  // (3b) Com a reunião aberta dentro do app, o tamanho da janela é o dela: a ligação que toca aparece no cartão por
+  // cima da página (a tela 12), sem mudar a janela, e a pausa pede a janela normal.
+  const idQueToca = !reuniaoAberta && (toqueNoGrande || foraDaSalaNoGrande) ? state!.ligacao!.top.id : null;
   useEffect(() => {
     if (idQueToca !== null) send({ cmd: 'videoWindow', modo: 'normal' });
   }, [idQueToca, send]);
@@ -357,7 +593,8 @@ function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Ctrl+1 a 5 trocam a aba (o 5, o Chat, só com o computador ligado ao chat); Ctrl + P abre a área do administrador.
+  // Ctrl+1 a 6 trocam a aba (o 5, o Chat, só com o computador ligado ao chat; o 6, as Reuniões, só com a aba à
+  // vista); Ctrl + P abre a área do administrador.
   // (iPhone) Nenhum dos dois.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -367,6 +604,10 @@ function App() {
         const s = atual.current;
         // Nada por cima da ligação, de outro diálogo ou de um menu aberto (o Menu, as contas, o ⋯ de um atalho).
         if (!s || s.ligacao || document.querySelector('dialog[open], [role="menu"]')) return;
+        // Nem por cima da vista da reunião: o diálogo iria para a camada de cima, sobre ela, e o login poria a área do
+        // administrador por baixo dela.
+        const vista = reuniaoNoApp.vista();
+        if (vista.fase !== 'nenhuma' && !vista.escondida) return;
         if (s.admin.aberto) setView(comAdmin);
         else setAdminLogin(true);
         return;
@@ -374,6 +615,7 @@ function App() {
       const aba = TECLA_ABA[e.key];
       if (!aba || document.querySelector('dialog[open]')) return;
       if (aba === 'chat' && !atual.current?.chat?.ligado) return;
+      if (aba === 'reunioes' && !(atual.current?.chat?.ligado && reunioesCliente.vista().aba)) return;
       e.preventDefault();
       setView({ kind: 'tab', tab: aba });
     };
@@ -383,8 +625,21 @@ function App() {
 
   const mudarNumero = useCallback((update: (atual: string) => string) => setNumero(update), []);
   const responderAtualizacao = useCallback((agora: boolean) => {
+    // (3b) Atualizar tira a pessoa da reunião: pergunta antes, e a pergunta da atualização fica por baixo.
+    if (agora && reuniaoNoApp.vista().fase === 'naReuniao') {
+      setPergunta((p) => p ?? { para: 'atualizar', saindo: false });
+      return;
+    }
     setAtualizacao(null);
     bridge.send({ cmd: agora ? 'updateNow' : 'updateLater' });
+  }, []);
+  // O "Sair da reunião" da pergunta: o `sair` à página e, depois dele (o `fim`, ou os 2 s), o que a pessoa pediu.
+  const sairDaReuniao = useCallback(async (para: 'fechar' | 'atualizar') => {
+    setPergunta((p) => p && { ...p, saindo: true });
+    await reuniaoNoApp.sair();
+    setPergunta(null);
+    if (para === 'atualizar') setAtualizacao(null);
+    bridge.send({ cmd: para === 'fechar' ? 'closeToTray' : 'updateNow' });
   }, []);
   const fecharAdminLogin = useCallback(() => setAdminLogin(false), []);
   const adminAbriu = useCallback(() => {
@@ -395,10 +650,127 @@ function App() {
   // A barra de título do Windows (com as zonas de redimensionar); no iPhone, nenhuma (a de cima é a do próprio iPhone).
   // Antes do primeiro estado a plataforma não se sabe: a janela é a do Windows.
   const plataforma = ios ? 'ios' : undefined;
-  const barra = (props: Omit<Parameters<typeof TitleBar>[0], 'send'> = {}) => (ios ? null : <TitleBar send={send} {...props} />);
+  // (3b) O fechar da barra com a pessoa na reunião (também no "Telefone" e na pausa de uma ligação) pergunta antes;
+  // com a vista aberta em outra fase, fecha a vista e vai à bandeja sem perguntar.
+  const sendDaBarra = useCallback<Send>((command) => {
+    if (command.cmd !== 'closeToTray') return bridge.send(command);
+    const fase = reuniaoNoApp.vista().fase;
+    if (fase === 'naReuniao') {
+      setPergunta((p) => p ?? { para: 'fechar', saindo: false });
+      return;
+    }
+    reuniaoNoApp.fechar();
+    bridge.send(command);
+  }, []);
+  const barraSemFaixa = (props: Omit<Parameters<typeof TitleBar>[0], 'send'> = {}) =>
+    ios ? null : <TitleBar send={sendDaBarra} {...props} />;
+  // (3b) A reunião escondida: a faixa vai logo abaixo da barra de qualquer tela do app de sempre. Com a pausa de uma
+  // ligação (a tela da ligação por cima), a da tela 13, com o "Voltar para a reunião" só com uma ligação, já atendida;
+  // no "Telefone", a da tela 14 (também com uma ligação que só toca: a reunião continua ouvindo a pessoa).
+  const ligacaoAgora = state?.ligacao ?? null;
+  const faixaDaReuniao = !vistaDaReuniao.escondida ? null : vistaDaReuniao.pausada ? (
+    <FaixaForaDaReuniao
+      assunto={vistaDaReuniao.reuniao?.assunto ?? ''}
+      onVoltar={podeVoltarDaLigacao(ligacaoAgora) ? () => reuniaoNoApp.voltarDaLigacao() : null}
+    />
+  ) : (
+    <FaixaDoTelefone microfone={vistaDaReuniao.microfone} onVoltar={() => reuniaoNoApp.voltar()} />
+  );
+  // No Compacto e no Mínimo, sem o "Starsonic Phone · ", para a conta caber ao lado do estado (no Mínimo, só o ramal).
+  const tituloDaConta = (conta: NonNullable<AppState['conta']>) =>
+    layout === 'normal'
+      ? `Starsonic Phone · ${accountTitle(conta)}`
+      : layout === 'compacto'
+        ? accountTitle(conta)
+        : conta.ramal;
+  // No "Telefone" a barra de título diz "Ocupado · em reunião" e a conta (a tela 14), em qualquer tela do app, também
+  // na tela de uma ligação que só toca ou que o Voltar pôs em espera (a pessoa segue na reunião); na pausa, a tela da
+  // ligação diz "Ocupado · em ligação" (a tela 13).
+  const daReuniaoEscondida: Omit<Parameters<typeof TitleBar>[0], 'send'> =
+    faixaDaReuniao && state?.conta
+      ? {
+          title: tituloDaConta(state.conta),
+          status: accountDot(state.conta, vistaDaReuniao.pausada, state.naoPerturbe, true),
+        }
+      : {};
+  const barra = (props: Omit<Parameters<typeof TitleBar>[0], 'send'> = {}) => (
+    <>
+      {barraSemFaixa({ ...daReuniaoEscondida, ...props })}
+      {faixaDaReuniao}
+    </>
+  );
+  // Na reunião, a barra da vista diz "Ocupado · em reunião", também com a ligação que toca no cartão (a tela 12) ou em
+  // espera; antes de a pessoa entrar, "Ocupado · em ligação" com uma ligação, como a tela da ligação.
+  const naReuniao = vistaDaReuniao.fase === 'naReuniao';
+  // A ligação do cartão e da região que a anuncia: só com a vista à vista.
+  const ligacaoNaVista = vistaDaReuniao.escondida ? null : ligacaoAgora;
+  // (3b) A reunião no app fica fora da raiz de cada tela: a tela de agora é sempre o primeiro filho (a vista, o
+  // segundo, não é recriada por uma troca de tela), e inerte enquanto a vista cobre a janela. O aviso curto vai para
+  // a vista.
+  const vistaDaJanela =
+    state && reuniaoAberta ? (
+      <Reuniao
+        controle={reuniaoNoApp}
+        vista={vistaDaReuniao}
+        origem={ORIGEM_DO_CHAT}
+        barra={(acoes) =>
+          barraSemFaixa({
+            title: state.conta ? `Starsonic Phone · ${accountTitle(state.conta)}` : undefined,
+            status: state.conta
+              ? accountDot(state.conta, state.ligacao != null && !naReuniao, state.naoPerturbe, naReuniao)
+              : undefined,
+            semRedimensionar: true,
+            acoes,
+          })
+        }
+        layout={layout}
+        plataforma={plataforma}
+        toast={<Toast texto={vistaDaReuniao.escondida ? null : (toast?.texto ?? null)} vez={toast?.vez ?? 0} />}
+        aviso={avisoDaLigacao(ligacaoNaVista)}
+        cartao={
+          ligacaoNaVista
+            ? (focarAPagina) => (
+                <CartaoDaLigacao
+                  ligacao={ligacaoNaVista}
+                  emEspera={vistaDaReuniao.emEspera}
+                  send={send}
+                  onVoltarALigacao={() => reuniaoNoApp.voltarALigacao()}
+                  onSaiuComOFoco={focarAPagina}
+                />
+              )
+            : null
+        }
+      />
+    ) : null;
+  const comVista = (tela: JSX.Element) => (
+    <>
+      <div class="tela-de-baixo" inert={reuniaoCobre}>
+        {tela}
+      </div>
+      {vistaDaJanela}
+      {/* A camada do app: as perguntas modais, fora da tela de baixo e da vista (as duas ficam inertes). A da
+          atualização nunca cobre a tela da ligação. */}
+      {state && atualizacao && !state.ligacao && (
+        <Atualizacao
+          key={atualizacao.vez}
+          versao={atualizacao.versao}
+          notas={atualizacao.notas}
+          onAnswer={responderAtualizacao}
+        />
+      )}
+      {pergunta && (
+        <Fechar
+          saindo={pergunta.saindo}
+          noWindows={!ios}
+          onContinuar={() => setPergunta(null)}
+          onSair={() => void sairDaReuniao(pergunta.para)}
+        />
+      )}
+    </>
+  );
 
   if (!bridge.available) {
-    return (
+    return comVista(
       <div class="win" data-layout={layout} data-plataforma={plataforma}>
         {barra()}
         <p class="fatal" role="alert">
@@ -408,7 +780,7 @@ function App() {
     );
   }
   if (reinstalar) {
-    return (
+    return comVista(
       <div class="win" data-layout={layout} data-plataforma={plataforma}>
         {barra()}
         <p class="fatal" role="alert">
@@ -418,7 +790,7 @@ function App() {
     );
   }
   if (!state) {
-    return (
+    return comVista(
       <div class="win" data-layout={layout} data-plataforma={plataforma}>
         {barra()}
       </div>
@@ -427,14 +799,11 @@ function App() {
 
   // As sugestões do número (o Teclado, o Transferir e a Nova ligação): no iPhone, as da agenda, no lugar dos `contatos`.
   const sugestoes = ios ? sugestoesDaAgenda : state.contatos;
-  const toastEl = <Toast texto={toast?.texto ?? null} vez={toast?.vez ?? 0} />;
+  const toastEl = <Toast texto={reuniaoCobre ? null : (toast?.texto ?? null)} vez={toast?.vez ?? 0} />;
   // A pergunta da atualização e o diálogo do administrador nunca cobrem a tela da ligação.
   const avisos = (
     <>
       {toastEl}
-      {atualizacao && !state.ligacao && (
-        <Atualizacao key={atualizacao.vez} versao={atualizacao.versao} notas={atualizacao.notas} onAnswer={responderAtualizacao} />
-      )}
       {adminLogin && !state.ligacao && <AdminLogin entrarAdmin={state.entrarAdmin} send={send} onCancel={fecharAdminLogin} onOpened={adminAbriu} />}
     </>
   );
@@ -454,6 +823,7 @@ function App() {
       avisar={avisarNaTela}
       onVoltar={o.onVoltar}
       onMembros={o.onMembros ?? (() => {})}
+      onReuniao={abaDasReunioes ? entrarPelaConversa : undefined}
     />
   );
 
@@ -487,15 +857,17 @@ function App() {
     // a barra de título é a da ligação, sem as zonas de redimensionar; na tela cheia, nenhuma barra. O Chat abre e fecha a
     // conversa no painel da direita (o Voltar dela também o fecha).
     // (0.4.0) Com a sala embaixo (a ligação de fora em cima), a janela é a normal, mesmo com a `janela` diferente dela.
+    // (3b) Com a reunião aberta dentro do app, a `janela` é a da reunião, e a ligação é só de voz (sem o grande): a
+    // tela da ligação de sempre, que a pausa leva à janela normal.
     const sala = salaDe(state);
     const janela = videoDoApp(state).janela;
-    if (janela !== 'normal' && l.top.phase !== 'ringing' && !salaEmbaixo(l, sala)) {
+    if (janela !== 'normal' && l.top.phase !== 'ringing' && !salaEmbaixo(l, sala) && !reuniaoAberta) {
       // A sala no grande não tem o Chat (dentro da sala só ficam os controles dela).
       const chat =
         sala === null && l.second === null && (colegaDaLigacao !== null || daLigacao !== null)
           ? { aberto: daLigacao !== null, alternar: daLigacao ? fecharOChat : abrirOChat, painel: daLigacao && conversaDaLigacao(daLigacao) }
           : null;
-      return (
+      return comVista(
         <div class={`win call win-${janela === 'telaCheia' ? 'tela-cheia' : 'grande'}`} data-layout={layout} data-plataforma={plataforma}>
           {janela === 'grande' &&
             barra({
@@ -503,6 +875,7 @@ function App() {
               status: state.conta ? accountDot(state.conta, true, state.naoPerturbe) : undefined,
               semRedimensionar: true,
             })}
+          <AvisoOuvindo ouvindo={vistaReunioes.ouvindoNoNavegador} fora />
           <Grande
             key={sala && salaEmCima(l, sala) ? `sala-${sala.id}` : 'ligacao'}
             state={state}
@@ -516,23 +889,23 @@ function App() {
         </div>
       );
     }
-    // No Compacto e no Mínimo, sem o "Starsonic Phone · ", para a conta caber ao lado do estado (no Mínimo, só o ramal).
-    const barraDaLigacao = barra({
-      title: !state.conta
-        ? undefined
-        : layout === 'normal'
-          ? `Starsonic Phone · ${accountTitle(state.conta)}`
-          : layout === 'compacto'
-            ? accountTitle(state.conta)
-            : state.conta.ramal,
-      status: state.conta ? accountDot(state.conta, true, state.naoPerturbe) : undefined,
-    });
+    // Com a reunião escondida, a barra é a dela (o daReuniaoEscondida): "em reunião" no Telefone, "em ligação" na
+    // pausa.
+    const barraDaLigacao = barra(
+      faixaDaReuniao
+        ? {}
+        : {
+            title: state.conta ? tituloDaConta(state.conta) : undefined,
+            status: state.conta ? accountDot(state.conta, true, state.naoPerturbe) : undefined,
+          },
+    );
     // (vídeo, etapa 2) A conversa do Chat, no tema do app, embaixo da faixa da ligação.
     if (daLigacao) {
-      return (
+      return comVista(
         <div class="win" data-layout={layout} data-plataforma={plataforma}>
           {barraDaLigacao}
-          <FaixaDaLigacao state={state} ligacao={l} send={send} onVoltar={fecharOChat} />
+          <FaixaDaLigacao state={state} ligacao={l} send={send} onVoltar={fecharOChat} soVoz={reuniaoAberta} />
+          <AvisoOuvindo ouvindo={vistaReunioes.ouvindoNoNavegador} fora />
           {conversaDaLigacao(daLigacao)}
           {toastEl}
         </div>
@@ -542,16 +915,17 @@ function App() {
     // da sala: uma sala nova começa com a tela e a pergunta do Desligar novas.
     const faixaDeFora = sala && foraDaSala(l, sala) ? <FaixaForaDaSala state={state} ligacao={l} sala={sala} send={send} /> : null;
     if (sala && salaEmCima(l, sala)) {
-      return (
+      return comVista(
         <div class="win call" data-layout={layout} data-plataforma={plataforma}>
           {barraDaLigacao}
           {faixaDeFora}
+          <AvisoOuvindo ouvindo={vistaReunioes.ouvindoNoNavegador} fora />
           <TelaDaSala key={sala.id} state={state} ligacao={l} sala={sala} contatos={sugestoes} daEmpresa={daEmpresa.contatos} send={send} />
           {toastEl}
         </div>
       );
     }
-    return (
+    return comVista(
       <div class="win call" data-layout={layout} data-plataforma={plataforma}>
         {barraDaLigacao}
         {faixaDeFora}
@@ -562,6 +936,8 @@ function App() {
           daEmpresa={daEmpresa.contatos}
           send={send}
           chat={salaEmbaixo(l, sala) ? null : colegaDaLigacao && { abrir: abrirOChat }}
+          ouvindoNoNavegador={vistaReunioes.ouvindoNoNavegador}
+          soVoz={reuniaoAberta}
         />
         {toastEl}
       </div>
@@ -570,7 +946,7 @@ function App() {
 
   // A área do administrador (aberta no C++), também por cima da tela Entrar (os servidores antes da primeira conta).
   if (view.kind === 'admin' && state.admin.aberto) {
-    return (
+    return comVista(
       <div class="win" data-layout={layout} data-plataforma={plataforma}>
         {barra({ title: 'Starsonic Phone · Administrador' })}
         <Admin
@@ -587,7 +963,7 @@ function App() {
   }
 
   if (state.tela === 'entrar') {
-    return (
+    return comVista(
       <div class="win" data-layout={layout} data-plataforma={plataforma}>
         {barra({ closeLabel: 'Fechar' })}
         <Entrar state={state} send={send} mode="entrar" />
@@ -715,6 +1091,12 @@ function App() {
         );
       }
       break;
+    case 'reuniaoNova': {
+      // A Nova reunião só existe com a aba (o efeito acima leva ao Teclado quando ela some).
+      const daVista = view;
+      conteudo = <NovaReuniao cliente={reunioesCliente} onVoltar={() => setView(daVista.back)} />;
+      break;
+    }
     case 'tab':
     case 'admin':
       break;
@@ -725,7 +1107,7 @@ function App() {
   if (ficou) conteudo = telaDaConversa(ficou, { onVoltar: () => setView(ABA_CHAT) });
 
   if (conteudo) {
-    return (
+    return comVista(
       <div class="win" data-layout={layout} data-plataforma={plataforma}>
         {barra()}
         {conteudo}
@@ -737,10 +1119,11 @@ function App() {
   // (iPhone) Sem a aba Atalhos: uma tela de antes que fosse ela (o cenário da ponte falsa) é o Teclado. (0.2.0) Sem o
   // computador ligado ao chat, sem a aba Chat (a tela que fosse ela é o Teclado). Uma tela do chat de uma conversa que a
   // lista ainda não tem (ou não tem mais) mostra a aba Chat.
-  const abas = ios ? IPHONE_TABS : state.chat?.ligado ? ABAS_COM_CHAT : ABAS_SEM_CHAT;
+  const abasDoWindows = state.chat?.ligado ? (vistaReunioes.aba ? ABAS_COM_REUNIOES : ABAS_COM_CHAT) : ABAS_SEM_CHAT;
+  const abas = ios ? IPHONE_TABS : abasDoWindows;
   const tab = view.kind === 'tab' && abas.includes(view.tab) ? view.tab : telaDoChat(view) && abas.includes('chat') ? 'chat' : 'teclado';
   const conta = state.conta;
-  return (
+  return comVista(
     <div class="win" data-layout={layout} data-plataforma={plataforma}>
       {barra()}
       {conta && <Header state={state} conta={conta} send={send} navigate={setView} current={view} layout={layout} />}
@@ -794,15 +1177,35 @@ function App() {
               onEdit={(contato) => setView({ kind: 'contato', contato, back: view })}
             />
           ))}
-        {/* (0.2.0) A busca e o menu da lista são da pessoa: com outra pessoa (a troca de conta), a lista começa de novo. */}
+        {/* (0.2.0) A busca e o menu da lista são da pessoa: com outra pessoa (a troca de conta), a lista começa de
+        novo; a chave não muda quando o chat acaba de entrar (de nenhuma pessoa para a primeira). */}
         {tab === 'chat' && (
           <Lista
-            key={vistaChat.eu?.id ?? 0}
+            key={chaveDaLista}
             vista={vistaChat}
             onNovaConversa={() => setView({ kind: 'chatNova', back: view })}
             onNovoGrupo={() => setView({ kind: 'chatNovoGrupo', back: view })}
             onAbrir={abrirConversa}
             onFecharAviso={() => chatCliente.dispensarComputadorNovo()}
+          />
+        )}
+        {tab === 'reunioes' && (
+          <AbaReunioes
+            vista={vistaReunioes}
+            onNova={() => setView({ kind: 'reuniaoNova', back: view })}
+            onCopiar={(r) => void reunioesCliente.copiar(r)}
+            onCancelar={(codigo) => reunioesCliente.cancelar(codigo)}
+            base={enderecoDoChat()}
+            onAbrirDaLinha={(codigo) =>
+              void reunioesCliente.abrirNoNavegador(codigo).then((r) => {
+                if (!r.ok && r.erro !== null) reunioesCliente.avisar(r.erro);
+              })
+            }
+            onAbrirDoCampo={(codigo) => reunioesCliente.abrirNoNavegador(codigo)}
+            onAbrirComoConvidado={(codigo) => reunioesCliente.abrirComoConvidado(codigo)}
+            onEntrar={(codigo) => reuniaoNoApp.entrar(codigo)}
+            linkDoApp={linkDoApp?.pronto ? linkDoApp : null}
+            onLinkDoApp={(vez) => setLinkDoApp((l) => (l?.vez === vez ? null : l))}
           />
         )}
       </main>

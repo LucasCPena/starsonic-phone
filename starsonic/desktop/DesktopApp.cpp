@@ -9,6 +9,8 @@
 #include "AccountPolicy.h"
 #include "CallMessages.h"
 #include "RegistrationErrors.h"
+#include "LogRedaction.h"   // RedactUrl
+#include "Reunioes.h"   // OpenMeetingMessage, SessionMessage
 #include "Text.h"
 #include "branding.h"   // os links do Sobre (STARSONIC_URL_SITE, STARSONIC_URL_SUPPORT, STARSONIC_REPO_URL)
 
@@ -123,6 +125,13 @@ CommandPlatform PlatformOf(const Command& command) {
         case CommandKind::RoomRemove:
         case CommandKind::RoomEnd:
         case CommandKind::RoomReturn:
+        // As reunioes (a etapa 2): so no Windows.
+        case CommandKind::MeetingBrowser:
+        case CommandKind::MeetingRequest:
+        case CommandKind::MeetingAnswer:
+        case CommandKind::MeetingShow:
+        case CommandKind::MeetingLink:
+        case CommandKind::VoiceOnly:
             return CommandPlatform::Windows;
         case CommandKind::ContactsOpened:
         case CommandKind::AllowContacts:
@@ -162,12 +171,12 @@ CommandPlatform PlatformOf(const Command& command) {
     return CommandPlatform::Both;
 }
 
-// Os comandos que a interface manda sozinha, sem a pessoa: o ready (a pagina que carregou) e (0.2.0) os do chat que
-// vem do servidor do chat (a chave para conectar, o aviso e o numero de uma mensagem que chegou). Eles nao recomecam os
-// 10 min da area do administrador.
+// Os comandos que a interface manda sozinha, sem a pessoa: o ready (a pagina que carregou), (0.2.0) os do chat que
+// vem do servidor do chat (a chave para conectar, o aviso e o numero de uma mensagem que chegou) e o soVoz (a cada
+// ready e quando a interface muda o valor). Eles nao recomecam os 10 min da area do administrador.
 bool WithoutThePerson(CommandKind kind) {
     return kind == CommandKind::Ready || kind == CommandKind::ChatKey || kind == CommandKind::ChatNotify ||
-           kind == CommandKind::ChatBadge;
+           kind == CommandKind::ChatBadge || kind == CommandKind::VoiceOnly;
 }
 
 // O nome do comando no diagnostico: o do protocolo e, no setSetting, a chave ("setSetting iniciarComWindows").
@@ -356,8 +365,9 @@ public:
                                                          (before.second && before.second->activeSinceMs > 0));
             const bool lastEnded = before.top && !snapshot.top;
             app.call_ = snapshot;
-            // O modo da janela do video volta a normal quando a ultima ligacao acaba.
-            if (lastEnded && !app.quitting_ && app.videoWindow_ != "normal") {
+            // O modo da janela do video volta a normal quando a ultima ligacao acaba, menos o fixo: um tamanho que
+            // nenhuma ligacao pediu (o fixo do videoWindow) nao e tomado de volta.
+            if (lastEnded && !app.quitting_ && app.videoWindow_ != "normal" && !app.videoWindowFixed_) {
                 app.videoWindow_ = "normal";
                 if (app.hooks_.videoWindow) app.hooks_.videoWindow("normal");
             }
@@ -592,6 +602,32 @@ void DesktopApp::OpenChat(int64_t conversa) {
     });
 }
 
+void DesktopApp::SetSessionLocked(bool locked) {
+    Post([this, locked] {
+        // Sem linha no diagnostico, nem no iPhone (la nao ha sessao a avisar). O ready manda o valor de novo.
+        if (IPhone()) return;
+        if (locked == sessionLocked_) return;
+        sessionLocked_ = locked;
+        if (hooks_.post) hooks_.post(SessionMessage(locked));
+    });
+}
+
+void DesktopApp::OpenMeeting(const std::string& code) {
+    Post([this, code] {
+        if (IPhone()) {
+            Log("abrir a reuniao: recusado no modo iPhone");
+            return;
+        }
+        Log("reunioes: link do app");
+        // Antes do ready da janela principal, o abrir vai nele, no fim; o ready do aviso nao o solta.
+        if (!mainInterfaceReady_) {
+            openMeetingPending_ = code;
+            return;
+        }
+        if (hooks_.post) hooks_.post(OpenMeetingMessage(code));
+    });
+}
+
 void DesktopApp::SetH264State(H264State state) {
     Post([this, state] { HandleH264State(state); });
 }
@@ -681,12 +717,22 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
         case CommandKind::Ready:
             Log("interface pronta");
             interfaceReady_ = true;
+            if (!noticePage) mainInterfaceReady_ = true;
             // 0.3.0: a janela principal recarregou, ou o navegador foi refeito: o teste da camera que ficou ligado nao
             // tem mais quem o desligue na pagina (a luz da camera ficaria acesa sem controle), e ele para antes do
             // estado. O ready do aviso nao mexe nele. No iPhone o teste nunca liga.
             if (!noticePage && cameraTest_) {
                 Log("video: o teste da camera parou (a janela principal recarregou)");
                 CameraTest(false);
+            }
+            // As reunioes: o pedido que o aviso mostra tambem fica sem dono (o aviso sairia da tela sem ninguem para
+            // tira-lo). O ready da pagina do aviso nao mexe nele. Nenhum dado do pedido vai ao diagnostico.
+            if (!noticePage && meetingRequest_) meetingRequest_.reset();
+            // O tamanho fixo da janela (a reuniao dentro do app, o videoWindow com o fixo) tambem fica sem dono: a vista
+            // sumiu e a janela ficaria no tamanho da reuniao, sem como voltar. Com uma ligacao de pe o tamanho e dela.
+            if (!noticePage && videoWindowFixed_ && !call_.top) {
+                Log("video: o tamanho fixo da janela voltou ao normal (a janela principal recarregou)");
+                VideoWindow("normal", false);
             }
             PublishState(/*force=*/true);
             if (IPhone()) {
@@ -707,10 +753,18 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
             // 0.2.0: a janela na frente (false ate o primeiro SetWindowInFront) e o abrir do chat pedido antes do
             // primeiro ready, no fim.
             if (hooks_.post) hooks_.post(WindowMessage(windowInFront_));
+            // O valor de agora da sessao do Windows, so para o ready da janela principal, antes dos abrir pedidos.
+            if (!noticePage && hooks_.post) hooks_.post(SessionMessage(sessionLocked_));
             if (openChatPending_) {
                 const int64_t conversa = *openChatPending_;
                 openChatPending_.reset();
                 if (hooks_.post) hooks_.post(OpenChatMessage(conversa));
+            }
+            // O link da reuniao pedido antes do ready da janela principal, por ultimo (o ready do aviso nao o solta).
+            if (!noticePage && openMeetingPending_) {
+                const std::string code = *openMeetingPending_;
+                openMeetingPending_.reset();
+                if (hooks_.post) hooks_.post(OpenMeetingMessage(code));
             }
             break;
         case CommandKind::Login:
@@ -722,15 +776,17 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
         case CommandKind::RemoveAccount:
             RemoveAccount(command.accountId);
             break;
+        // O video so vale com ele ligado (VideoOn) e fora do soVoz: com ele, a ligacao e so de voz, mesmo pedida com o
+        // video.
         case CommandKind::Dial:
             if (command.contact) {
-                controller_->DialContact(command.number, command.video && VideoOn());
+                controller_->DialContact(command.number, command.video && VideoOn() && !voiceOnly_);
             } else {
-                controller_->Dial(command.number, command.video && VideoOn());
+                controller_->Dial(command.number, command.video && VideoOn() && !voiceOnly_);
             }
             break;
         case CommandKind::Answer:
-            controller_->Answer(command.video && VideoOn());
+            controller_->Answer(command.video && VideoOn() && !voiceOnly_);
             break;
         case CommandKind::Reject:
             controller_->Reject();
@@ -989,8 +1045,15 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
             VideoViews(command);
             break;
         case CommandKind::VideoWindow:
-            VideoWindow(command.mode);
+            VideoWindow(command.mode, command.fixed);
             break;
+        // O soVoz (so no Windows: PlatformOf): o estado o leva; o diagnostico ganha uma linha quando ele muda.
+        case CommandKind::VoiceOnly: {
+            const bool on = command.on.value_or(false);
+            if (on != voiceOnly_) Log(on ? "soVoz: ligado" : "soVoz: desligado");
+            voiceOnly_ = on;
+            break;
+        }
         case CommandKind::H264Retry:
             H264Retry();
             break;
@@ -1019,6 +1082,41 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
             break;
         case CommandKind::RoomReturn:
             controller_->RoomReturn();
+            break;
+        // As reunioes (so no Windows: PlatformOf). O diagnostico leva so o nome do comando: nunca o codigo, o passe, o
+        // id do pedido, o nome ou o assunto. O Nao perturbe nao muda nada aqui.
+        case CommandKind::MeetingBrowser:
+            Log("reunioes: reuniaoNavegador");
+            if (hooks_.openMeeting) hooks_.openMeeting(command.meeting.code, command.meeting.pass);
+            break;
+        case CommandKind::MeetingRequest:
+            Log("reunioes: reuniaoPedido");
+            if (command.meeting.hasRequest) {
+                meetingRequest_ = MeetingRequestView{command.meeting.requestId, command.meeting.requestName,
+                                                     command.meeting.requestSubject, command.meeting.hidden};
+            } else {
+                meetingRequest_.reset();
+            }
+            break;
+        case CommandKind::MeetingAnswer:
+            // Uma resposta so vale para o pedido que o aviso mostra: a atrasada, de um pedido que ja saiu, e ignorada.
+            if (!meetingRequest_ || meetingRequest_->id != command.meeting.requestId) {
+                Log("reunioes: reuniaoResposta ignorada (outro pedido)");
+                break;
+            }
+            Log("reunioes: reuniaoResposta");
+            meetingRequest_.reset();
+            if (hooks_.post) hooks_.post(MeetingAnswerMessage(command.meeting.requestId, command.meeting.answer));
+            break;
+        case CommandKind::MeetingShow:
+            Log("reunioes: reuniaoMostrar");
+            if (hooks_.post) hooks_.post(OpenMeetingsMessage());
+            break;
+        case CommandKind::MeetingLink:
+            // Qualquer http ou https valido (ja conferido no Protocol), fora da lista do openUrl. So o esquema e o
+            // servidor vao ao diagnostico.
+            Log("reunioes: link aberto: " + RedactUrl(command.url));
+            if (hooks_.openMeetingLink) hooks_.openMeetingLink(command.url);
             break;
     }
 }
@@ -1627,10 +1725,12 @@ BridgeState DesktopApp::BuildState() const {
         chat.computer = config_.computerName;
         chat.accountConnected = active && chat_.HasRamal(U8(active->address), U8(active->ramal));
         state.chat = chat;
+        state.meeting = meetingRequest_;
         // 0.3.0: o video. O ligado olha so as escolhas (o H.264 que vale conta como disponivel: VideoOn): o modulo que
         // ainda baixa nao desliga o botao; o aviso da recusa e o HandleVideoRefused.
         VideoView video;
         video.on = VideoOn();
+        video.voiceOnly = voiceOnly_;
         video.cameras = cameras_;
         video.camera = settings.cameraName;
         video.cameraDisconnected = !settings.cameraName.empty() &&

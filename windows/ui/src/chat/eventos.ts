@@ -12,6 +12,8 @@ export const ESPERAS_MS = [1000, 2000, 5000, 10000, 30000];
 const ESPERA_MAXIMA_DO_LIMITE_MS = 60_000;
 /** O fechamento do computador que saiu do chat. */
 const FECHOU_FORA = 4001;
+/** O fechamento do servidor que vai desligar. */
+const FECHOU_DESLIGANDO = 1001;
 
 /** A espera antes da tentativa (0, a primeira): a da tabela vezes um fator entre 0,5 e 1,5 (`aleatorio` de 0 a 1). */
 export function esperaDaVez(tentativa: number, aleatorio: number): number {
@@ -25,6 +27,13 @@ export function esperaDoLimite(e: ErroChat): number {
 
 const numero = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const objeto = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+
+const texto = (v: unknown): v is string => typeof v === 'string';
+/** O código de uma reunião (o formato, a Reunioes.h e o formato.ts conferem; aqui basta ser um texto). */
+const codigo = texto;
+const ehPedido = (v: unknown): boolean => objeto(v) && texto(v.id) && texto(v.nome);
+const ehParticipante = (v: unknown): boolean =>
+  objeto(v) && texto(v.id) && texto(v.nome) && typeof v.deFora === 'boolean' && typeof v.tela === 'boolean';
 
 /** O evento de uma mensagem do WebSocket; null para o que não é um evento conhecido. */
 function lerEvento(dados: unknown): Evento | null {
@@ -48,6 +57,17 @@ function lerEvento(dados: unknown): Evento | null {
       return typeof e.computador === 'string' ? (e as Evento) : null;
     case 'fora':
       return { tipo: 'fora' };
+    case 'reuniaoPedido':
+      return codigo(e.reuniao) && ehPedido(e.pedido) ? (e as Evento) : null;
+    case 'reuniaoPedidoFim':
+      return codigo(e.reuniao) && typeof e.pedido === 'string' ? (e as Evento) : null;
+    case 'reuniaoParticipantes':
+      return codigo(e.reuniao) && Array.isArray(e.participantes) && e.participantes.every(ehParticipante) &&
+        Array.isArray(e.pedidos) && e.pedidos.every(ehPedido)
+        ? (e as Evento)
+        : null;
+    case 'reuniaoAcabou':
+      return codigo(e.reuniao) ? (e as Evento) : null;
     default:
       return null;
   }
@@ -56,7 +76,14 @@ function lerEvento(dados: unknown): Evento | null {
 export function conectarEventos(
   base: string,
   api: Pick<ApiChat, 'bilhete'>,
-  ao: { evento(e: Evento): void; conectou(): void; caiu(): void; fora(): void },
+  ao: {
+    evento(e: Evento): void;
+    conectou(): void;
+    caiu(): void;
+    fora(): void;
+    /** O servidor avisou que vai desligar: o fechamento com o código 1001, antes de a nova tentativa ser marcada. */
+    desligando?(): void;
+  },
 ): { parar(): void } {
   const endereco = `${base.replace(/^http/i, 'ws')}/api/v1/eventos`;
   let parado = false;
@@ -133,8 +160,12 @@ export function conectarEventos(
     s.onclose = (f) => {
       clearTimeout(prazoDaAbertura);
       socket = null;
-      if (f.code === FECHOU_FORA) sair();
-      else depoisDaFalha();
+      if (f.code === FECHOU_FORA) {
+        sair();
+        return;
+      }
+      if (f.code === FECHOU_DESLIGANDO && !parado) ao.desligando?.();
+      depoisDaFalha();
     };
   }
 

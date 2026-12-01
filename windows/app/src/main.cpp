@@ -61,6 +61,7 @@
 #include "LegacyCrypto.h"
 #include "Links.h"
 #include "MainWindow.h"
+#include "MeetingLinks.h"
 #include "NetworkMonitor.h"
 #include "OpenH264Pin.h"
 #include "OpenH264Shim.h"
@@ -529,6 +530,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     hooks.post = [&window](const std::string& json) { window.PostToWeb(json); };
     hooks.log = log;
     hooks.openUrl = [&window](const std::string& url) { window.RunOnWindow([url] { OpenUrl(url); }); };
+    // (0.5.0) A reuniao no navegador padrao. Nada dela (o codigo, o passe) vai ao diagnostico.
+    hooks.openMeeting = [&window](const std::string& code, const std::string& pass) {
+        const std::string url = MeetingBrowserUrl(code, pass);
+        if (url.empty()) return;
+        window.RunOnWindow([url] { OpenUrl(url); });
+    };
+    // (0.5.0) Um link do chat da reuniao no navegador padrao: qualquer http ou https valido (o nucleo ja conferiu), fora
+    // da lista do openUrl. Nada dele vai ao diagnostico.
+    hooks.openMeetingLink = [&window](const std::string& url) { window.RunOnWindow([url] { OpenUrl(url); }); };
     hooks.minimize = [&window] { window.RunOnWindow([&window] { window.Minimize(); }); };
     hooks.closeToTray = [&window] { window.RunOnWindow([&window] { window.CloseToTray(); }); };
     // (0.3.0) O modo da janela do video ("normal", "grande", "telaCheia"): da thread de comandos para a da janela.
@@ -676,6 +686,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     engine.Start();
     app.Start();
     if (arguments.link) app.DialLink(*arguments.link);
+    if (arguments.meeting) app.OpenMeeting(*arguments.meeting);
 
     AppUpdater::Hooks updateHooks;
     updateHooks.offer = [&app](const std::string& version, const std::string& notes) { app.OfferUpdate(version, notes); };
@@ -732,7 +743,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             return;
         }
         if (next.link) app.DialLink(*next.link);
-        if (next.tray && !next.link) return;   // o Iniciar com o Windows com o app ja aberto: fica como esta
+        if (next.meeting) app.OpenMeeting(*next.meeting);
+        // O Iniciar com o Windows com o app ja aberto: fica como esta (um link, de ligacao ou reuniao, traz a janela).
+        if (next.tray && !next.link && !next.meeting) return;
         window.RunOnWindow([&window] { window.BringToFront(); });
     });
 
@@ -763,7 +776,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     callbacks.devicesChanged = [&app] { app.RefreshAudioDevices(); };
     // (0.3.0) A sessao do Windows bloqueada ou desconectada pausa a camera: o EngineHost so guarda o valor (a thread da
     // janela nunca toca o motor) e o aplica fora dela.
-    callbacks.cameraPaused = [&engine](bool paused) { engine.SetCameraPaused(paused); };
+    // O mesmo valor vai ao nucleo, que o repassa a interface (a mensagem sessao).
+    callbacks.cameraPaused = [&engine, &app](bool paused) {
+        engine.SetCameraPaused(paused);
+        app.SetSessionLocked(paused);
+    };
     callbacks.moved = [&app](int x, int y) { app.SaveWindowPosition(x, y); };
     callbacks.resized = [&app](int width, int height) { app.SaveWindowSize(width, height); };
     callbacks.account = [&network](const std::string& server, bool connected) {

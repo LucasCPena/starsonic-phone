@@ -183,12 +183,14 @@ void DesktopApp::VideoViews(const Command& command) {
     if (hooks_.videoViews) hooks_.videoViews(views, notice);
 }
 
-void DesktopApp::VideoWindow(const std::string& mode) {
+// O fixo: um tamanho que nenhuma ligacao pediu, e o fim da ultima ligacao nao o devolve ao normal (o OnSnapshot).
+void DesktopApp::VideoWindow(const std::string& mode, bool fixed) {
     if (mode != "normal" && mode != "grande" && mode != "telaCheia") {
         Log("videoWindow ignorado: modo desconhecido");
         return;
     }
     videoWindow_ = mode;
+    videoWindowFixed_ = fixed;
     if (hooks_.videoWindow) hooks_.videoWindow(mode);
 }
 

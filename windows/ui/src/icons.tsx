@@ -155,6 +155,43 @@ export const IconMore = svg(
     <circle cx="12" cy="19" r="1.2" />
   </>,
 );
+/** O "Copiar link" da linha de uma reunião. */
+export const IconCopiar = svg(
+  <>
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5 15V6a2 2 0 0 1 2-2h9" />
+  </>,
+);
+/** O "Mais opções" da linha de uma reunião (três pontos na horizontal). */
+export const IconReticencias = svg(
+  <>
+    <circle cx="5" cy="12" r="1.2" />
+    <circle cx="12" cy="12" r="1.2" />
+    <circle cx="19" cy="12" r="1.2" />
+  </>,
+);
+/** O "Cancelar a reunião" do menu. */
+export const IconCancelarReuniao = svg(
+  <>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M9 9l6 6M15 9l-6 6" />
+  </>,
+);
+/** O campo do link de uma reunião (dois elos). */
+export const IconLink = svg(
+  <>
+    <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
+    <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+  </>,
+);
+/** O "Abrir no navegador" do menu (uma janela com a seta para fora). */
+export const IconAbrirNoNavegador = svg(
+  <>
+    <path d="M14 5h5v5" />
+    <path d="M19 5l-8 8" />
+    <path d="M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4" />
+  </>,
+);
 export const IconCheck = svg(<path d="M5 12.5l4.5 4.5L19 7.5" />);
 export const IconAlert = svg(
   <>
@@ -285,6 +322,13 @@ export const IconNovoGrupo = svg(
     <circle cx="9" cy="8" r="3.5" />
     <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
     <path d="M19 8v6M16 11h6" />
+  </>,
+);
+/** (Reuniões) A aba Reuniões e a primeira vez dela: a câmera de vídeo. */
+export const IconReunioes = svg(
+  <>
+    <rect x="2.5" y="6.5" width="13" height="11" rx="2.5" />
+    <path d="M15.5 10.5L21 7.5v9l-5.5-3" />
   </>,
 );
 /** (Task 7) O clipe do lugar de escrever ("Anexar um arquivo ou uma foto"). */

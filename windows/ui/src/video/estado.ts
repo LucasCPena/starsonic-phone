@@ -16,11 +16,20 @@ export const VIDEO_DESLIGADO: VideoSettings = {
   teste: false,
   h264: { cartao: false, pessoa: false, situacao: 'desligado' },
   janela: 'normal',
+  soVoz: false,
 };
 
 /** As escolhas do vídeo do app (`VIDEO_DESLIGADO` no iPhone ou sem o campo). */
 export function videoDoApp(state: AppState): VideoSettings {
   return isIos(state) || !state.video ? VIDEO_DESLIGADO : state.video;
+}
+
+/**
+ * (reuniões, 3b) O `soVoz` do núcleo: com a reunião aberta dentro do app, as ligações são só de voz (o núcleo atende e
+ * liga sem o vídeo), e nenhuma tela oferece o vídeo.
+ */
+export function soVozDoApp(state: AppState): boolean {
+  return videoDoApp(state).soVoz === true;
 }
 
 /** O vídeo de uma ligação (`SEM_VIDEO` no iPhone ou sem o campo). */
@@ -32,10 +41,11 @@ export function videoDe(state: AppState, card: CallCard): CallVideo {
  * A tela de toque e o aviso oferecem o Atender com vídeo: a ligação que toca oferece vídeo, o vídeo do app está ligado e
  * não há outra ligação em andamento. Com duas ligações a câmera não manda (spec 4.2; também para um porteiro, cuja imagem
  * segue à vista), e um Atender com vídeo não cumpriria a promessa (a câmera ligaria sozinha, só quando a outra
- * terminasse). A segunda que toca também fica sem ele.
+ * terminasse). A segunda que toca também fica sem ele. (reuniões, 3b) Com o `soVoz` do núcleo, nunca.
  */
 export function oferecerAtenderComVideo(state: AppState, card: CallCard): boolean {
-  return videoDoApp(state).ligado && videoDe(state, card).oferece && (state.ligacao?.second ?? null) === null;
+  const semOutra = (state.ligacao?.second ?? null) === null;
+  return videoDoApp(state).ligado && !soVozDoApp(state) && videoDe(state, card).oferece && semOutra;
 }
 
 /**

@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -42,7 +44,8 @@ const (
 // O ping do canal, e quanto o servidor espera o pong. Variáveis (em ns) para o teste as encurtar.
 var pingIntervalo, pingEspera atomic.Int64
 
-// pedirEspera é o prazo do primeiro pedir: sem ele, o servidor fecha o canal (1000). Os pongs não contam. Em ns.
+// pedirEspera é o prazo do primeiro pedir (ou do entrar, no canal de colega): sem ele, o servidor fecha o canal (1000).
+// Os pongs não contam. Em ns.
 var pedirEspera atomic.Int64
 
 func init() {
@@ -65,9 +68,10 @@ type paginaReuniaoJSON struct {
 	Inicio  *int64  `json:"inicio"`
 }
 
-// POST /api/v1/pagina/reunioes/{codigo}: sem chave e sem corpo. A janela das aberturas é a mesma do entrar do app, e
+// POST /api/v1/pagina/reunioes/{codigo}: sem chave. O corpo é opcional (ver colegaDoCorpo): sem ele, quem abre é de
+// fora; com o passe ou com a chave do colega, a página o reconhece. A janela das aberturas é a mesma do entrar do app, e
 // é conferida primeiro (sem contar): cheia, é 429 tentativas, até com o código certo. Conta nela só o abrir que falha,
-// o 404, como no entrar. O abrir que dá certo tem a janela própria, aberturasBoas (60 por minuto), também conferida
+// o 404, como no entrar, e o 400 e o 401 do corpo. O abrir que dá certo tem a janela própria, aberturasBoas (60 por minuto), também conferida
 // antes do banco e contada só no 200: assim um endereço não empurra os bilhetes dos outros para fora da fila. O código
 // que não existe, a reunião que não vale e a empresa sem as reuniões liberadas dão o mesmo 404: a página não aprende
 // qual deles foi.
@@ -114,6 +118,11 @@ func (s *servidor) abrirPagina(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// O corpo só é lido depois de tudo que vale hoje: o 404 vem antes de qualquer coisa do passe.
+	colega, trocouPasse, quem, ok := s.colegaDoCorpo(w, r, reuniao, endereco)
+	if !ok {
+		return
+	}
 	j := paginaReuniaoJSON{Tipo: reuniao.Tipo}
 	if reuniao.Assunto != "" {
 		a := reuniao.Assunto
@@ -123,9 +132,124 @@ func (s *servidor) abrirPagina(w http.ResponseWriter, r *http.Request) {
 		inicio := reuniao.Inicio
 		j.Inicio = &inicio
 	}
+	resposta := map[string]any{"reuniao": j}
+	if quem != nil {
+		if trocouPasse {
+			quem["chave"] = s.passes.novaChave(colega)
+		}
+		quem["valeAte"] = nil // a naHora vale até acabar
+		if reuniao.Tipo != banco.TipoNaHora {
+			quem["valeAte"] = reuniao.ValeAte
+		}
+		resposta["colega"] = quem
+	}
+	bilhete := s.bilhetesPagina.novo(reuniao.ID)
+	if quem != nil {
+		s.passes.prenderBilhete(bilhete, colega)
+	}
+	resposta["bilhete"] = bilhete
+	resposta["partida"] = s.partida
 	s.aberturasBoas.Contar(endereco, 1)
 	w.Header().Set("Cache-Control", "no-store")
-	escreverJSON(w, http.StatusOK, map[string]any{"reuniao": j, "bilhete": s.bilhetesPagina.novo(reuniao.ID)})
+	escreverJSON(w, http.StatusOK, resposta)
+}
+
+// maxCorpoDoAbrir é o maior corpo do abrir: um objeto com um passe ou uma chave de 43 caracteres cabe com folga.
+const maxCorpoDoAbrir = 256
+
+var formaDoPasseOuChave = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+
+// colegaDoCorpo lê o corpo do abrir e, com um passe ou uma chave do colega que valem, devolve quem é. Sem corpo,
+// devolve quem == nil e ok: a página é de fora. Qualquer outro corpo tem de ser um objeto JSON com exatamente um
+// campo, passe ou colega, e nada depois dele; senão é 400 invalido, com o campo que está fora da regra ("corpo" nos
+// outros casos). O passe, a chave, a pessoa ou o computador que não valem mais são 401 passe, e a chave que veio é
+// esquecida. O 400 e o 401 contam na janela das tentativas, como o 404. quem já leva o nome; o valeAte e a chave
+// nova quem põe é o abrirPagina.
+func (s *servidor) colegaDoCorpo(w http.ResponseWriter, r *http.Request, reuniao banco.Reuniao, endereco string) (colega colegaDaPagina, trocouPasse bool, quem map[string]any, ok bool) {
+	falhou := func(status int, erro string, extras map[string]any) {
+		s.aberturas.Contar(endereco, 1)
+		escreverErro(w, status, erro, extras)
+	}
+	invalido := func(campo string) {
+		falhou(http.StatusBadRequest, "invalido", map[string]any{"campo": campo})
+	}
+	dados, err := io.ReadAll(io.LimitReader(r.Body, maxCorpoDoAbrir+1))
+	if err != nil {
+		invalido("corpo")
+		return
+	}
+	if len(dados) == 0 {
+		return colega, false, nil, true
+	}
+	if len(dados) > maxCorpoDoAbrir {
+		invalido("corpo")
+		return
+	}
+	var campos map[string]json.RawMessage
+	dec := json.NewDecoder(bytes.NewReader(dados))
+	if err := dec.Decode(&campos); err != nil {
+		invalido("corpo")
+		return
+	}
+	if _, err := dec.Token(); err != io.EOF { // depois do objeto só pode haver espaço em branco
+		invalido("corpo")
+		return
+	}
+	if len(campos) != 1 {
+		invalido("corpo")
+		return
+	}
+	var campo string
+	var bruto json.RawMessage
+	for k, v := range campos {
+		campo, bruto = k, v
+	}
+	if campo != "passe" && campo != "colega" {
+		invalido("corpo")
+		return
+	}
+	var texto string
+	if json.Unmarshal(bruto, &texto) != nil || !formaDoPasseOuChave.MatchString(texto) {
+		invalido(campo)
+		return
+	}
+
+	var achou bool
+	if campo == "passe" {
+		colega, achou = s.passes.gastarPasse(texto, reuniao.ID)
+	} else {
+		colega, achou = s.passes.conferirChave(texto, reuniao.ID)
+	}
+	semPasse := func() {
+		if campo == "colega" {
+			s.passes.esquecerChave(texto)
+		}
+		falhou(http.StatusUnauthorized, "passe", nil)
+	}
+	if !achou {
+		semPasse()
+		return
+	}
+	// Quem o passe reconhece pode ter saído do chat depois: a pessoa, ou o computador que o pediu.
+	pessoa, err := s.banco.PessoaPorID(r.Context(), colega.empresaID, colega.pessoaID)
+	if errors.Is(err, banco.ErrNaoEncontrado) || (err == nil && pessoa.Saiu) {
+		semPasse()
+		return
+	}
+	if err != nil {
+		erroServidor(w, err)
+		return
+	}
+	computador, err := s.banco.ComputadorAtivo(r.Context(), colega.computadorID)
+	if errors.Is(err, banco.ErrNaoEncontrado) || (err == nil && computador.EmpresaID != colega.empresaID) {
+		semPasse()
+		return
+	}
+	if err != nil {
+		erroServidor(w, err)
+		return
+	}
+	return colega, campo == "passe", map[string]any{"nome": pessoa.Nome}, true
 }
 
 // ---------- Os canais abertos ----------
@@ -197,7 +321,7 @@ type canalPagina struct {
 	motivo string
 	drenar chan struct{} // fechado no canalFechando
 
-	pediu    chan struct{} // fechado na primeira mensagem pedir
+	pediu    chan struct{} // fechado na primeira mensagem pedir (ou entrar, no canal de colega)
 	pediuUma sync.Once
 }
 
@@ -308,8 +432,8 @@ func (c *canalPagina) pingar() {
 	}
 }
 
-// esperarPedir fecha o canal (1000) se nenhum pedir chegar em pedirEspera: um canal parado, que só responde ao ping,
-// não fica aberto para sempre.
+// esperarPedir fecha o canal (1000) se nenhum pedir (ou entrar) chegar em pedirEspera: um canal parado, que só responde
+// ao ping, não fica aberto para sempre.
 func (c *canalPagina) esperarPedir() {
 	t := time.NewTimer(time.Duration(pedirEspera.Load()))
 	defer t.Stop()
@@ -324,7 +448,8 @@ func (c *canalPagina) esperarPedir() {
 // ---------- O manipulador do canal ----------
 
 // GET /api/v1/pagina/canal?bilhete=…: o WebSocket da página. A ordem das conferências: a origem (sem gastar o
-// bilhete), o bilhete, a reunião dele; só então o 101.
+// bilhete), o bilhete, a reunião dele; só então o 101. O bilhete que o abrir prendeu a um colega desta reunião abre o
+// canal de colega (o entrar, sem a sala de espera); qualquer outro abre o de quem é de fora, como sempre.
 func (s *servidor) canalDaPagina(w http.ResponseWriter, r *http.Request) {
 	// A página é de um navegador, que sempre manda a Origin: sem ela, ou com outra que não a do chat (ou do --origem),
 	// é 403, e o bilhete continua valendo.
@@ -332,7 +457,8 @@ func (s *servidor) canalDaPagina(w http.ResponseWriter, r *http.Request) {
 		escreverErro(w, http.StatusForbidden, "proibido", nil)
 		return
 	}
-	id, ok := s.bilhetesPagina.usar(r.URL.Query().Get("bilhete"))
+	bilhete := r.URL.Query().Get("bilhete")
+	id, ok := s.bilhetesPagina.usar(bilhete)
 	if !ok {
 		escreverErro(w, http.StatusUnauthorized, "chave", nil)
 		return
@@ -345,6 +471,10 @@ func (s *servidor) canalDaPagina(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		erroServidor(w, err)
 		return
+	}
+	var colega *colegaDaPagina
+	if k, ok := s.passes.colegaDoBilhete(bilhete); ok && k.reuniaoID == reuniao.ID {
+		colega = &k
 	}
 	var padroes []string
 	for o := range s.origensPagina {
@@ -361,17 +491,18 @@ func (s *servidor) canalDaPagina(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.canais.tirar(c)
-	s.servirCanal(c, reuniao, limites.Endereco(r))
+	s.servirCanal(c, reuniao, colega, limites.Endereco(r))
 }
 
-// estadoDaPagina é o que a leitura do canal sabe da página: o pedido, depois do pedir.
+// estadoDaPagina é o que a leitura do canal sabe da página: o pedido, depois do pedir (ou do entrar).
 type estadoDaPagina struct {
 	reuniao  banco.Reuniao
+	colega   *colegaDaPagina  // o colega que o bilhete reconheceu: o canal é de colega; nil no de quem é de fora
 	endereco string           // quem abriu o canal, para a janela das falhas do voltar
 	pedido   *reunioes.Pedido // nil até o pedir ou o voltar darem certo; vale uma vez por canal
 	tratou   bool             // o canal já tratou alguma mensagem (qualquer uma): o voltar só vale como a primeira
 	voltou   bool             // o voltar deu certo, e o canal ainda não tratou outra mensagem
-	acabou   bool             // o voltar falhou: o canal fecha e não trata mais nada
+	acabou   bool             // o voltar falhou, ou o colega não vale mais: o canal fecha e não trata mais nada
 	desistiu bool             // o Desistir já foi chamado
 }
 
@@ -387,8 +518,8 @@ func (s *servidor) desistir(st *estadoDaPagina, c *canalPagina) {
 // servirCanal lê as mensagens da página até o canal acabar. Quem quer que feche o canal (a página, o servidor depois
 // de uma resposta final, a fila cheia, o ping, o desligamento), a leitura volta, e o gerente recebe o Desistir uma vez:
 // ele nunca guarda uma página que foi embora.
-func (s *servidor) servirCanal(c *canalPagina, reuniao banco.Reuniao, endereco string) {
-	st := &estadoDaPagina{reuniao: reuniao, endereco: endereco}
+func (s *servidor) servirCanal(c *canalPagina, reuniao banco.Reuniao, colega *colegaDaPagina, endereco string) {
+	st := &estadoDaPagina{reuniao: reuniao, colega: colega, endereco: endereco}
 	var goroutines sync.WaitGroup
 	goroutines.Go(c.escrever)
 	goroutines.Go(c.pingar)
@@ -527,12 +658,42 @@ func (s *servidor) mensagemDaPagina(c *canalPagina, st *estadoDaPagina, tipo web
 	}
 	switch m.Tipo {
 	case "pedir":
+		// O colega não pede: ele entra. No canal dele, o pedir é fora de ordem, não conta no prazo, e o canal fica.
+		if st.colega != nil {
+			c.Mandar(erroDoCanal("invalido"))
+			return
+		}
 		c.pediuUma.Do(func() { close(c.pediu) })
 		if st.pedido != nil {
 			c.Mandar(erroDoCanal("invalido"))
 			return
 		}
 		p, err := s.gerente.Pedir(c.ctx, st.reuniao, m.Nome, c)
+		if err != nil {
+			s.erroDoGerente(c, err)
+			return
+		}
+		st.pedido = p
+	case "entrar":
+		// O colega que a página reconheceu entra sem a sala de espera. Só no canal de colega (no de quem é de fora, é
+		// fora de ordem, e o canal fica), e uma vez: depois do aceito, ou do voltou, também é fora de ordem. Conta no
+		// prazo como o pedir. A pessoa e o computador são lidos agora no banco: a que saiu da empresa depois do abrir,
+		// ou o computador desligado do chat, não entra, e o canal fecha; o nome que vai à reunião é o do cadastro de
+		// agora. Os outros erros são os do pedir.
+		if st.colega == nil {
+			c.Mandar(erroDoCanal("invalido"))
+			return
+		}
+		c.pediuUma.Do(func() { close(c.pediu) })
+		if st.pedido != nil {
+			c.Mandar(erroDoCanal("invalido"))
+			return
+		}
+		pessoa, ok := s.colegaAindaVale(c, st, st.colega.empresaID, st.colega.pessoaID, st.colega.computadorID)
+		if !ok {
+			return
+		}
+		p, err := s.gerente.EntrarPelaPagina(c.ctx, st.reuniao, pessoa, st.colega.computadorID, c)
 		if err != nil {
 			s.erroDoGerente(c, err)
 			return
@@ -568,8 +729,9 @@ func (s *servidor) mensagemDaPagina(c *canalPagina, st *estadoDaPagina, tipo web
 		// A última palavra da página sobre um pedido que espera: o pedido sai (um Desistir), e o canal fecha com 1000,
 		// sem mandar nada. Sem pedido, ou com ele já aceito (ou respondido), é fora de ordem e nada muda; depois do
 		// aceito a página sai fechando o canal.
-		// A retirada e o aceito de um colega não se cruzam: o gerente retira o pedido que espera numa trava só.
-		if !s.gerente.DesistirEsperando(st.pedido) {
+		// A retirada e o aceito de um colega não se cruzam: o gerente retira o pedido que espera numa trava só. O canal de
+		// colega nunca tem um pedido esperando: nele, o desistir é sempre fora de ordem.
+		if st.colega != nil || !s.gerente.DesistirEsperando(st.pedido) {
 			c.Mandar(erroDoCanal("invalido"))
 			return
 		}
@@ -612,6 +774,8 @@ func (s *servidor) mensagemDaPagina(c *canalPagina, st *estadoDaPagina, tipo web
 		default:
 			c.Mandar(mensagemSenha{Tipo: "senha", Senha: senha})
 		}
+	case "aceitar", "recusar", "tirar", "encerrar":
+		s.respostaDoColega(c, st, m.Tipo, dados)
 	case "tela":
 		senha, err := s.gerente.TelaDeFora(st.pedido)
 		switch {
@@ -627,9 +791,128 @@ func (s *servidor) mensagemDaPagina(c *canalPagina, st *estadoDaPagina, tipo web
 	}
 }
 
-// erroDoGerente diz à página o erro de uma entrada (o pedir ou o senha). O nome que não vale é o erro invalido. O
-// linkInvalido é uma resposta final: o canal fecha. O cheia, o esperaCheia, o servidorCheio e o semServidor deixam o
-// canal aberto, e a página pode tentar de novo. Qualquer outro erro (o banco) é do servidor: o canal fecha com 1011, e
+// O id de um pedido ou de um participante, como o gerente os emite: 16 hexadecimais minúsculos.
+var reIDDoGerente = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// mensagemRecusa é a recusa de uma resposta do colega (o aceitar, o recusar, o tirar ou o encerrar): de é o tipo da
+// mensagem que falhou.
+type mensagemRecusa struct {
+	Tipo   string `json:"tipo"`
+	De     string `json:"de"`
+	Motivo string `json:"motivo"` // jaRespondido, naoEncontrado, cheia, foraDaReuniao ou servidorVideo
+}
+
+// mensagemFeito confirma, só ao canal que respondeu, a resposta (o aceitar, o recusar ou o tirar) que deu certo: de é o
+// tipo da resposta e id, o do pedido ou o do participante. O encerrar que dá certo não tem feito: o encerrada é o fim.
+type mensagemFeito struct {
+	Tipo string `json:"tipo"`
+	De   string `json:"de"`
+	ID   string `json:"id"`
+}
+
+// idDaMensagem é o campo da mensagem, quando ele é um texto com a forma de um id do gerente.
+func idDaMensagem(dados []byte, campo string) (string, bool) {
+	var campos map[string]json.RawMessage
+	var id string
+	if json.Unmarshal(dados, &campos) != nil || json.Unmarshal(campos[campo], &id) != nil || !reIDDoGerente.MatchString(id) {
+		return "", false
+	}
+	return id, true
+}
+
+// respostaDoColega trata o aceitar, o recusar (com o pedido), o tirar (com o participante) e o encerrar: as rotas do
+// app com o mesmo nome, pelo canal. Valem só no canal cujo pedido é o de um colega (o ColegaDoPedido), também o que
+// voltou pelo voltar com um bilhete comum; em outro canal, ou com o campo que falta ou não é um id, a resposta é o erro
+// invalido, e o canal fica. A pessoa e o computador do participante são lidos de novo a cada resposta, como as rotas do
+// app fazem a cada pedido: a pessoa que saiu da empresa, ou o computador desligado do chat, recebe o erro invalido, e o
+// canal fecha. As regras são as do gerente, pela pessoa: o colega tem de estar na reunião. O que dá certo é confirmado
+// com o feito (o aceitar, o recusar e o tirar) além do participantes novo, ou termina no encerrada; o que falha recebe
+// o recusa. Nada disso vai ao log, a não ser o código de uma falha do servidor de vídeo.
+func (s *servidor) respostaDoColega(c *canalPagina, st *estadoDaPagina, tipo string, dados []byte) {
+	pessoa, computador, ok := s.gerente.ColegaDoPedido(st.pedido)
+	if !ok {
+		c.Mandar(erroDoCanal("invalido"))
+		return
+	}
+	if _, ok := s.colegaAindaVale(c, st, st.reuniao.EmpresaID, pessoa, computador); !ok {
+		return
+	}
+	campo := "pedido"
+	switch tipo {
+	case "tirar":
+		campo = "participante"
+	case "encerrar":
+		campo = ""
+	}
+	var id string
+	if campo != "" {
+		if id, ok = idDaMensagem(dados, campo); !ok {
+			c.Mandar(erroDoCanal("invalido"))
+			return
+		}
+	}
+	var err error
+	switch tipo {
+	case "aceitar":
+		err = s.gerente.Aceitar(c.ctx, st.reuniao, pessoa, id)
+	case "recusar":
+		err = s.gerente.Recusar(c.ctx, st.reuniao, pessoa, id)
+	case "tirar":
+		err = s.gerente.Tirar(c.ctx, st.reuniao, pessoa, id)
+	default:
+		err = s.gerente.Encerrar(c.ctx, st.reuniao, pessoa)
+	}
+	if err != nil {
+		c.Mandar(mensagemRecusa{Tipo: "recusa", De: tipo, Motivo: motivoDaRecusa(err)})
+	} else if tipo != "encerrar" {
+		c.Mandar(mensagemFeito{Tipo: "feito", De: tipo, ID: id})
+	}
+}
+
+// colegaAindaVale lê de novo a pessoa e o computador de um colega do canal. A pessoa que saiu da empresa (ou que não
+// existe mais) e o computador desligado (ou de outra empresa) recebem o erro invalido, e o canal fecha e não trata mais
+// nada; a falha do banco é a do erroDoGerente. Só com ok o canal segue.
+func (s *servidor) colegaAindaVale(c *canalPagina, st *estadoDaPagina, empresaID, pessoaID, computadorID int64) (banco.Pessoa, bool) {
+	pessoa, err := s.banco.PessoaPorID(c.ctx, empresaID, pessoaID)
+	if err == nil && !pessoa.Saiu {
+		var computador banco.Computador
+		computador, err = s.banco.ComputadorAtivo(c.ctx, computadorID)
+		if err == nil && computador.EmpresaID == empresaID {
+			return pessoa, true
+		}
+	}
+	if err == nil || errors.Is(err, banco.ErrNaoEncontrado) {
+		st.acabou = true
+		c.Mandar(erroDoCanal("invalido"))
+		c.Fechar()
+	} else {
+		s.erroDoGerente(c, err)
+	}
+	return banco.Pessoa{}, false
+}
+
+// motivoDaRecusa é o motivo do recusa para o erro do gerente. Os que não são dele (o servidor de vídeo fora do ar, ou
+// uma falha do agente no tirar ou no encerrar) são o servidorVideo; a falha do agente vai ao log só com o código.
+func motivoDaRecusa(err error) string {
+	switch {
+	case errors.Is(err, reunioes.ErrJaRespondido):
+		return "jaRespondido"
+	case errors.Is(err, reunioes.ErrPedidoNaoEncontrado), errors.Is(err, reunioes.ErrParticipanteNaoEncontrado):
+		return "naoEncontrado"
+	case errors.Is(err, reunioes.ErrCheia):
+		return "cheia"
+	case errors.Is(err, reunioes.ErrForaDaReuniao):
+		return "foraDaReuniao"
+	case errors.Is(err, reunioes.ErrSemServidor), errors.Is(err, context.Canceled):
+	default:
+		slog.Warn("pagina: o servidor de vídeo falhou", "erro", codigoDoVideo(err))
+	}
+	return "servidorVideo"
+}
+
+// erroDoGerente diz à página o erro de uma entrada (o pedir, o entrar ou o senha). O nome que não vale é o erro
+// invalido. O linkInvalido é uma resposta final: o canal fecha. O cheia, o esperaCheia, o servidorCheio e o semServidor
+// deixam o canal aberto, e a página pode tentar de novo. Qualquer outro erro (o banco) é do servidor: o canal fecha com 1011, e
 // o log leva só o tipo do erro, nunca o texto, que podia ter dado da página.
 func (s *servidor) erroDoGerente(c *canalPagina, err error) {
 	var campo *regras.Erro

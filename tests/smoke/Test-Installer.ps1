@@ -1,7 +1,7 @@
 # Teste do instalador do app novo (Task 13): instala em silencio (/S) e confere os arquivos (o exe e a pasta ui\), o
-# atalho, o registro e os links tel:/sip:/callto:; roda o mesmo instalador com o app aberto (como na atualizacao: o
-# app fecha pelo --sair e reabre com outro PID); desinstala em silencio e confere o que sai (tambem a pasta do
-# WebView2) e o que fica (os dados). Depois, a instalacao pela tela (a pagina do canvas, com as capturas
+# atalho, o registro e os links tel:/sip:/callto:/starsonic:; roda o mesmo instalador com o app aberto (como na
+# atualizacao: o app fecha pelo --sair e reabre com outro PID); desinstala em silencio e confere o que sai (tambem a
+# pasta do WebView2) e o que fica (os dados). Depois, a instalacao pela tela (a pagina do canvas, com as capturas
 # instalador.png e instalador-fim.png): as duas opcoes marcadas gravam o atalho e o Run com --bandeja, sem mexer no
 # desligado do Gerenciador de Tarefas; por cima, as opcoes vem como estao, e desmarcar o "Iniciar com o Windows" tira
 # o Run. Os links nao passam na frente do callto: de outro programa no HKLM. Desinstala no fim. Numa pasta escolhida
@@ -157,7 +157,8 @@ function Test-Uninstall([string]$Label) {
             Fail "${Label}: o valor Starsonic Phone de $key nao foi removido."
         }
     }
-    foreach ($key in "$classes\StarsonicPhone.Link", "$classes\tel", "$classes\sip", "$classes\callto") {
+    foreach ($key in "$classes\StarsonicPhone.Link", "$classes\tel", "$classes\sip", "$classes\callto",
+        "$classes\starsonic") {
         $command = Get-RegistryValue -Key "$key\shell\open\command" -Name '(default)'
         if ($command -eq $linkCommand -or $command -eq $oldLinkCommand) {
             Fail "${Label}: o link $key continua apontando para o app."
@@ -272,7 +273,7 @@ try {
         }
     }
     $others = @{}
-    foreach ($scheme in 'tel', 'sip', 'callto') {
+    foreach ($scheme in 'tel', 'sip', 'callto', 'starsonic') {
         $others[$scheme] = Get-OtherHandler $scheme
     }
     if (-not $others['callto']) {
@@ -317,7 +318,7 @@ try {
     if ($progid -ne $linkCommand) {
         Add-Pending "StarsonicPhone.Link abre '$progid' (esperado '$linkCommand')."
     }
-    foreach ($scheme in 'tel', 'sip', 'callto') {
+    foreach ($scheme in 'tel', 'sip', 'callto', 'starsonic') {
         $association = Get-RegistryValue -Key "$appKey\Capabilities\URLAssociations" -Name $scheme
         if ($association -ne 'StarsonicPhone.Link') {
             Fail "Capabilities\URLAssociations\$scheme = '$association'."
@@ -327,7 +328,7 @@ try {
         Fail 'O Starsonic Phone nao esta em RegisteredApplications.'
     }
     # A chave do esquema no HKCU so quando nenhum outro programa tem o link (no HKCU ou no HKLM).
-    foreach ($scheme in 'tel', 'sip', 'callto') {
+    foreach ($scheme in 'tel', 'sip', 'callto', 'starsonic') {
         $mine = Get-RegistryValue -Key "$classes\$scheme\shell\open\command" -Name '(default)'
         if ($others[$scheme]) {
             if ($mine -eq $linkCommand -or $mine -eq $oldLinkCommand) {
@@ -351,7 +352,8 @@ try {
     # comando antigo ("<exe>" "%1").
     Set-Content -Path $staleUi -Value '// de uma versao anterior' -Encoding Ascii
     Plant-Rc7Logs
-    $owned = @("$classes\StarsonicPhone.Link") + @('tel', 'sip', 'callto' | Where-Object { -not $others[$_] } | ForEach-Object { "$classes\$_" })
+    $owned = @("$classes\StarsonicPhone.Link") +
+        @('tel', 'sip', 'callto', 'starsonic' | Where-Object { -not $others[$_] } | ForEach-Object { "$classes\$_" })
     foreach ($key in $owned) {
         Set-ItemProperty -Path "$key\shell\open\command" -Name '(default)' -Value $oldLinkCommand
     }

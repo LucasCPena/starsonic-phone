@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
@@ -25,6 +26,9 @@ const (
 	periodoAberturas = time.Minute // o período da janela aberturas
 	maxAbrirBom      = 60          // aberturas da página que deram certo por endereço, por minuto (seção 12)
 	maxRamaisAgora   = 9           // os ramais do "Gerar link"
+	// maxPassesPorMinuto é quantos passes do colega um computador pede por minuto. A guarda dos passes não tem
+	// teto próprio: é esta janela que a limita.
+	maxPassesPorMinuto = 10
 	// validadeMaxima é o quanto o valeAte pode passar do inicio.
 	validadeMaxima = 31 * 24 * time.Hour
 	// maxInicio é o último inicio aceito (o fim do ano 9999, em ms): só para a conta do dia não estourar.
@@ -34,9 +38,9 @@ const (
 	prazoCancelar = 10 * time.Second
 )
 
-// rotasDasReunioes liga as rotas da seção 9. Todas pedem a chave e a pessoa da vez; menos o entrar, todas pedem
-// também que a empresa tenha as reuniões liberadas (403 semReunioes). O entrar confere isso depois da janela das
-// tentativas, que ele conta.
+// rotasDasReunioes liga as rotas da seção 9. Todas pedem a chave e a pessoa da vez; menos o entrar e o passe, todas
+// pedem também que a empresa tenha as reuniões liberadas (403 semReunioes). O entrar e o passe conferem isso depois da
+// janela das tentativas, que eles contam.
 func (s *servidor) rotasDasReunioes(mux *http.ServeMux) {
 	liberada := func(f http.HandlerFunc) http.HandlerFunc {
 		return s.autenticar(precisaPessoa(s.comReunioes(f)))
@@ -46,12 +50,14 @@ func (s *servidor) rotasDasReunioes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/reunioes/agora", liberada(s.reuniaoAgora))
 	mux.HandleFunc("DELETE /api/v1/reunioes/{codigo}", liberada(s.cancelarReuniao))
 	mux.HandleFunc("POST /api/v1/reunioes/{codigo}/entrar", s.autenticar(precisaPessoa(s.entrarNaReuniao)))
+	mux.HandleFunc("POST /api/v1/reunioes/{codigo}/passe", s.autenticar(precisaPessoa(s.passeDaReuniao)))
 	mux.HandleFunc("GET /api/v1/reunioes/{codigo}/participantes", liberada(s.participantesDaReuniao))
 	mux.HandleFunc("POST /api/v1/reunioes/{codigo}/aceitar", liberada(s.aceitarPedido))
 	mux.HandleFunc("POST /api/v1/reunioes/{codigo}/recusar", liberada(s.recusarPedido))
 	mux.HandleFunc("POST /api/v1/reunioes/{codigo}/tirar", liberada(s.tirarDaReuniao))
 	mux.HandleFunc("POST /api/v1/reunioes/{codigo}/encerrar", liberada(s.encerrarReuniao))
 	mux.HandleFunc("POST /api/v1/reunioes/{codigo}/tela", liberada(s.telaDaReuniao))
+	mux.HandleFunc("POST /api/v1/reunioes/{codigo}/pausa", liberada(s.pausarReuniao))
 }
 
 // comReunioes protege uma rota que só vale para a empresa com as reuniões liberadas: sem elas, 403 semReunioes.
@@ -333,26 +339,17 @@ type acessoJSON struct {
 	Reuniao reuniaoJSON `json:"reuniao"`
 }
 
-// POST /api/v1/reunioes/{codigo}/entrar: um colega da mesma empresa entra direto. A ordem das conferências:
-//  1. a janela das tentativas (sem contar): cheia, é 429 tentativas, até com o código certo;
-//  2. a empresa tem as reuniões liberadas (403 semReunioes);
-//  3. o código existe (404);
-//  4. o link vale (404, de qualquer empresa);
-//  5. a reunião é da empresa (403 outraEmpresa);
-//  6. o gerente: o link vale (404, de novo, por causa das corridas), o vídeo está no ar (503), a reunião cabe mais uma pessoa (409 cheia) e,
-//     parada, cabe no limite de reuniões ao mesmo tempo (409 servidorCheio).
-//
-// Conta na janela só o que não deu em reunião em que a pessoa pudesse entrar: o 404, o outraEmpresa e o
-// semReunioes. Quem entra, e a reunião cheia, o servidor cheio e o vídeo fora do ar de um código bom, não contam:
-// um escritório atrás de um endereço só entra de uma vez na hora marcada.
-func (s *servidor) entrarNaReuniao(w http.ResponseWriter, r *http.Request) {
+// conferirReuniaoDoColega faz as conferências 1 a 5 e a da pessoa da vez, que o entrar e o passe têm em comum: a
+// ordem, o que conta na janela aberturas e o 404 que esconde o link morto ficam só aqui. Se algo falha, já responde
+// e devolve ok false. O errada é para o chamador contar na janela e responder o que ainda puder dar errado depois.
+func (s *servidor) conferirReuniaoDoColega(w http.ResponseWriter, r *http.Request) (c banco.Computador, reuniao banco.Reuniao, pessoa banco.Pessoa, errada func(int, string), ok bool) {
 	c, e := computadorDe(r)
 	endereco := limites.Endereco(r)
-	if ok, esperar := s.aberturas.Cabe(endereco, 1); !ok {
+	if cabe, esperar := s.aberturas.Cabe(endereco, 1); !cabe {
 		erroEspera(w, "tentativas", esperar)
 		return
 	}
-	errada := func(status int, codigo string) {
+	errada = func(status int, codigo string) {
 		s.aberturas.Contar(endereco, 1)
 		escreverErro(w, status, codigo, nil)
 	}
@@ -360,8 +357,8 @@ func (s *servidor) entrarNaReuniao(w http.ResponseWriter, r *http.Request) {
 		errada(http.StatusForbidden, "semReunioes")
 		return
 	}
-	codigo, ok := segredo.NormalizarCodigoReuniao(r.PathValue("codigo"))
-	if !ok {
+	codigo, valido := segredo.NormalizarCodigoReuniao(r.PathValue("codigo"))
+	if !valido {
 		errada(http.StatusNotFound, "naoEncontrado")
 		return
 	}
@@ -384,9 +381,29 @@ func (s *servidor) entrarNaReuniao(w http.ResponseWriter, r *http.Request) {
 		errada(http.StatusForbidden, "outraEmpresa")
 		return
 	}
-	pessoa, err := s.banco.PessoaPorID(r.Context(), c.EmpresaID, c.PessoaID)
+	pessoa, err = s.banco.PessoaPorID(r.Context(), c.EmpresaID, c.PessoaID)
 	if err != nil {
 		erroDaPessoaDaVez(w, err)
+		return
+	}
+	return c, reuniao, pessoa, errada, true
+}
+
+// POST /api/v1/reunioes/{codigo}/entrar: um colega da mesma empresa entra direto. A ordem das conferências:
+//  1. a janela das tentativas (sem contar): cheia, é 429 tentativas, até com o código certo;
+//  2. a empresa tem as reuniões liberadas (403 semReunioes);
+//  3. o código existe (404);
+//  4. o link vale (404, de qualquer empresa);
+//  5. a reunião é da empresa (403 outraEmpresa);
+//  6. o gerente: o link vale (404, de novo, por causa das corridas), o vídeo está no ar (503), a reunião cabe mais uma pessoa (409 cheia) e,
+//     parada, cabe no limite de reuniões ao mesmo tempo (409 servidorCheio).
+//
+// Conta na janela só o que não deu em reunião em que a pessoa pudesse entrar: o 404, o outraEmpresa e o
+// semReunioes. Quem entra, e a reunião cheia, o servidor cheio e o vídeo fora do ar de um código bom, não contam:
+// um escritório atrás de um endereço só entra de uma vez na hora marcada.
+func (s *servidor) entrarNaReuniao(w http.ResponseWriter, r *http.Request) {
+	c, reuniao, pessoa, errada, ok := s.conferirReuniaoDoColega(w, r)
+	if !ok {
 		return
 	}
 	acesso, err := s.gerente.EntrarColega(r.Context(), reuniao, pessoa, c.ID)
@@ -399,6 +416,28 @@ func (s *servidor) entrarNaReuniao(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	escreverJSON(w, http.StatusOK, acessoJSON{Acesso: acesso, Reuniao: novaReuniaoJSON(reuniao, s.base, c.PessoaID, s.gerente)})
+}
+
+// POST /api/v1/reunioes/{codigo}/passe: o app pede o passe de uso único com que a página da reunião reconhece o
+// colega. É o entrar sem o gerente: as mesmas conferências, na mesma ordem e com a mesma conta nas tentativas
+// (404, outraEmpresa e semReunioes contam; o resto não), e nada começa, nem o vídeo nem a reunião. A reunião
+// cheia não barra: quem diz cheia é o canal. Por último vem a janela dos passes (10 por minuto, pelo computador);
+// só o pedido que ganharia o passe conta nela. O código e o passe não vão aos registros.
+func (s *servidor) passeDaReuniao(w http.ResponseWriter, r *http.Request) {
+	c, reuniao, _, _, ok := s.conferirReuniaoDoColega(w, r)
+	if !ok {
+		return
+	}
+	if ok, esperar := s.passesDoMinuto.Usar(strconv.FormatInt(c.ID, 10), 1); !ok {
+		erroEspera(w, "tentativas", esperar)
+		return
+	}
+	passe := s.passes.novoPasse(colegaDaPagina{reuniaoID: reuniao.ID, empresaID: c.EmpresaID, pessoaID: c.PessoaID, computadorID: c.ID})
+	w.Header().Set("Cache-Control", "no-store")
+	escreverJSON(w, http.StatusOK, map[string]any{
+		"passe":   passe,
+		"reuniao": novaReuniaoJSON(reuniao, s.base, c.PessoaID, s.gerente),
+	})
 }
 
 // ---------- Com a pessoa na reunião ----------
@@ -520,4 +559,51 @@ func (s *servidor) telaDaReuniao(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	escreverJSON(w, http.StatusOK, map[string]string{"senha": senha})
+}
+
+// vezDaPausa diz se o vez é o de uma pausa: de 1 a 32 letras ou números.
+func vezDaPausa(v string) bool {
+	if len(v) < 1 || len(v) > 32 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// POST /api/v1/reunioes/{codigo}/pausa: o app atendeu uma ligação (ou a largou); o chat repassa à página do
+// colega aberta naquele computador. Não guarda nada, e nada dela vai ao log.
+func (s *servidor) pausarReuniao(w http.ResponseWriter, r *http.Request) {
+	c, _ := computadorDe(r)
+	reuniao, ok := s.reuniaoDaEmpresa(w, r)
+	if !ok {
+		return
+	}
+	// Os campos entram como any para que o tipo errado seja um campo ruim, e não um corpo ruim.
+	var corpo struct {
+		Pausada any `json:"pausada"`
+		Vez     any `json:"vez"`
+	}
+	if !lerJSON(w, r, &corpo) {
+		return
+	}
+	pausada, ok := corpo.Pausada.(bool)
+	if !ok {
+		erroCampo(w, "pausada")
+		return
+	}
+	vez, ok := corpo.Vez.(string)
+	if !ok || !vezDaPausa(vez) {
+		erroCampo(w, "vez")
+		return
+	}
+	if err := s.gerente.Pausa(reuniao, c.PessoaID, c.ID, pausada, vez); err != nil {
+		erroDaReuniao(w, err, false)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

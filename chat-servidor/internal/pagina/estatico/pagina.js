@@ -4,22 +4,42 @@
 // mídia (midia.js), as ligações (ligacao.js) e o relógio. Os eventos que um efeito dá entram numa fila e passam pelo
 // cérebro um de cada vez, depois dos efeitos do evento de agora. Nada do estado nem dos efeitos vai ao console: eles
 // levam o bilhete, as senhas, as credenciais do TURN, a chave de volta e as mensagens do chat. As medidas do
-// sinalizador também não vão a lugar nenhum fora da página.
-import { cabecalho, inicial, nomeValido, podeEscrever, quando, transicao } from './estado.js';
+// sinalizador também não vão a lugar nenhum fora da página. Na página do colega, ela desenha também a entrada dele, o
+// botão Participantes, o cartão do pedido e o painel Participantes (participantes.js); os nomes entram sempre como
+// texto. No Windows, ela desenha a tela "o app ou o navegador" (a escolha), com o link do app para o código do endereço.
+// Dentro do iframe do app (o app.js), ela leva as mensagens dele ao cérebro, manda o que o cérebro avisa e o estado
+// (o paraOApp) quando ele muda, dá ao midia.js os nomes dos aparelhos do app, e o link do chat da reunião vai ao app,
+// que o abre no navegador padrão, em vez de abrir uma janela. O passe, os nomes e as origens não vão ao console. Na
+// pausa, ela cala o som da reunião (o calar) e, na pausa que chega pelo canal, mostra o cartão dela, um diálogo modal.
+import {
+  TEXTO_DO_LINK_VENCIDO,
+  TEXTO_SEM_CUIDAR,
+  TITULO_DO_LINK_VENCIDO,
+  TITULO_SEM_CUIDAR,
+  iniciais,
+  rotuloDoBotao,
+  tituloDoCartao,
+} from './colega.js';
+import { cabecalho, inicial, nomeValido, paraOApp, podeEscrever, podeResponder, quando, transicao } from './estado.js';
 import { contagem as numeroDoBotao, dito, escreveu, falha, nomeDoBotao, numaLinha } from './mensagens.js';
 import { criarPainel } from './painel.js';
+import { criarParticipantes } from './participantes.js';
 import { criarQuadros } from './quadros.js';
 import { AVISO_DA_CONEXAO_RUIM, criarMedidor, numerosDoCartao, textosDoSinal } from './qualidade.js';
 
 /** A espera do ligar da principal pela câmera que a pessoa acabou de ligar e que ainda está sendo pedida, em ms. */
 const PRAZO_DA_CAMERA_MS = 3000;
 
-// Os cliques que levam à reunião: o silêncio do midia.js nasce, ou acorda, dentro deles.
-const DE_ENTRAR = new Set(['pedir', 'entrarDeNovo', 'tentarDeNovo']);
+/** Quantos avisos a região que os leitores de tela anunciam guarda: ao entrar mais um, o mais velho sai. */
+const MAX_AVISOS = 4;
+
+// Os cliques que levam à reunião: o silêncio do midia.js nasce, ou acorda, dentro deles. O entrar é o do colega.
+const DE_ENTRAR = new Set(['pedir', 'entrar', 'entrarDeNovo', 'tentarDeNovo']);
 
 // A seção que cada tela do cérebro mostra. O pedindo já é a espera: o pedido saiu, e o Desistir vale nele. O
 // carregando não mostra nenhuma.
 const SECAO = {
+  escolha: 'escolha',
   entrada: 'entrada',
   pedindo: 'aguardando',
   aguardando: 'aguardando',
@@ -31,7 +51,10 @@ const SECAO = {
 
 /**
  * Começa a página. A raiz é o elemento com as telas (o body). Os serviços: rede, midia e ligacao são as fábricas dos
- * adaptadores, que recebem a função que leva os eventos ao cérebro; o relogio é {agora(), depois(ms, fn)}.
+ * adaptadores, que recebem a função que leva os eventos ao cérebro; o relogio é {agora(), depois(ms, fn)}; o passe,
+ * opcional, é o que a página recebeu para reconhecer o colega (sem ele, a página é a de quem é de fora); o windows,
+ * opcional, diz que o navegador está no Windows (a tela "o app ou o navegador"); e o app, opcional, é a fábrica da
+ * conversa com o app ({dentro, mandar}, o app.js), que recebe a função que leva os eventos ao cérebro.
  */
 export function iniciar(raiz, servicos) {
   const um = (seletor) => raiz.querySelector(seletor);
@@ -41,6 +64,9 @@ export function iniciar(raiz, servicos) {
   const carregando = um('.carregando');
   const nome = um('#nome');
   const pedir = um('[data-botao="pedir"]');
+  const entrar = um('[data-botao="entrar"]');
+  const campoDoNome = nome.closest('.campo');
+  const colegaNaEntrada = um('.colega');
   const som = um('#som');
   const anuncio = um('[data-campo="anuncio"]');
   const contagem = um('[data-aviso="tentativas"] [data-botao="tentarDeNovo"]');
@@ -49,11 +75,31 @@ export function iniciar(raiz, servicos) {
   const numeroDoChat = botaoChat.querySelector('.contagem');
   const raizDoPainel = um('.painel');
   const avisoCurto = um('.aviso-curto');
+  const botaoParticipantes = um('[data-botao="participantes"]');
+  const numeroDeParticipantes = botaoParticipantes.querySelector('.contagem');
+  const cartaoDoPedido = um('.pedido');
+  const avisoSemCuidar = um('.sem-cuidar');
+  const raizDaGente = um('.gente');
+  // A frase do aviso curto do servidor de vídeo que não respondeu é o título do aviso semServidor.
+  const servidorNaoRespondeu = um('[data-aviso="semServidor"] h1').textContent;
   const sinal = um('.sinal');
   const botaoDoSinal = um('.sinal-botao');
   const cartaoDoSinal = um('.sinal-cartao');
+  const cartaoDaPausa = um('#pausa');
+  const voltarDaPausa = cartaoDaPausa.querySelector('[data-botao="voltarDaPausa"]');
   // O Compartilhar a tela só existe onde o navegador tem a captura da tela.
   const temCaptura = typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+  // O Abrir no app da escolha é um link para o app, com o código do endereço (/r/<código>) escrito como o servidor o
+  // escreve: em minúsculas e sem os espaços. O servidor abre a reunião também com o código em maiúsculas, e o app só
+  // aceita o código exato.
+  let codigo = location.pathname.split('/')[2] ?? '';
+  try {
+    codigo = decodeURIComponent(codigo);
+  } catch {
+    // o código malformado fica como veio, e o app não o aceita
+  }
+  codigo = codigo.toLowerCase().replace(/[ \t\n\r]/g, '');
+  um('[data-link="app"]').setAttribute('href', `starsonic://reuniao/${encodeURIComponent(codigo)}`);
 
   let estado = inicial();
   const fila = [];
@@ -77,6 +123,7 @@ export function iniciar(raiz, servicos) {
         } catch {
           console.error('desenhar'); // só a palavra: o estado e o palco levam segredos e nomes
         }
+        avisarOEstado();
         for (const efeito of efeitos) rodar(efeito);
         manterOFoco(foco);
       }
@@ -88,19 +135,31 @@ export function iniciar(raiz, servicos) {
   // O botão com o foco que o desenho escondeu, desligou ou pôs dentro de um inert (o Tentar de novo do aviso de acesso
   // que deu certo, ou um quadro embaixo do cartão da conexão caída, por exemplo) leva o foco ao título da tela: sem
   // isso, ele cairia no começo da página. O que estava no painel do chat (o campo que o canal caído desligou), com o
-  // painel ainda aberto, deixa o foco no painel.
+  // painel ainda aberto, deixa o foco no painel; o do painel Participantes, também.
   function manterOFoco(foco) {
     const agora = document.activeElement;
     if (!foco || foco === document.body || (agora !== foco && agora !== document.body)) return;
     if (!(foco.closest('[hidden]') || foco.disabled || foco.closest('[inert]'))) return;
     if (raizDoPainel.contains(foco) && !raizDoPainel.hidden) painel.focar();
+    else if (raizDaGente.contains(foco) && !raizDaGente.hidden) gente.focar();
     else tituloVisivel()?.focus();
   }
 
   const rede = servicos.rede(despachar);
   const midia = servicos.midia(despachar);
   const ligacao = servicos.ligacao(despachar);
+  const app = servicos.app ? servicos.app(despachar) : { dentro: false, mandar() {} };
   const { relogio } = servicos;
+
+  // O estado vai ao app quando muda, e nunca antes de a página carregar.
+  let estadoAvisado = null;
+  function avisarOEstado() {
+    if (!app.dentro) return;
+    const agora = paraOApp(estado);
+    if (agora === null || (agora.fase === estadoAvisado?.fase && agora.microfone === estadoAvisado?.microfone)) return;
+    estadoAvisado = agora;
+    app.mandar('estado', agora);
+  }
   const quadros = criarQuadros({ raiz: um('.palco'), relogio });
   const painel = criarPainel({
     raiz: raizDoPainel,
@@ -109,6 +168,14 @@ export function iniciar(raiz, servicos) {
     aoEscrever: (texto) => despachar({ tipo: 'escrever', texto }),
     aoReenviar: (n) => despachar({ tipo: 'reenviar', n }),
     aoFechar: () => despachar({ tipo: 'clique', botao: 'fecharChat' }),
+  });
+  // O painel Participantes, no lugar do chat, com o mesmo fundo. Os botões dele chegam ao cérebro pelo ouvinte dos
+  // cliques; o aoClique leva o Esc e o Voltar do aparelho.
+  const gente = criarParticipantes({
+    raiz: raizDaGente,
+    fundo: todos('.reuniao-topo, .palco, .controles'),
+    relogio,
+    aoClique: (botao) => despachar({ tipo: 'clique', botao }),
   });
   // O sinalizador de qualidade mede a ligação principal (os números dela, do navegador), só com a aba à vista, e cada
   // medida vai ao cérebro. O desenho o liga e desliga.
@@ -130,7 +197,7 @@ export function iniciar(raiz, servicos) {
   function executar(efeito) {
     switch (efeito.tipo) {
       case 'abrir':
-        rede.abrir(efeito.abertura);
+        rede.abrir(efeito.abertura, efeito.corpo);
         break;
       case 'abrirCanal':
         rede.abrirCanal(efeito.bilhete);
@@ -158,16 +225,20 @@ export function iniciar(raiz, servicos) {
         ligacao.desligar(efeito.qual);
         break;
       case 'trocarCamera':
-        ligacao.trocarCamera(efeito.ligada);
+        // Com o nome, a troca do aparelho: o midia.js já tem o nome novo, do desenho.
+        ligacao.trocarCamera(efeito.ligada, efeito.nome !== undefined);
         break;
       case 'trocarMicrofone':
-        ligacao.trocarMicrofone(efeito.ligado);
+        ligacao.trocarMicrofone(efeito.ligado, efeito.nome !== undefined);
         break;
       case 'pararCaptura':
         midia.pararCaptura();
         break;
       case 'focar':
-        tituloVisivel()?.focus();
+        // Sem alvo, o título da tela; com ele, o que o colega usa: o botão Participantes, ou o que está no painel.
+        if (efeito.alvo === undefined) tituloVisivel()?.focus();
+        else if (efeito.alvo === 'participantes') botaoParticipantes.focus();
+        else gente.focar(efeito.alvo, efeito.id);
         break;
       case 'focarOCampo':
         painel.focar();
@@ -178,6 +249,17 @@ export function iniciar(raiz, servicos) {
       case 'focarOSinal':
         botaoDoSinal.focus();
         break;
+      case 'dizer':
+        dizer(efeito.texto);
+        break;
+      case 'calar':
+        som.muted = efeito.calado;
+        break;
+      case 'avisarApp': {
+        const { tipo, ...campos } = efeito.m;
+        app.mandar(tipo, campos);
+        break;
+      }
     }
   }
 
@@ -240,6 +322,8 @@ export function iniciar(raiz, servicos) {
     if (e.reuniao) desenharCabecalho(e.reuniao);
     for (const n of todos('[data-campo="nome"]')) texto(n, e.nome.trim());
     desenharEntrada(e);
+    // A faixa do passe que não valeu, no alto da escolha e da entrada de quem é de fora.
+    for (const f of todos('[data-faixa="semColega"]')) f.hidden = !e.semColega;
     desenharMidia(e);
     desenharAvisos(e);
     desenharReuniao(e);
@@ -254,13 +338,31 @@ export function iniciar(raiz, servicos) {
     for (const s of todos('[data-campo="sobretitulo"]')) texto(s, sobretitulo);
     for (const t of todos('[data-campo="titulo"]')) texto(t, titulo);
     for (const l of todos('[data-campo="linha"]')) texto(l, linha);
+    // A escolha diz o tipo e, embaixo do título, o dia e a hora da marcada. (A reunião de teste não chega a ela.)
+    const marcada = reuniao.tipo === 'marcada';
+    for (const t of todos('[data-campo="tipo"]')) texto(t, marcada ? 'Reunião marcada' : sobretitulo);
+    for (const d of todos('[data-campo="dia"]')) {
+      texto(d, marcada ? quando(reuniao.inicio, agora) : '');
+      d.closest('.escolha-dia').hidden = !marcada;
+    }
   }
 
   function desenharEntrada(e) {
     if (nome.value !== e.nome) nome.value = e.nome;
     const valido = nomeValido(e.nome);
     pedir.disabled = !(e.tela === 'entrada' && valido);
-    um('[data-dica="semNome"]').hidden = valido;
+    // O colega não digita o nome: ele vê quem é, e entra pelo Entrar.
+    const { colega } = e;
+    campoDoNome.hidden = colega !== null;
+    pedir.hidden = colega !== null;
+    colegaNaEntrada.hidden = colega === null;
+    entrar.hidden = colega === null;
+    entrar.disabled = !(e.tela === 'entrada' && colega !== null);
+    if (colega !== null) {
+      texto(colegaNaEntrada.querySelector('.colega-nome'), colega.nome);
+      texto(colegaNaEntrada.querySelector('.colega-iniciais'), iniciais(colega.nome));
+    }
+    um('[data-dica="semNome"]').hidden = valido || colega !== null;
     um('#nome-recusado').hidden = !e.nomeRecusado;
     if (e.nomeRecusado) nome.setAttribute('aria-invalid', 'true');
     else nome.removeAttribute('aria-invalid');
@@ -284,6 +386,7 @@ export function iniciar(raiz, servicos) {
     for (const i of todos('[data-imagem]')) i.dataset.imagem = imagem;
     const reuniao = e.tela !== 'reuniao' ? 'fora' : e.reconectando > 0 ? 'caiu' : 'noAr';
     midia.escolher(e.mic, e.cam, reuniao);
+    midia.aparelhos(e.aparelhos);
   }
 
   function desenharAvisos(e) {
@@ -314,11 +417,72 @@ export function iniciar(raiz, servicos) {
     // O Compartilhar a tela só vale com o canal aberto e a ligação no ar: o canal abrindo e o voltando contam como
     // fechados, e a conexão caída também.
     compartilhar.hidden = !temCaptura || compartilhando;
-    compartilhar.disabled = !(e.canal === 'aberto' && e.reconectando === 0);
+    compartilhar.disabled = !(e.canal === 'aberto' && e.reconectando === 0) || e.pausa !== null;
     um('[data-botao="pararDeCompartilhar"]').hidden = !compartilhando;
     desenharOChat(e);
+    desenharOColega(e);
     desenharOSinal(e);
     desenharOAvisoCurto(e);
+    desenharAPausa(e);
+  }
+
+  // O cartão da pausa que chegou pelo canal: um diálogo modal, com o foco no Voltar para a reunião. O resto da página
+  // sai do teclado e dos leitores de tela enquanto ele está aberto; o que o leitor de tela ouve é o cérebro que diz.
+  function desenharAPausa(e) {
+    const aberto = e.tela === 'reuniao' && e.pausa?.origem === 'canal';
+    if (aberto && !cartaoDaPausa.open) {
+      cartaoDaPausa.showModal();
+      voltarDaPausa.focus();
+    } else if (!aberto && cartaoDaPausa.open) {
+      const tinhaOFoco = cartaoDaPausa.contains(document.activeElement);
+      cartaoDaPausa.close();
+      // O foco volta ao que o tinha antes do cartão; sem ele, ao título da tela.
+      if (tinhaOFoco && document.activeElement === document.body) tituloVisivel()?.focus();
+    }
+  }
+
+  // O que é só do colega na reunião: o botão Participantes (apertado com o painel aberto, e o número de quem espera), o
+  // painel e o cartão do pedido. O cartão sai com o painel aberto, que mostra os pedidos, e embaixo do cartão da
+  // conexão caída. Quem deixou de cuidar da reunião tem, no lugar dele e com a mesma regra, o aviso; sem o canal, com a
+  // página tentando voltar, o Aceitar e o Recusar ficam desligados (o Ver os pedidos, não: ele só abre o painel).
+  function desenharOColega(e) {
+    gente.desenhar(e);
+    const doColega = e.colega !== null && e.tela === 'reuniao';
+    const pedidos = doColega ? e.lista.pedidos : [];
+    const n = pedidos.length;
+    botaoParticipantes.hidden = !doColega;
+    botaoParticipantes.setAttribute('aria-pressed', doColega && e.gente ? 'true' : 'false');
+    // O número é só o desenho; o nome do botão diz quantas pessoas querem entrar.
+    texto(numeroDeParticipantes, numeroDoBotao(n));
+    numeroDeParticipantes.hidden = n === 0;
+    if (n > 0) botaoParticipantes.setAttribute('aria-label', rotuloDoBotao(pedidos));
+    else botaoParticipantes.removeAttribute('aria-label');
+
+    const atras = e.gente || e.reconectando > 0;
+    avisoSemCuidar.hidden = !(doColega && e.semCuidar) || atras;
+    // O motivo do aviso é o link que deixou de valer, ou o de sempre; o nome da região segue o título.
+    const titulo = e.linkVenceu ? TITULO_DO_LINK_VENCIDO : TITULO_SEM_CUIDAR;
+    texto(avisoSemCuidar.querySelector('.sem-cuidar-titulo'), titulo);
+    texto(avisoSemCuidar.querySelector('.sem-cuidar-texto'), e.linkVenceu ? TEXTO_DO_LINK_VENCIDO : TEXTO_SEM_CUIDAR);
+    cartaoDoPedido.hidden = n === 0 || atras;
+    // As respostas desligadas, na tela da reunião, com a conexão de pé e algo para responder à vista (o painel aberto
+    // ou um pedido esperando): o leitor de tela ouve por quê, uma vez a cada vez que isso começa. Com a conexão
+    // caída, quem fala é o aviso da queda; quem deixou de cuidar ouve o aviso dele; fora da reunião, recomeça.
+    const mudas = doColega && !podeResponder(e) && !e.semCuidar && e.reconectando === 0 && (e.gente || n > 0);
+    if (mudas && !respostasDitas) dizer(textoDasRespostas);
+    respostasDitas = mudas;
+    if (cartaoDoPedido.hidden) return;
+    // Com um pedido, o Recusar e o Aceitar dele; com mais, o Ver os pedidos.
+    const so = n === 1;
+    texto(cartaoDoPedido.querySelector('.pedido-titulo'), tituloDoCartao(pedidos));
+    cartaoDoPedido.querySelector('.pedido-texto').hidden = !so;
+    cartaoDoPedido.querySelector('.pedido-cheia').hidden = !e.cheiaAoAceitar;
+    for (const b of cartaoDoPedido.querySelectorAll('[data-botao="recusar"], [data-botao="aceitar"]')) {
+      b.hidden = !so;
+      b.disabled = !podeResponder(e);
+      b.dataset.id = pedidos[0].id;
+    }
+    cartaoDoPedido.querySelector('[data-botao="verPedidos"]').hidden = so;
   }
 
   // O n da última mensagem do chat que a página já viu na tela da reunião: as de outras pessoas depois dela são ditas.
@@ -328,6 +492,9 @@ export function iniciar(raiz, servicos) {
   let falhasDitas = new Set();
   let semCanalDito = false;
   const textoSemCanal = um('.painel-sem-canal').textContent;
+  // Se o leitor de tela já ouviu que as respostas do colega estão desligadas, e o texto disso (o do painel).
+  let respostasDitas = false;
+  const textoDasRespostas = um('.gente-sem-canal').textContent;
 
   // O chat: o botão apertado com o painel aberto, o número das mensagens novas, o painel com as mensagens do cérebro,
   // e o que o leitor de tela ouve.
@@ -403,20 +570,23 @@ export function iniciar(raiz, servicos) {
   // O n do último aviso de conexão ruim que o leitor de tela ouviu.
   let conexaoDita = 0;
 
-  // O aviso curto, um por vez: o da mensagem nova (quem escreveu, o texto numa linha e o Abrir o chat) ou o da conexão
-  // que virou ruim (uma linha só e o Ver os detalhes). O da conexão é dito ao leitor de tela, uma vez; as mensagens,
-  // quem diz é o desenho do chat.
+  // O aviso curto, um por vez: o da mensagem nova (quem escreveu, o texto numa linha e o Abrir o chat), o da conexão
+  // que virou ruim (uma linha só e o Ver os detalhes) ou, na página do colega, o do servidor de vídeo que não respondeu
+  // a uma resposta dela (uma linha só, sem botão). O da conexão é dito ao leitor de tela, uma vez; as mensagens, quem
+  // diz é o desenho do chat; o do servidor, o cérebro.
   function desenharOAvisoCurto(e) {
     const aviso = e.tela === 'reuniao' ? e.avisoCurto : null;
     avisoCurto.hidden = aviso === null;
     if (aviso === null) return;
+    const daMensagem = aviso.tipo === 'mensagem';
     const daConexao = aviso.tipo === 'conexao';
     avisoCurto.dataset.tipo = aviso.tipo;
     const quem = avisoCurto.querySelector('.aviso-curto-quem');
-    quem.hidden = daConexao;
-    texto(quem, daConexao ? '' : escreveu(aviso));
-    texto(avisoCurto.querySelector('.aviso-curto-linha'), daConexao ? AVISO_DA_CONEXAO_RUIM : numaLinha(aviso.texto));
-    avisoCurto.querySelector('[data-botao="abrirChat"]').hidden = daConexao;
+    quem.hidden = !daMensagem;
+    texto(quem, daMensagem ? escreveu(aviso) : '');
+    const linha = daMensagem ? numaLinha(aviso.texto) : daConexao ? AVISO_DA_CONEXAO_RUIM : servidorNaoRespondeu;
+    texto(avisoCurto.querySelector('.aviso-curto-linha'), linha);
+    avisoCurto.querySelector('[data-botao="abrirChat"]').hidden = !daMensagem;
     avisoCurto.querySelector('[data-botao="verDetalhes"]').hidden = !daConexao;
     if (daConexao && aviso.n !== conexaoDita) {
       conexaoDita = aviso.n;
@@ -424,20 +594,25 @@ export function iniciar(raiz, servicos) {
     }
   }
 
-  // Põe o texto na região que os leitores de tela anunciam. O nó de texto é sempre outro: o mesmo texto, dito de novo,
-  // é anunciado de novo.
+  // Tudo o que a página diz ao leitor de tela entra na região que ele anuncia, como um trecho próprio (um span, com o
+  // texto como texto) no fim dela. Os trechos de antes ficam, para um aviso não atropelar o outro, e o mesmo texto dito
+  // de novo é um trecho novo, anunciado de novo. A região guarda os MAX_AVISOS mais novos: ao entrar mais um, o mais
+  // velho sai. Um texto vazio não é dito.
   function dizer(oQue) {
-    anuncio.textContent = '';
-    anuncio.append(oQue);
+    if (oQue === '') return;
+    const trecho = document.createElement('span');
+    trecho.textContent = oQue;
+    anuncio.append(trecho);
+    while (anuncio.childElementCount > MAX_AVISOS) anuncio.firstElementChild.remove();
   }
 
-  // A mudança de tela (e do aviso) vai para a região que os leitores de tela anunciam, como a conexão caída.
+  // A mudança de tela (e do aviso) também é dita, como a conexão caída.
   function anunciar(secao, e) {
     const caiu = e.tela === 'reuniao' && e.reconectando > 0;
     if (caiu && !anunciado.caiu) {
-      texto(anuncio, um('.caiu h2').textContent);
+      dizer(um('.caiu h2').textContent);
     } else if (secao !== anunciado.secao || e.aviso !== anunciado.aviso) {
-      texto(anuncio, tituloVisivel()?.textContent ?? '');
+      dizer(tituloVisivel()?.textContent ?? '');
     }
     anunciado = { secao, aviso: e.aviso, caiu };
   }
@@ -451,12 +626,15 @@ export function iniciar(raiz, servicos) {
 
   // ---- Os cliques e o nome viram eventos. ----
 
+  // O botão com o data-id (o Aceitar e o Recusar do cartão do pedido e do painel Participantes, e o Tirar de cada linha
+  // dele) leva o id ao cérebro.
   raiz.addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-botao]');
     if (!b) return;
-    if (b.dataset.botao === 'pedir') tocarOSom();
-    if (DE_ENTRAR.has(b.dataset.botao)) midia.despertar();
-    despachar({ tipo: 'clique', botao: b.dataset.botao });
+    const { botao, id } = b.dataset;
+    if (botao === 'pedir' || botao === 'entrar') tocarOSom();
+    if (DE_ENTRAR.has(botao)) midia.despertar();
+    despachar(id === undefined ? { tipo: 'clique', botao } : { tipo: 'clique', botao, id });
   });
   // O Compartilhar a tela não é um clique do cérebro: a captura nasce nele (o desenho, item 4: o Safari e o Firefox só
   // a deixam dentro do gesto), e o cérebro recebe a resposta, o telaCapturada. O silêncio da ligação da tela acorda
@@ -486,6 +664,28 @@ export function iniciar(raiz, servicos) {
     },
     true,
   );
+  // Dentro do app, o link do chat da reunião não abre nada aqui (nem navega, nem abre outra janela): ele vai ao app,
+  // que o abre no navegador padrão. O clique do meio também.
+  if (app.dentro) {
+    const levarOLink = (ev) => {
+      const a = ev.target.closest?.('a[href]');
+      if (!a || !raizDoPainel.contains(a) || (ev.type === 'auxclick' && ev.button !== 1)) return;
+      ev.preventDefault();
+      app.mandar('link', { url: a.href });
+    };
+    raizDoPainel.addEventListener('click', levarOLink);
+    raizDoPainel.addEventListener('auxclick', levarOLink);
+  }
+  // O cartão da pausa só fecha pelo Voltar para a reunião: o Esc não faz nada, e o Tab e o Shift+Tab ficam no botão.
+  // O que o navegador fechar sozinho abre de novo, enquanto a pausa valer.
+  cartaoDaPausa.addEventListener('keydown', (ev) => {
+    if (ev.isComposing || ev.keyCode === 229) return;
+    if (ev.key !== 'Escape' && ev.key !== 'Tab') return;
+    ev.preventDefault();
+    voltarDaPausa.focus();
+  });
+  cartaoDaPausa.addEventListener('cancel', (ev) => ev.preventDefault());
+  cartaoDaPausa.addEventListener('close', () => desenharAPausa(estado));
   nome.addEventListener('input', () => despachar({ tipo: 'nome', valor: nome.value }));
   // O Enter no nome é o Pedir para entrar; o que confirma uma composição (o IME) não conta.
   nome.addEventListener('keydown', (ev) => {
@@ -493,8 +693,9 @@ export function iniciar(raiz, servicos) {
     if (ev.key === 'Enter' && !pedir.disabled) pedir.click();
   });
 
-  // O primeiro play() do som nasce no clique do Pedir para entrar, antes de tudo: o Safari do iPhone só toca depois de
-  // um gesto, e o som da reunião chega sem outro toque. Sem o som ainda, ele pode recusar, e a recusa não importa.
+  // O primeiro play() do som nasce no clique do Pedir para entrar (ou do Entrar do colega), antes de tudo: o Safari do
+  // iPhone só toca depois de um gesto, e o som da reunião chega sem outro toque. Sem o som ainda, ele pode recusar, e
+  // a recusa não importa.
   function tocarOSom() {
     som.play()?.catch(() => {});
   }
@@ -515,7 +716,7 @@ export function iniciar(raiz, servicos) {
   });
 
   desenhar(estado);
-  despachar({ tipo: 'comecar' });
+  despachar({ tipo: 'comecar', passe: servicos.passe ?? null, windows: servicos.windows === true, noApp: app.dentro });
 }
 
 // O texto do elemento, mudado só quando é outro.

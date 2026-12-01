@@ -193,6 +193,12 @@ struct DesktopHooks {
     // Baixa o arquivo do chat com a chave guardada (chatDownload), para a pasta Downloads, marca como vindo da internet
     // e abre. Um erro volta como toast pelo Notify: "Arquivo expirado" (o 410) ou "Nao foi possivel baixar o arquivo.".
     std::function<void(const std::string& arquivo, const std::string& nome, const std::string& chave)> chatDownload;
+    // As reunioes (so no Windows): abre a reuniao no navegador padrao (reuniaoNavegador). pass: "" sem o passe. Nunca
+    // espera. Nada da reuniao (o codigo, o passe) vai ao diagnostico.
+    std::function<void(const std::string& code, const std::string& pass)> openMeeting;
+    // O link do chat da reuniao (reuniaoLink), no navegador padrao: qualquer http ou https valido, fora da lista do
+    // openUrl. Nunca espera. Nada vai ao diagnostico alem do esquema e do servidor (o nucleo escreve essa linha).
+    std::function<void(const std::string& url)> openMeetingLink;
     // 0.3.0: o video (docs/ponte-windows.md, "O video (0.3.0)"), so no Windows. Ligados no executavel (Tasks 8 e 9); um
     // vazio nao faz nada. Todos chamados na thread de comandos e nunca esperam.
     // As vistas do video que a pagina mostra agora (videoViews, ja sem as que nao sao da pagina), e se e a pagina do
@@ -318,7 +324,11 @@ struct DesktopHooks {
 //     (SetWindowOutOfSight) tambem. O OnCameraProblem vira um aviso (toast); no OpenFailed, o texto depende do
 //     hooks.cameraBlocked (vazio: false).
 //   - videoViews e videoWindow so repassam ao executavel (os ganchos); o modo da janela volta a normal quando a ultima
-//     ligacao acaba. O diagnostico nunca leva o nome da camera.
+//     ligacao acaba, menos o fixo (o videoWindow com o fixo: um tamanho que nenhuma ligacao pediu). O diagnostico
+//     nunca leva o nome da camera.
+//   - soVoz: enquanto ligado, o answer e o dial vao ao controlador sem o video, mesmo pedidos com ele (como o video
+//     que vale so com o VideoOn); o estado o leva em video.soVoz. O nucleo guarda o ultimo valor (a interface o manda
+//     de novo a cada ready dela). So no Windows.
 // - 0.4.0: a sala de video em grupo (docs/ponte-windows.md, "A sala de video (0.4.0)"), so no Windows. Os quatro
 //   pedidos vao ao controlador: salaAdicionar (RoomAdd; com o contato, RoomAddContact, pela regra dos contatos),
 //   salaTirar (RoomRemove), salaEncerrar (RoomEnd) e salaVoltar (RoomReturn). O OnRoom vai direto ao controlador, e o
@@ -401,6 +411,15 @@ public:
     // mensagem da janela principal (MainWindow.cpp), e o primeiro ready e sempre o dela. No iPhone, nada (uma linha no
     // diagnostico). So poe na fila.
     void OpenChat(int64_t conversa);
+    // Plano 3b: o link starsonic://reuniao/<codigo> (ja conferido pelo ParseMeetingLink): a mensagem abrir da reuniao,
+    // so para a janela principal (o aviso nao a recebe). Antes do primeiro ready da janela PRINCIPAL (o do aviso nao
+    // conta), espera por ele e vai no fim do ready, depois do resto (dois links: o do ultimo). No iPhone, recusado com
+    // uma linha no diagnostico. Deixa "reunioes: link do app", sem o codigo. So poe na fila.
+    void OpenMeeting(const std::string& code);
+    // A sessao do Windows bloqueada ou desconectada (o mesmo valor que pausa a camera do motor): a mensagem sessao,
+    // so quando muda (false ate a primeira chamada) e o valor de agora em todo ready da janela principal, depois do
+    // estado e antes dos abrir pedidos. Nada vai ao diagnostico. No iPhone, nada. So poe na fila.
+    void SetSessionLocked(bool locked);
     // 0.3.0: o modulo H.264 terminou de baixar e conferir (Installed) ou falhou (Failed), em qualquer thread: vai para a
     // fila. Com o H.264 desligado (no cartao ou pela pessoa), nada muda. No iPhone, nada. So poe na fila.
     void SetH264State(H264State state);
@@ -520,7 +539,7 @@ private:
     void SetVideoChoices(const Command& command);
     void CameraTest(bool on);
     void VideoViews(const Command& command);
-    void VideoWindow(const std::string& mode);
+    void VideoWindow(const std::string& mode, bool fixed);
     void HandleH264State(H264State state);
     void HandleCameraProblem(CameraProblem problem);
     void H264Retry();
@@ -636,14 +655,25 @@ private:
     bool windowInFront_ = false;
     int chatBadge_ = 0;
     std::optional<int64_t> openChatPending_;
+    // O codigo do link starsonic://reuniao/<codigo> que espera o primeiro ready da janela principal (nunca no
+    // diagnostico), e se esse ready ja veio (o interfaceReady_ conta o da pagina do aviso tambem).
+    std::optional<std::string> openMeetingPending_;
+    bool mainInterfaceReady_ = false;
+    bool sessionLocked_ = false;   // a ultima sessao do Windows passada ao SetSessionLocked
+    // O pedido para entrar que o aviso mostra (reuniaoPedido): so na memoria, e nunca no diagnostico. O ready da janela
+    // principal o esquece (a interface que recarregou nao o conhece mais).
+    std::optional<MeetingRequestView> meetingRequest_;
 
     // 0.3.0: o video (so na thread de comandos; so no Windows). As cameras que o motor lista (lidas na abertura e no
-    // RefreshAudioDevices), o teste da camera ligado, a situacao do modulo H.264, o modo da janela do video e as
-    // ultimas escolhas que foram ao motor (so vai de novo o que mudou).
+    // RefreshAudioDevices), o teste da camera ligado, a situacao do modulo H.264, o modo da janela do video (e se ele
+    // e fixo: o fixo do videoWindow, um tamanho que nenhuma ligacao pediu) e as ultimas escolhas que foram ao motor
+    // (so vai de novo o que mudou). O soVoz: as ligacoes so de voz, o ultimo valor que a interface mandou.
     std::vector<std::string> cameras_;
     bool cameraTest_ = false;
     H264State h264State_ = H264State::Off;
     std::string videoWindow_ = "normal";
+    bool videoWindowFixed_ = false;
+    bool voiceOnly_ = false;
     std::optional<VideoSettings> videoSent_;
 
     std::unique_ptr<Executor> executor_;   // por ultimo: parado primeiro (no destrutor)

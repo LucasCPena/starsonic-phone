@@ -75,6 +75,8 @@ interface Props {
   avisar(texto: string): void;
   onVoltar(): void;
   onMembros(): void;
+  /** (Reuniões) O clique num link de reunião do chat: a aba Reuniões e o Entrar. Sem ele, o link é só texto. */
+  onReuniao?(codigo: string): void;
 }
 
 /** O drag tem arquivos (e não um texto, que fica com o navegador). */
@@ -109,7 +111,18 @@ function itensDa(aberta: ConversaAberta, euId: number, agora: number): Item[] {
   return itens;
 }
 
-export function Conversa({ vista, conversa, cliente, send, video, naLigacao = false, avisar, onVoltar, onMembros }: Props) {
+export function Conversa({
+  vista,
+  conversa,
+  cliente,
+  send,
+  video,
+  naLigacao = false,
+  avisar,
+  onVoltar,
+  onMembros,
+  onReuniao,
+}: Props) {
   const id = conversa.id;
   useLayoutEffect(() => {
     void cliente.abrir(id);
@@ -322,6 +335,7 @@ export function Conversa({ vista, conversa, cliente, send, video, naLigacao = fa
                   miniatura={a ? miniaturas?.get(a.id) : undefined}
                   onAbrirFoto={setFoto}
                   onBaixar={baixar}
+                  onReuniao={onReuniao}
                 />
               );
             }

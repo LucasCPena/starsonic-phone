@@ -1,7 +1,9 @@
 // Os servidores do teste vistos pelos testes: os endereços, a página de administração do chat (a reunião de teste e a
 // preparação do ambiente.ts), a API do chat como um computador (o app da Ana, com os eventos do WebSocket dele) e o
-// que os testes anotam para conferir os registros no fim.
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+// que os testes anotam para conferir os registros no fim, e o chat que um teste reinicia.
+import { spawn } from 'node:child_process';
+import { appendFileSync, closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { repetirAte } from './espera';
@@ -46,12 +48,22 @@ export function ipDaMaquina(): string {
 
 // --- O que os testes anotam ----------------------------------------------------------------------------------------
 
-// Os códigos, as salas, os participantes, as senhas, os bilhetes, as chaves de volta e os textos das mensagens do chat
-// da reunião que passaram pelos testes, para o teste dos registros e a conferência do fim. Ficam num arquivo da pasta
+// Os códigos, as salas, os participantes, as senhas, os bilhetes, as chaves de volta, os passes e as chaves do colega
+// e os textos das mensagens do chat da reunião que passaram pelos testes, para o teste dos registros e a conferência do fim. Ficam num arquivo da pasta
 // privada: um teste que falha troca o processo do Playwright, e o último teste ainda os vê.
 const USADOS = join(PRIVADO, 'usados.jsonl');
 
-type Tipo = 'codigos' | 'salas' | 'participantes' | 'senhas' | 'bilhetes' | 'voltas' | 'textos';
+type Tipo =
+  | 'codigos'
+  | 'salas'
+  | 'participantes'
+  | 'senhas'
+  | 'bilhetes'
+  | 'voltas'
+  | 'passes'
+  | 'chaves'
+  | 'chavesDoColega'
+  | 'textos';
 
 /** O texto de uma mensagem do chat da reunião é anotado com 12 letras ou mais: um texto curto ("Oi") apareceria nas
  * saídas por acaso. Os testes mandam textos únicos e compridos. */
@@ -62,6 +74,7 @@ function anotar(tipo: Tipo, valor: string): void {
 }
 
 const CODIGO = /^[abcdefghjkmnpqrstvwxyz23456789]{10}$/;
+const CHAVE = /^[A-Za-z0-9_-]{43}$/;
 
 /** A carga de uma senha de uso único (<carga>.<assinatura>), ou null. */
 function cargaDe(senha: string): { sala?: unknown; participante?: unknown } | null {
@@ -76,7 +89,9 @@ function cargaDe(senha: string): { sala?: unknown; participante?: unknown } | nu
 
 /** Anota o que houver no valor (um Acesso, uma mensagem da página, um evento, uma lista, uma resposta): os códigos das
  * reuniões, as senhas, a sala e o participante de dentro de cada senha, os bilhetes (o da página e o dos eventos do
- * app), as chaves de volta da página e os textos das mensagens do chat da reunião (o campo texto). */
+ * app), as chaves de volta da página, os passes do colega (o campo passe), as chaves de 43 caracteres (a de um
+ * computador; a do colega, o colega.chave da resposta do abrir, também como chavesDoColega) e os textos das mensagens
+ * do chat da reunião (o campo texto). */
 export function anotarSegredos(valor: unknown): void {
   if (Array.isArray(valor)) {
     valor.forEach(anotarSegredos);
@@ -89,6 +104,8 @@ export function anotarSegredos(valor: unknown): void {
       if (campo === 'participante' && /^[0-9a-f]{16}$/.test(v)) anotar('participantes', v);
       if (campo === 'bilhete' && v !== '') anotar('bilhetes', v);
       if (campo === 'volta' && v !== '') anotar('voltas', v);
+      if (campo === 'passe' && v !== '') anotar('passes', v);
+      if (campo === 'chave' && CHAVE.test(v)) anotar('chaves', v);
       if (campo === 'texto' && [...v].length >= MIN_DO_TEXTO) anotar('textos', v);
       if (campo === 'senha' && v !== '') {
         anotar('senhas', v);
@@ -97,6 +114,8 @@ export function anotarSegredos(valor: unknown): void {
         if (typeof carga?.participante === 'string') anotar('participantes', carga.participante);
       }
     } else {
+      const chave = (v as { chave?: unknown } | null)?.chave;
+      if (campo === 'colega' && typeof chave === 'string' && CHAVE.test(chave)) anotar('chavesDoColega', chave);
       anotarSegredos(v);
     }
   }
@@ -111,6 +130,9 @@ export function segredosUsados(): Record<Tipo, string[]> {
     senhas: new Set(),
     bilhetes: new Set(),
     voltas: new Set(),
+    passes: new Set(),
+    chaves: new Set(),
+    chavesDoColega: new Set(),
     textos: new Set(),
   };
   if (existsSync(USADOS)) {
@@ -127,6 +149,9 @@ export function segredosUsados(): Record<Tipo, string[]> {
     senhas: [...usados.senhas],
     bilhetes: [...usados.bilhetes],
     voltas: [...usados.voltas],
+    passes: [...usados.passes],
+    chaves: [...usados.chaves],
+    chavesDoColega: [...usados.chavesDoColega],
     textos: [...usados.textos],
   };
 }
@@ -156,7 +181,7 @@ export function senhaDoEsl(): string {
 }
 
 /** O que os registros têm e não podiam ter: um nome, um código de reunião, uma sala, um participante, uma senha, um
- * bilhete, uma chave de volta, o texto de uma mensagem do chat da reunião ou um segredo do ambiente, e qualquer senha
+ * bilhete, uma chave de volta, um passe, uma chave (do colega ou de um computador), o texto de uma mensagem do chat da reunião ou um segredo do ambiente, e qualquer senha
  * de uso único (a carga começa por {"v":1, em base64url), também as que os testes não viram. Cada achado diz a saída,
  * o que é e a linha, nunca o valor. */
 export function segredosNosRegistros(): string[] {
@@ -169,6 +194,9 @@ export function segredosNosRegistros(): string[] {
     ['uma senha', usados.senhas],
     ['um bilhete', usados.bilhetes],
     ['uma chave de volta', usados.voltas],
+    ['um passe', usados.passes],
+    ['uma chave', usados.chaves],
+    ['uma chave do colega', usados.chavesDoColega],
     ['o texto de uma mensagem', usados.textos],
     ...segredosDoAmbiente().map(([rotulo, valor]): [string, string[]] => [rotulo, [valor]]),
   ];
@@ -227,6 +255,13 @@ export function salaDaSenha(senha: string): string {
   const sala = cargaDe(senha)?.sala;
   if (typeof sala !== 'string') throw new Error('a senha não leva uma sala');
   return sala;
+}
+
+/** O papel de dentro de uma senha de uso único: colega ou fora. */
+export function papelDaSenha(senha: string): string {
+  const papel = (cargaDe(senha) as { papel?: unknown } | null)?.papel;
+  if (typeof papel !== 'string') throw new Error('a senha não leva um papel');
+  return papel;
 }
 
 /** O aviso do agente quando o FreeSWITCH recusa um comando do mosaico (salas.go). */
@@ -301,12 +336,16 @@ function entrarNaAdministracao(): Promise<void> {
   return sessao;
 }
 
-/** Um formulário da administração: o POST com o csrf de pagina. Devolve o status e o HTML da resposta. */
-async function formulario(pagina: string, acao: string, campos: Record<string, string>): Promise<{ status: number; html: string }> {
+/** Um formulário da administração: o POST com o csrf de pagina. Devolve o status, o HTML e o Location da resposta. */
+async function formulario(
+  pagina: string,
+  acao: string,
+  campos: Record<string, string>,
+): Promise<{ status: number; html: string; local: string }> {
   await entrarNaAdministracao();
   const { csrf } = await paginaComCsrf(pagina);
   const r = await admin('POST', acao, { csrf, ...campos });
-  return { status: r.status, html: await r.text() };
+  return { status: r.status, html: await r.text(), local: r.headers.get('location') ?? '' };
 }
 
 /** Uma reunião de teste nova (a anterior acaba): o código dela, lido do link que a página "Reuniões" mostra. */
@@ -332,27 +371,199 @@ export async function prepararChat(chaveDoVideo: string): Promise<string> {
   const limite = await formulario('/admin/reunioes', '/admin/reunioes/limite', { limite: '20' });
   if (limite.status !== 303) throw new Error(`o limite de reuniões respondeu ${limite.status}`);
 
-  const nova = await formulario('/admin/empresas/nova', '/admin/empresas', { nome: 'ACME Comércio Ltda' });
-  if (nova.status !== 303) throw new Error(`criar a empresa respondeu ${nova.status}`);
-  const lista = await (await admin('GET', '/admin/reunioes')).text();
-  const id = /action="\/admin\/reunioes\/empresas\/(\d+)"/.exec(lista)?.[1];
-  if (!id) throw new Error('a página Reuniões não mostra a empresa');
+  const codigoDaEmpresa = await novaEmpresa('ACME Comércio Ltda');
+  // O computador da Ana Souza (2001), ligado pela API.
+  const { chave } = await ligarComputador(codigoDaEmpresa, 'PC-2001', '2001', 'Ana Souza');
+  return chave;
+}
+
+/** Uma empresa nova, com as reuniões liberadas, pelos formulários da administração: o código dela (STAR-…). */
+async function novaEmpresa(nome: string): Promise<string> {
+  const nova = await formulario('/admin/empresas/nova', '/admin/empresas', { nome });
+  // A criação leva à página da empresa: o id vem do Location.
+  const id = /^\/admin\/empresas\/(\d+)$/.exec(nova.local)?.[1];
+  if (nova.status !== 303 || !id) throw new Error(`criar a empresa respondeu ${nova.status}`);
   const liberar = await formulario('/admin/reunioes', `/admin/reunioes/empresas/${id}`, { liberar: '1' });
   if (liberar.status !== 303) throw new Error(`liberar as reuniões da empresa respondeu ${liberar.status}`);
   const empresa = await (await admin('GET', `/admin/empresas/${id}`)).text();
-  const codigoDaEmpresa = /STAR-[A-Z0-9]{4}-[A-Z0-9]{4}/.exec(empresa)?.[0];
-  if (!codigoDaEmpresa) throw new Error('a página da empresa não mostra o código');
+  const codigo = /STAR-[A-Z0-9]{4}-[A-Z0-9]{4}/.exec(empresa)?.[0];
+  if (!codigo) throw new Error('a página da empresa não mostra o código');
+  return codigo;
+}
 
-  // O computador da Ana Souza (2001), ligado pela API.
+/** Um computador da empresa, ligado pela API, com a pessoa da vez: a chave dele e o Computador. */
+async function ligarComputador(
+  codigoDaEmpresa: string,
+  computador: string,
+  ramal: string,
+  nome: string,
+): Promise<{ chave: string; pc: Computador }> {
   const r = await fetch(`${CHAT}/api/v1/computadores`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ codigo: codigoDaEmpresa, computador: 'PC-2001' }),
+    body: JSON.stringify({ codigo: codigoDaEmpresa, computador }),
   });
   if (r.status !== 201) throw new Error(`ligar o computador respondeu ${r.status}`);
   const { chave } = (await r.json()) as { chave: string };
-  await new Computador(chave).entrarComo('2001', 'Ana Souza');
-  return chave;
+  const pc = new Computador(chave);
+  await pc.entrarComo(ramal, nome);
+  return { chave, pc };
+}
+
+/** O computador do Roberto Alves (3001), de outra empresa (a Beta, com as reuniões liberadas), criada na hora. A chave
+ * dele fica anotada. */
+export async function computadorDeOutraEmpresa(): Promise<Computador> {
+  const codigo = await novaEmpresa('Beta Serviços Ltda');
+  const { chave, pc } = await ligarComputador(codigo, 'PC-3001', '3001', 'Roberto Alves');
+  anotarSegredos({ chave });
+  return pc;
+}
+
+// --- O processo do chat, que um teste reinicia -------------------------------------------------------------------
+
+// O pid, o comando e os argumentos do chat no ar: o ambiente.ts o anota depois de subi-lo, o reiniciarOChat troca o
+// pid pelo do chat novo, e a volta do ambiente.ts para o que o arquivo diz. O arquivo é da pasta privada, e nada dele
+// vai às mensagens de erro, ao console ou a um anexo: os argumentos têm a pasta dos dados.
+const PROCESSO_DO_CHAT = join(PRIVADO, 'chat-processo.json');
+
+interface ProcessoDoChat {
+  pid: number;
+  comando: string;
+  args: string[];
+}
+
+/** Anota o processo do chat que acabou de subir. */
+export function anotarOChat(processo: ProcessoDoChat): void {
+  writeFileSync(PROCESSO_DO_CHAT, JSON.stringify(processo), { mode: 0o600 });
+}
+
+function processoAnotado(): ProcessoDoChat {
+  if (!existsSync(PROCESSO_DO_CHAT)) throw new Error('falta o chat-processo.json (o ambiente.ts não rodou)');
+  const p = JSON.parse(readFileSync(PROCESSO_DO_CHAT, 'utf8')) as Partial<ProcessoDoChat>;
+  if (!Number.isInteger(p.pid) || (p.pid as number) <= 1 || typeof p.comando !== 'string' || !Array.isArray(p.args)) {
+    throw new Error('o chat-processo.json não diz um processo do chat');
+  }
+  return p as ProcessoDoChat;
+}
+
+/** O processo ainda está vivo: existe e não é um zumbi (que já saiu, e só espera o pai o recolher). Só no Linux. */
+function vivo(pid: number): boolean {
+  try {
+    // O estado vem depois do nome, que fica entre parênteses e pode ter espaços.
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return !/^[ZX]/.test(stat.slice(stat.lastIndexOf(')') + 2));
+  } catch {
+    return false;
+  }
+}
+
+/** O processo com o pid é o chat que o arquivo descreve: a linha de comando dele é o comando e os argumentos
+ * anotados. Sem isso, um arquivo velho mandaria o sinal a outro processo. Só no Linux. */
+function eOChat(p: ProcessoDoChat): boolean {
+  if (process.platform !== 'linux') throw new Error('o reinício do chat só sabe conferir o processo no Linux');
+  let linha: string;
+  try {
+    linha = readFileSync(`/proc/${p.pid}/cmdline`, 'utf8');
+  } catch {
+    return false;
+  }
+  const argv = linha.split('\0');
+  if (argv.at(-1) === '') argv.pop();
+  const anotado = [p.comando, ...p.args];
+  return argv.length === anotado.length && argv.every((a, i) => a === anotado[i]);
+}
+
+/** A porta do chat aceita uma conexão. */
+function chatAceita(): Promise<boolean> {
+  const { hostname, port } = new URL(CHAT);
+  return new Promise((ok) => {
+    const s = createConnection({ host: hostname, port: Number(port) });
+    s.once('connect', () => {
+      s.destroy();
+      ok(true);
+    });
+    s.once('error', () => ok(false));
+  });
+}
+
+/** Espera a condição, de 100 em 100 ms, até prazo ms; devolve se ela valeu. */
+async function ate(prazo: number, condicao: () => boolean | Promise<boolean>): Promise<boolean> {
+  try {
+    await repetirAte(prazo, 100, condicao, (v) => v, () => 'sem a condição');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** O sinal ao chat anotado, só depois de conferir que o pid é ele. */
+function sinalAoChat(p: ProcessoDoChat, sinal: NodeJS.Signals): void {
+  if (!eOChat(p)) throw new Error('o processo do chat-processo.json não é o chat anotado (o arquivo está velho?)');
+  process.kill(p.pid, sinal);
+}
+
+/**
+ * Para o chat que o chat-processo.json diz: o SIGTERM e, se ele não sair em prazo ms, o SIGKILL. Um chat que já saiu
+ * não é erro; um pid que é de outro processo é, e nenhum sinal sai. O fim é o processo fora e a porta do chat fechada.
+ */
+export async function pararOChatAnotado(prazo: number): Promise<void> {
+  const p = processoAnotado();
+  if (!vivo(p.pid)) return;
+  sinalAoChat(p, 'SIGTERM');
+  const parou = async () => !vivo(p.pid) && !(await chatAceita());
+  if (await ate(prazo, parou)) return;
+  if (vivo(p.pid)) sinalAoChat(p, 'SIGKILL');
+  if (!(await ate(5_000, parou))) throw new Error('o chat não parou nem com o SIGKILL');
+}
+
+/**
+ * Reinicia o chat: o para (o SIGTERM, e o SIGKILL depois de 10 s) e sobe o mesmo comando, com os mesmos argumentos e
+ * os mesmos dados (a empresa, o computador da Ana e as reuniões marcadas continuam), e a saída acrescentada ao
+ * chat.log. O que o chat guardava na memória some. O chat novo é de outro grupo de processos e não fica preso a este:
+ * ele sobrevive ao processo do Playwright que o subiu (um teste que falha troca o processo), e a volta do ambiente.ts o
+ * para pelo arquivo. A sessão da administração é esquecida: a próxima chamada entra de novo.
+ */
+export async function reiniciarOChat(): Promise<void> {
+  const antigo = processoAnotado();
+  if (!vivo(antigo.pid)) throw new Error('o chat anotado no chat-processo.json não está no ar');
+  await pararOChatAnotado(10_000);
+
+  const log = openSync(REGISTROS.chat, 'a');
+  let erro: Error | undefined;
+  let saiu = false;
+  try {
+    const filho = spawn(antigo.comando, antigo.args, { stdio: ['ignore', log, log], detached: true });
+    filho.on('error', (e) => {
+      erro = e;
+    });
+    filho.on('exit', () => {
+      saiu = true;
+    });
+    filho.unref();
+    if (filho.pid === undefined) throw new Error('o chat novo não subiu');
+    anotarOChat({ ...antigo, pid: filho.pid });
+  } finally {
+    closeSync(log);
+  }
+
+  await repetirAte(
+    30_000,
+    200,
+    async () => {
+      if (erro) throw new Error(`o chat novo não subiu (${(erro as NodeJS.ErrnoException).code ?? 'erro'})`);
+      if (saiu) throw new Error(`o chat novo saiu; veja ${REGISTROS.chat}`);
+      try {
+        const r = await fetch(`${CHAT}/admin/entrar`);
+        return r.status === 200 || `respondeu ${r.status}`;
+      } catch (e) {
+        return (e as Error).message;
+      }
+    },
+    (visto) => visto === true,
+    (visto) => `o chat novo: o /admin/entrar não respondeu 200 em 30 s; o último: ${visto}`,
+  );
+  cookies.clear();
+  sessao = null;
 }
 
 // --- A API do chat como um computador ----------------------------------------------------------------------------------
@@ -427,6 +638,18 @@ export class Computador {
 
   async encerrar(codigo: string): Promise<void> {
     await this.certo('POST', '/api/v1/reunioes/{codigo}/encerrar', undefined, 204, codigo);
+  }
+
+  /** O passe do colega para a página da reunião (a resposta o anota como segredo, no pedir). */
+  async passe(codigo: string): Promise<string> {
+    const j = await this.certo('POST', '/api/v1/reunioes/{codigo}/passe', undefined, 200, codigo);
+    if (typeof j?.passe !== 'string') throw new Error('o passe veio sem o passe');
+    return j.passe;
+  }
+
+  /** A pausa (ou o fim dela) da página do colega aberta neste computador: o status da resposta. */
+  async pausa(codigo: string, pausada: boolean, vez: string): Promise<number> {
+    return (await this.pedir('POST', `/api/v1/reunioes/${encodeURIComponent(codigo)}/pausa`, { pausada, vez })).status;
   }
 
   /** O WebSocket dos eventos do app (seção 7), pelo bilhete. O WebSocket do Node não manda a Origin. */

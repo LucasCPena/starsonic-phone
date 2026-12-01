@@ -71,6 +71,18 @@ for (const [nome, rota] of [
   });
 }
 
+test('with the soVoz on (a meeting in the app) the buttons are not there', async ({ page }) => {
+  await abrir(page, 'principal');
+  await expect(comVideo(page)).toBeVisible();
+  // O núcleo com o soVoz ligado: as ligações são só de voz.
+  await mudarEstado(page, (s) => ({ ...s, video: { ...s.video, soVoz: true } }));
+  await expect(qualquerVideo(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Ligar', exact: true })).toBeVisible();
+  await aba(page, 'Contatos').click();
+  await expect(page.locator('li.row').first()).toBeVisible();
+  await expect(qualquerVideo(page)).toHaveCount(0);
+});
+
 const TAMANHOS = [
   [400, 720],
   [360, 600],

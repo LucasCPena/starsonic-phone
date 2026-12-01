@@ -23,10 +23,14 @@ interface recebe o estado pronto e manda comandos. Uma interface que discorde do
   - `{"v":1,"type":"chatChave","chave":"...","empresa":"..."}` — (0.2.0) a resposta ao `chatKey` (ver "O chat");
   - `{"v":1,"type":"janela","frente":true|false}` — (0.2.0) a janela principal está na frente (ver "O chat");
   - `{"v":1,"type":"abrir","tela":"chat","conversa":N}` — (0.2.0) a pessoa clicou no aviso do chat (ver "O chat").
+- (0.5.0) Mais duas mensagens, das reuniões: `reuniaoResposta` e `sessao`. O `abrir` ganha duas telas: `reunioes` (o
+  clique no aviso de um pedido) e `reuniao` (o link `starsonic://`). Ver "As reuniões (0.5.0)".
 - Ao carregar (e a cada recarga), a interface manda `{"v":1,"cmd":"ready"}` e recebe o estado atual e o toque atual
   (nesta ordem), também com uma ligação que já tocava antes de a página carregar, depois a lista da empresa (rc.4, se
   houve uma desde a abertura do app), a pergunta da atualização, se há uma aberta, e (0.2.0) no fim a `janela` e o
-  `abrir` do chat pedido antes do primeiro `ready`.
+  `abrir` do chat pedido antes do primeiro `ready`. (0.5.0) Só no `ready` da janela principal, entre a `janela` e o
+  `abrir` do chat, vem a `sessao` de agora; e, por último, o `abrir` da reunião (o link `starsonic://`) pedido antes
+  desse `ready`.
 - Os textos são UTF-8. Os tempos são milissegundos desde 1970 (como o `Date.now()` do JavaScript).
 
 ## Versão
@@ -246,9 +250,10 @@ A câmera nunca liga sozinha: só ligam a câmera o `dial` e o `answer` com `vid
 | `setVideo` | `camera` (texto, opcional), `h264` (booleano, opcional) | `camera`: o nome da câmera (um de `video.cameras`); `""` quer dizer a primeira. Grava no `config.json` (chave `camera`) e manda ao motor (`SetCaptureDevice`); vale na próxima vez que a câmera abre. Um nome que não está na lista fica gravado, e `video.cameraDesconectada` vira `true`. `h264`: a chave da pessoa para o H.264 (chave `h264` do `config.json`, ligada de fábrica). Desligar põe `video.h264.situacao` em `desligado`; ligar de novo, se o módulo não está instalado, em `baixando` (o gancho `h264Ensure`), só no build com o download liberado (abaixo). O que não veio fica como está. A `camera` tem até 200 caracteres (mais que isso é recusado na leitura: `setVideo: camera invalida`). Só o que ficou gravado vai ao motor: se o disco recusa, nada muda. |
 | `cameraTest` | `on` (booleano) | `true`: liga o teste da câmera (`StartCameraTest`), e a imagem vai na vista `local`; `video.teste` segue o resultado (`false` se o motor não abriu a câmera, e então o aviso da câmera vem num toast). `false`: desliga (`StopCameraTest`). Ligar com o teste já ligado não faz nada. O `ready` da janela principal (uma recarga da página, ou o navegador refeito) desliga o teste que estava ligado (`video.teste` `false`, já no estado desse `ready`): sem a página que o ligou, a luz da câmera ficaria acesa sem controle à vista. O `ready` do aviso não mexe nele. Com a tela bloqueada, a câmera do teste fecha e volta sozinha no desbloqueio; o `video.teste` segue `true`. |
 | `videoViews` | `pagina` (`"principal"` \| `"aviso"`), `vistas` (lista de textos) | As vistas de vídeo que a página mostra agora (o gancho `videoViews`, com `pagina == "aviso"`). A página `principal` só tem `remoto` e `local` (o teste da câmera também usa a `local`, porque é a mesma imagem), e a página `aviso`, só `porteiro`. Uma vista que não é da página é ignorada, e a lista vai inteira a cada vez (uma lista vazia tira todas). Outra `pagina` é recusada na leitura, e também mais de 8 vistas ou uma vista com mais de 32 caracteres (`videoViews: vistas invalidas`). |
-| `videoWindow` | `modo` (`"normal"` \| `"grande"` \| `"telaCheia"`) | O modo da janela do vídeo: o `DesktopApp` grava em `video.janela` e chama o gancho `videoWindow`. Outro `modo` é ignorado (linha no diagnóstico). Quando a última ligação acaba, se a `janela` não é `normal`, ela volta a `normal` (o gancho `videoWindow("normal")`). |
+| `videoWindow` | `modo` (`"normal"` \| `"grande"` \| `"telaCheia"`), `fixo` (booleano, opcional) | O modo da janela do vídeo: o `DesktopApp` grava em `video.janela` e chama o gancho `videoWindow`. Outro `modo` é ignorado (linha no diagnóstico). Quando a última ligação acaba, se a `janela` não é `normal`, ela volta a `normal` (o gancho `videoWindow("normal")`), **menos com o `fixo`**. (0.5.0) O `fixo` (sem ele, `false`; um valor que não é booleano recusa o comando) marca um tamanho que nenhuma ligação pediu: o `grande` e a `telaCheia` da reunião dentro do app. O fim da última ligação não o toma de volta, e a reunião que o pediu o devolve ao `normal` quando acaba. Vale o `fixo` do último `videoWindow`: um comando sem ele tira o `fixo`. |
 | `noticeHeight` | `altura` (inteiro de 168 a 480) | A altura do aviso de ligação recebida, em pixels lógicos: 222 quando a ligação oferece vídeo (sem outra ligação em andamento: com outra, 168), 430 com a imagem do porteiro. Só vale vindo da página do aviso (o gancho `noticeHeight`); da página principal é só uma linha no diagnóstico (`noticeHeight recusado: pagina principal`). Sem a `altura`, fora do intervalo ou não inteira, é recusado na leitura (`noticeHeight: altura invalida`). Exemplo: `{"v":1,"cmd":"noticeHeight","altura":222}`. Recusado no modo iPhone. |
 | `h264Retry` | — | Tenta de novo baixar o módulo H.264, só depois de uma falha (`video.h264.situacao` `falhou`): vira `baixando` e chama o gancho `h264Ensure`. Em outra situação, é ignorado. |
+| `soVoz` | `ligado` (booleano, obrigatório) | (0.5.0, só no Windows) As ligações só de voz, enquanto a pessoa está na reunião dentro do app (a `fase` `naReuniao`, também com a vista escondida pelo "Telefone" ou pela pausa; a câmera é da reunião). Fora dela, na entrada, no "A reunião não abriu." e no carregando, vai `false`. Com `true`, o `answer` e o `dial` (também o de um contato) vão ao controlador sem o vídeo, mesmo pedidos com ele. O estado leva o valor em `video.soVoz`. O núcleo guarda só o último valor; a interface o manda quando ele muda e de novo a cada `ready` da janela principal. O diagnóstico ganha `soVoz: ligado` ou `soVoz: desligado` só quando o valor muda. Como o `ready`, o `soVoz` não conta como atividade da pessoa para os 10 minutos da área do administrador. Recusado no modo iPhone. |
 
 ```json
 {"v":1,"cmd":"setVideo","camera":"Integrated Camera","h264":true}
@@ -256,6 +261,8 @@ A câmera nunca liga sozinha: só ligam a câmera o `dial` e o `answer` com `vid
 {"v":1,"cmd":"videoViews","pagina":"principal","vistas":["remoto","local"]}
 {"v":1,"cmd":"videoViews","pagina":"aviso","vistas":["porteiro"]}
 {"v":1,"cmd":"videoWindow","modo":"grande"}
+{"v":1,"cmd":"videoWindow","modo":"grande","fixo":true}
+{"v":1,"cmd":"soVoz","ligado":true}
 {"v":1,"cmd":"h264Retry"}
 ```
 
@@ -438,15 +445,16 @@ ignorado e o motor nunca recebe o H.264.
 | `empresa.atualizadaEm` | inteiro | A hora da última leitura boa (ms desde 1970), também de uma abertura anterior (o `contatos-empresa.json`); `0` sem nenhuma. A interface escreve a hora local ("às 14:32", ou "em 26/10 às 14:32" se não for de hoje). |
 | `empresa.quantos` | inteiro | Os contatos da lista de agora (a da última leitura boa). |
 | `empresa.vez` | inteiro | Sobe a cada lista nova (a guardada, na abertura; uma leitura boa; a lista vazia quando o link sai); `0` sem nenhuma lista desde a abertura do app. É a `vez` da última `contatosEmpresa`. |
-| `video` | objeto | (0.3.0) As escolhas do vídeo, a câmera e o módulo H.264: `{ligado, cameras, camera, cameraDesconectada, teste, h264, janela}`. Vem sempre, também no iPhone (neutro, com `ligado` `false`). Vem antes do `chat`. |
+| `video` | objeto | (0.3.0) As escolhas do vídeo, a câmera e o módulo H.264: `{ligado, soVoz, cameras, camera, cameraDesconectada, teste, h264, janela}`. Vem sempre, também no iPhone (neutro, com `ligado` `false`). Vem antes do `chat`. |
 | `video.ligado` | booleano | Há vídeo nas escolhas: algum codec que vale, o VP8 ou o VP9 ligado no cartão, ou o H.264 ligado no cartão e pela pessoa, com o download liberado no build (o H.264 conta mesmo sem o módulo instalado, para o botão não sumir enquanto ele baixa). `false` sem nenhum: os três codecs desligados, ou só o H.264 com a chave da pessoa desligada. Sempre `false` no iPhone. |
+| `video.soVoz` | booleano | (0.5.0) O último `soVoz` que o núcleo recebeu: `true` só enquanto a pessoa está na reunião dentro do app (a `fase` `naReuniao`), e então as ligações são só de voz (o `answer` e o `dial` vão sem o vídeo); com ele `true`, as telas, também o aviso do canto, não oferecem o vídeo. `false` na abertura, e sempre no iPhone. |
 | `video.cameras` | lista de textos | Os nomes das câmeras do motor, na ordem dele; relida junto com os dispositivos de som (o aviso do `WM_DEVICECHANGE`: `RefreshAudioDevices`). |
 | `video.camera` | texto | A câmera escolhida (`setVideo`); `""` é a primeira. |
 | `video.cameraDesconectada` | booleano | `video.camera` não está vazio e não está em `video.cameras`. |
 | `video.teste` | booleano | O teste da câmera está ligado (`cameraTest`). Segue `true` com a tela bloqueada (a câmera dele fecha e volta no desbloqueio); o `ready` da janela principal o desliga. |
 | `video.h264` | objeto | `{cartao, pessoa, situacao}`: o H.264 ligado no cartão do administrador (`cartao`), a chave da pessoa (`pessoa`) e o módulo da Cisco. |
 | `video.h264.situacao` | `"desligado"` \| `"baixando"` \| `"instalado"` \| `"falhou"` | `desligado`: o cartão ou a pessoa desliga o H.264, ou o build não baixa o módulo (a opção `STARSONIC_H264_DOWNLOAD` desligada; o app a liga desde a etapa 2). Na abertura, ou quando o H.264 volta a ser ligado, e se ainda não está instalado, vira `baixando` (o gancho `h264Ensure`); `instalado` ou `falhou` chegam pelo `DesktopApp::SetH264State`. Um `SetH264State` com o H.264 desligado não muda nada. O motor só recebe o H.264 (`h264Available`) com o download liberado, o cartão ligado, a pessoa ligada e a situação `instalado`. |
-| `video.janela` | `"normal"` \| `"grande"` \| `"telaCheia"` | O modo da janela do vídeo (`videoWindow`); volta a `normal` quando a última ligação acaba. |
+| `video.janela` | `"normal"` \| `"grande"` \| `"telaCheia"` | O modo da janela do vídeo (`videoWindow`); volta a `normal` quando a última ligação acaba, menos o `fixo`. |
 | `chat` | objeto | (0.2.0, só no Windows: o estado do iPhone não tem o campo) O chat deste computador: `{ligado, empresa, computador, contaConectada}` (ver "O chat (0.2.0)"). A chave nunca vem no estado. |
 
 ### `ligacao`
@@ -504,6 +512,9 @@ transferência.`, `Sem conexão com o servidor. Tente de novo em instantes.`) n�
   `config.bipeFim` está ligado. Duas que acabam juntas (a conferência) dão um bipe só. Não vem para a recusada, a
   perdida ou a que não completou, nem quando a outra ligação continua. Não muda o toque de agora e não volta no
   `ready`.
+- (0.5.0) O aviso do canto também mostra quem quer entrar numa reunião aberta no navegador, por uma regra própria (sem
+  ligação tocando, e com a janela fora da frente ou a reunião escondida): ver "O aviso do canto com um pedido", em
+  "As reuniões (0.5.0)".
 
 ```json
 {"v":1,"type":"toast","texto":"A troca de conta fica para o fim da ligação."}
@@ -613,7 +624,8 @@ download dos arquivos.
       `CoCreateInstance`, `HrInit` ou `SetOverlayIcon`;
     - `chat: sem o aviso de bloqueio da sessao (<código>)`: o Windows não avisa o executável quando a sessão bloqueia,
       e a janela conta como na frente só por ela (visível, sem minimizar e ativa).
-  - A navegação para fora do app, nas duas janelas, é bloqueada, e a linha leva só o esquema do endereço, com o host
+  - A navegação para fora do app, nas duas janelas, é bloqueada (a exceção, desde a 0.5.0: o quadro de uma reunião,
+    num `iframe` da janela principal; ver "As reuniões (0.5.0)"), e a linha leva só o esquema do endereço, com o host
     no `http`, `https`, `ws` e `wss`: nunca o caminho, a consulta, o fragmento, a porta, nem o usuário e a senha. Por
     exemplo: `navegacao bloqueada: file:` (um arquivo solto na janela), `navegacao bloqueada: https://exemplo.com` e
     `janela nova bloqueada: blob:`. Um endereço sem esquema vai como `(sem esquema)`. Na janela do aviso de ligação, a
@@ -926,13 +938,19 @@ O motor do iPhone não tem vídeo nem sala: os quatro comandos são recusados co
   - `DesktopApp::OpenChat(conversa)`: a pessoa clicou no aviso do chat. Só põe na fila; antes do primeiro `ready`, o
     `abrir` espera por ele. Esse `ready` é o de qualquer página, também o do `aviso.html`: isso vale porque o executável
     só abre o aviso depois da primeira mensagem da janela principal, e assim o primeiro `ready` é sempre o dela.
+  - (0.5.0) `DesktopApp::OpenMeeting(codigo)`: o link `starsonic://reuniao/<código>`, já conferido pela linha de
+    comando (o `ParseMeetingLink`, em `windows/app/src/Links.cpp`). Só põe na fila; o `abrir` da reunião espera o
+    primeiro `ready` da janela **principal** (o do aviso não conta). `DesktopApp::SetSessionLocked(bloqueada)`: a
+    sessão do Windows bloqueada ou desconectada, o mesmo valor que pausa a câmera do motor; só põe na fila, e a
+    `sessao` vai à interface quando muda. O gancho `openMeetingLink(url)` abre o `reuniaoLink` no navegador padrão, na
+    thread da janela.
   - (0.3.0) Os ganchos do vídeo, também chamados na thread de comandos e sem esperar; um vazio não faz nada. O
     executável os liga nas tarefas do vídeo.
     - `videoViews(vistas, paginaDoAviso)`: as vistas que a página mostra agora (`videoViews`, já sem as que não são da
       página), e se é a página do aviso. O executável troca só as vistas dessa página na rota do vídeo (ver "A memória do
       vídeo").
     - `videoWindow(modo)`: o modo da janela do vídeo (`"normal"`, `"grande"` ou `"telaCheia"`), do `videoWindow` e do fim
-      da última ligação.
+      da última ligação (que não o chama quando o último `videoWindow` foi `fixo`).
     - `noticeHeight(altura)`: a altura do aviso de ligação recebida, em pixels lógicos (de 168 a 480), só do `noticeHeight` da
       página do aviso. O executável a repassa ao `NoticeWindow::SetHeight`, que refaz o tamanho e o lugar no monitor onde
       o aviso está (escondido, vale no próximo `Show`).
@@ -1014,6 +1032,231 @@ A entrega (`windows/app/src/VideoSink.h` e `WebViewSharedBuffers.h`):
   tocando) e trata o `seq` 0 como vazio, sem imagem: o cabeçalho não diz a ligação. A memória de uma vista esvazia (o
   `seq` volta a 0) quando a ligação dela muda ou acaba, e a do `local` quando ele deixa de receber quadros (escondido ou
   com a janela minimizada): a próxima ligação, ou o próximo mostrar, começa vazia, nunca com o último quadro de antes.
+
+## As reuniões (0.5.0)
+
+A página de uma reunião do chat abre num `iframe` da janela principal. A regra de segurança da página do app
+(`index.html`) deixa esse quadro com o `frame-src https://chat.starcloud-starsonic.com.br:8443`; a do aviso
+(`aviso.html`) não deixa quadro nenhum de fora.
+
+### Os comandos das reuniões
+
+Cinco comandos da interface para o núcleo, **só no Windows** (a aba Reuniões não existe no iPhone). Quem os trata é o
+`DesktopApp`; o formato do código, do passe e do id de um pedido é o do `starsonic/desktop/Reunioes.cpp`. Os limites
+contam pontos de código, como nos comandos do chat, e um campo fora da regra faz o comando ser ignorado inteiro.
+
+- **`reuniaoNavegador`**: `codigo` (texto: 10 caracteres de `abcdefghjkmnpqrstvwxyz23456789`) e `passe` (texto opcional:
+  43 de `[A-Za-z0-9_-]`). O núcleo chama o gancho `openMeeting` com o código e o passe, e o executável abre a reunião no
+  navegador padrão (ver "O navegador"). Um `passe` vazio vale como nenhum passe: `"passe": ""` e a falta do campo dão
+  o mesmo endereço, o sem passe.
+- **`reuniaoPedido`**: `pedido` (objeto opcional) e `escondida` (booleano, obrigatório quando há `pedido`). O `pedido`
+  leva o `id` (16 de `[0-9a-f]`), o `nome` (1 a 120 caracteres, sem caractere de controle) e o `assunto` (0 a 120
+  caracteres, sem caractere de controle, ou `null`). Com `pedido`, o núcleo guarda esse pedido como o que o aviso do
+  canto mostra; sem `pedido`, não há pedido para mostrar, e o que estava guardado sai. O `assunto` vazio quer dizer que
+  a reunião não tem assunto; o `null`, que o app não sabe. O `escondida` não vale sozinho: sem `pedido` ele é
+  ignorado, e o comando só tira o pedido guardado (como o `reuniaoPedido` sem campo nenhum).
+- **`reuniaoResposta`**: `pedido` (o id, como acima) e `resposta` (`aceitar`, `recusar` ou `fechar`). Só vale para o
+  pedido que o aviso mostra: o núcleo o tira e manda à interface principal a mensagem `reuniaoResposta` (abaixo). Para
+  outro id, ou sem pedido guardado (uma resposta atrasada), não faz nada.
+- **`reuniaoMostrar`**: sem campos. É o clique do aviso fora dos botões: o núcleo manda à interface principal o `abrir`
+  com a `tela` `reunioes`, e o executável traz a janela principal para a frente.
+- **`reuniaoLink`**: `url` (texto). É o link que a página da reunião mandou abrir (a mensagem `link` da conversa com a
+  página, seção 10 do protocolo do chat). Só vale `http` ou `https` (maiúsculas e minúsculas valem), com um servidor
+  depois do esquema (nada de `https://` sozinho, nem `https:///x`), até 2.048 pontos de código, sem espaço e sem
+  caractere de controle. O executável o abre no navegador padrão, por qualquer endereço dessa regra: ele não passa
+  pela lista do `openExternal`. Fora da regra, o comando é recusado com o motivo `endereco invalido` (o endereço nunca
+  vai na recusa).
+
+- Um `pedido` que não é um objeto, sem um dos três campos, ou com um deles fora da regra é recusado com o motivo
+  `pedido invalido`; um `escondida` que falta, com `falta o campo escondida`. O código e o passe fora da regra dão
+  `codigo invalido` e `passe invalido`, e a resposta, `resposta invalida`. O motivo diz o campo, nunca o valor.
+- A janela do aviso manda o `reuniaoResposta` e o `reuniaoMostrar`; a janela principal manda o `reuniaoNavegador`, o
+  `reuniaoPedido` e o `reuniaoLink`. O Não perturbe não muda nada neste grupo: o aviso do pedido é da reunião em que a
+  pessoa está.
+- **O diagnóstico** leva só o nome do comando, nunca o código, o passe, o id, o nome nem o assunto:
+  `reunioes: reuniaoNavegador`, `reunioes: reuniaoPedido`, `reunioes: reuniaoResposta`,
+  `reunioes: reuniaoResposta ignorada (outro pedido)` e `reunioes: reuniaoMostrar`. O `reuniaoLink` deixa só o esquema
+  e o servidor, como as navegações bloqueadas: `reunioes: link aberto: https://exemplo.com`. Um comando recusado deixa
+  a linha de sempre (`comando ignorado: <comando>: <motivo>`). No iPhone, os cinco são recusados como os do chat, com
+  `comando recusado no modo iPhone: <comando>`.
+
+```json
+{"v":1,"cmd":"reuniaoNavegador","codigo":"k7q49xwpht","passe":"Exemplo_de-passe-inventado-0123456789abcdef"}
+{"v":1,"cmd":"reuniaoNavegador","codigo":"k7q49xwpht"}
+{"v":1,"cmd":"reuniaoPedido","escondida":true,
+ "pedido":{"id":"8899aabbccddeeff","nome":"Maria Lima","assunto":"Planejamento de dezembro"}}
+{"v":1,"cmd":"reuniaoPedido"}
+{"v":1,"cmd":"reuniaoResposta","pedido":"8899aabbccddeeff","resposta":"aceitar"}
+{"v":1,"cmd":"reuniaoMostrar"}
+{"v":1,"cmd":"reuniaoLink","url":"https://exemplo.com/pagina"}
+```
+
+### As mensagens das reuniões
+
+- `{"v":1,"type":"reuniaoResposta","pedido":"8899aabbccddeeff","resposta":"aceitar"}`: a resposta do aviso (`aceitar`,
+  `recusar` ou `fechar`) ao pedido que ele mostrava, para a janela principal, que chama a rota do servidor do chat. Só
+  vem uma vez por pedido, e só para o pedido que o núcleo ainda tinha guardado.
+- `{"v":1,"type":"abrir","tela":"reunioes"}`: a pessoa clicou fora dos botões do aviso de um pedido. A interface vai
+  para a aba Reuniões, se ela existe (sem a aba, a pessoa fica onde estava); com a reunião dentro do app escondida
+  pelo "Telefone" e sem ligação, ela volta para a reunião. Diferente do `abrir` do chat, não tem `conversa`, e vem na
+  hora, uma vez por clique.
+- `{"v":1,"type":"abrir","tela":"reuniao","codigo":"k7q49xwpht"}`: o link `starsonic://reuniao/<código>` (abaixo),
+  já conferido. **Só a janela principal o recebe** (o executável não o manda à página do aviso, porque ele leva o
+  código), e só depois do primeiro `ready` da janela principal: antes dele, o núcleo guarda o código, e dois links
+  seguidos dão um só, o do último. O `ready` da página do aviso não o solta. A interface espera o chat responder e abre
+  a entrada daquela reunião: a aba Reuniões, o link no campo e o "Entrar" dele. No modo iPhone, o link é recusado
+  (`abrir a reuniao: recusado no modo iPhone`). O diagnóstico leva só `reunioes: link do app`, sem o código.
+- `{"v":1,"type":"sessao","bloqueada":true}`: a sessão do Windows ficou bloqueada ou desconectada (o mesmo valor que
+  pausa a câmera do motor); `false` quando ela volta. Vem só quando o valor muda (antes da primeira vez, vale `false`)
+  e, de novo, no `ready` da janela principal. Nada vai ao diagnóstico, e no iPhone ela não existe. A janela do aviso
+  a recebe como qualquer outra mensagem sem código, e não faz nada com ela. A interface principal a leva à reunião
+  dentro do app como o `bloqueio` da conversa com a página (a câmera da reunião desliga e volta, sem texto).
+
+```json
+{"v":1,"type":"reuniaoResposta","pedido":"8899aabbccddeeff","resposta":"recusar"}
+{"v":1,"type":"abrir","tela":"reunioes"}
+{"v":1,"type":"abrir","tela":"reuniao","codigo":"k7q49xwpht"}
+{"v":1,"type":"sessao","bloqueada":false}
+```
+
+### O link `starsonic://`
+
+O instalador registra o `starsonic:` como já registra o `tel:`, o `sip:` e o `callto:` (o Windows abre o programa com
+`--link "<link>"`), e o desinstalador o tira. O único formato que vale é `starsonic://reuniao/<código>`:
+
+- o esquema vale em maiúsculas e em minúsculas; o `reuniao/` tem de ser em minúsculas; o link passa antes pela
+  decodificação de `%`;
+- o código tem 10 caracteres de `abcdefghjkmnpqrstvwxyz23456789`, depois de passar a minúsculas e de tirar os espaços
+  (como o servidor do chat faz); **mais nada** depois dele: uma barra, uma consulta ou um fragmento invalidam o link;
+- um link fora desse formato não abre reunião nenhuma. Com o app já aberto, a instância que roda recebe o link, o
+  executável traz a janela principal para a frente (também a que estava escondida na bandeja ou minimizada) e, com um
+  link que vale, o núcleo manda o `abrir` com a `tela` `reuniao`. Com o app fechado, o link o abre, e o `abrir` espera o
+  primeiro `ready`.
+
+### A conversa com a página e o `escondida`
+
+A conversa da interface com a página da reunião é a da seção 10 do `docs/chat-protocolo.md` (mensagens `postMessage`):
+ela não passa pela ponte. O que a ponte leva da reunião dentro do app é só o que está acima: o `videoWindow` com o
+`fixo`, o `soVoz`, o `reuniaoLink`, o `reuniaoPedido` e a `sessao`.
+
+### O campo do estado
+
+```json
+"reuniao":{"pedido":{"id":"8899aabbccddeeff","nome":"Maria Lima","assunto":"Planejamento de dezembro"},
+           "escondida":true}
+```
+
+O campo **só vem** enquanto há um pedido para mostrar (no Windows; o estado do iPhone nunca o leva), e `assunto` é
+`null` quando o app não o sabe.
+
+- `reuniao.pedido.id` (texto): o id do pedido (16 de `[0-9a-f]`).
+- `reuniao.pedido.nome` (texto): quem quer entrar.
+- `reuniao.pedido.assunto` (texto ou `null`): o assunto da reunião; `""` quando ela não tem assunto; `null` quando o app
+  não sabe.
+- `reuniao.escondida` (booleano): a reunião do pedido está escondida da pessoa. Vai `true` para uma reunião aberta no
+  navegador (o app não a vê) e para a reunião dentro do app escondida atrás do "Telefone" ou da tela de uma ligação.
+  Vai `false` só com a reunião dentro do app à vista: o quadro dela mostra o pedido, e o aviso só aparece com a janela
+  fora da frente.
+
+O pedido vive **só na memória do núcleo**: nada vai ao disco. Ele sai quando a resposta do aviso é repassada, quando
+chega um `reuniaoPedido` sem `pedido`, e quando a janela principal manda o `ready` (recarregou, ou o navegador foi
+refeito: ninguém mais saberia tirar o pedido do aviso). O `ready` da página do aviso não mexe nele.
+
+### O aviso do canto com um pedido
+
+O executável decide se o aviso do canto aparece pelo `ShowsNotice` (o `ShellState.cpp`, que lê o `reuniao` do estado):
+aparece com a ligação tocando como antes (a janela fora da frente, ou o porteiro tocando como a segunda ligação),
+**ou**, sem nenhuma ligação tocando, com um pedido para mostrar e a janela fora da frente **ou** com a reunião
+escondida. Como o `escondida` vai `true` para a reunião do navegador e para a do app escondida, o pedido dessas
+aparece também com a janela do app na frente. **A ligação
+tocando tem a vez:** com ela e um pedido, o aviso aparece pela regra da ligação (com a janela na frente, só com o
+porteiro tocando), o pedido espera, e ele volta ao aviso quando a ligação para de tocar. Com o aviso aberto pela
+ligação, a página do aviso desenha a ligação. O aviso não toma o foco da janela principal. O clique fora dos botões
+manda o `reuniaoMostrar`, e o executável traz a janela principal para a frente; o Aceitar, o Recusar e o fechar mandam
+o `reuniaoResposta`, que não traz a janela.
+
+### O navegador
+
+O `reuniaoNavegador` abre o navegador padrão num endereço que o executável monta (o `MeetingLinks.cpp`), a partir do
+endereço do chat que ele já traz (o `kChatOrigin`): o endereço do chat, `/r/` e o código; com o passe, `#p=` e o passe
+(`https://chat.starcloud-starsonic.com.br:8443/r/k7q49xwpht#p=<passe>`). O executável confere de novo o formato do
+código e do passe, e, se não servir, não abre nada. O passe vai no fragmento, que o navegador não manda ao servidor.
+Nada do endereço (o código, o passe) vai ao diagnóstico.
+
+### Para o executável: o que a janela principal deixa
+
+As regras ficam no `WebPermissions.h`, e quem decide o que um quadro ganha é o endereço do **documento que ele mostra**
+(o `FrameAddress`, pelas navegações do quadro: o da navegação cujo conteúdo carregou; nada numa página de erro, e nada
+depois de uma navegação que acabou bem sem o evento do conteúdo, fora as que ficam no mesmo documento: sem ele, não se
+sabe qual documento o quadro mostra), nunca o de uma navegação que só começou, nem a origem que o WebView2 diz no
+pedido (num pedido de um quadro, ela vem como a da página de cima, a do app). O endereço de uma reunião é
+exatamente `https://chat.starcloud-starsonic.com.br:8443/r/` seguido de um código de 10 caracteres do alfabeto
+`abcdefghjkmnpqrstvwxyz23456789`, sem mais nada (nem barra no fim, nem consulta, nem fragmento).
+
+- **A navegação:** um quadro navega dentro do app ou, só na janela principal, para o endereço de uma reunião. A
+  navegação da própria janela e as janelas novas continuam bloqueadas, como sempre. O cancelamento de uma navegação de
+  quadro é pedido nos dois eventos, o da janela e o do quadro (que roda por último): no WebView2 131, o pedido só no
+  evento da janela não parou o quadro. Um quadro que mesmo assim passa a mostrar um documento fora da regra fica sem
+  nada (ele não é uma reunião), e deixa a linha `quadro fora da regra: <endereço>`.
+- **As permissões:** só o quadro de uma reunião, na janela principal, ganha a câmera, o microfone e a reprodução
+  automática; todo o resto que um quadro pede é negado. O que a página do app pede segue a regra de sempre (o microfone
+  e a reprodução automática, só para a origem do app): a página do app nunca ganha a câmera.
+- **A captura de tela:** só a pedida pelo quadro de uma reunião, na janela principal. Em qualquer outro caso, é
+  cancelada (a página recebe o `NotAllowedError` do `getDisplayMedia`).
+
+A janela do aviso de ligação não deixa nada disso: o quadro só navega dentro do app, e todo pedido de um quadro é
+negado. Os eventos e as linhas do diagnóstico (no aviso, a linha começa com `aviso: `; o `<n>` é o número do tipo da
+permissão do WebView2: `1` o microfone, `2` a câmera, `9` a reprodução automática; o endereço vai só com o esquema e o
+host, como nas outras linhas):
+
+| O evento | O que o executável faz | A linha no diagnóstico |
+|---|---|---|
+| a navegação de um quadro, no nível da janela (`FrameNavigationStarting`) | cancela se a regra não deixa | `navegacao bloqueada: <endereço>`; deixada e fora do app: `navegacao do quadro permitida: <endereço>`; o cancelamento que o WebView2 recusa: `navegacao nao cancelada: <HRESULT em hexadecimal>` |
+| a navegação de um quadro, no quadro (`NavigationStarting` do quadro) | guarda o endereço dessa navegação (pelo id dela) e cancela de novo se a regra não deixa | só o cancelamento recusado: `navegacao nao cancelada: <HRESULT em hexadecimal>` |
+| o conteúdo de uma navegação do quadro que começa a carregar (`ContentLoading` do quadro) | o quadro passa a mostrar esse documento (numa página de erro, nenhum) | um documento fora da regra: `quadro fora da regra: <endereço>` |
+| a navegação do quadro que acaba (`NavigationCompleted` do quadro) | nunca dá um documento: a que acabou bem sem o `ContentLoading`, fora a que fica no mesmo documento (só o fragmento muda), deixa o quadro sem nenhum; a que falhou não muda nada | o quadro que mostrava um documento e ficou sem nenhum: `quadro sem o evento do conteudo` |
+| um quadro que não carregou (`FrameNavigationCompleted` sem sucesso) | — | `o quadro nao carregou (erro <n>)`, com o `COREWEBVIEW2_WEB_ERROR_STATUS` |
+| a permissão pedida por um quadro (`PermissionRequested` do quadro) | responde pela regra do quadro e marca como tratada (o evento da janela não vem) | `permissao permitida (quadro): <n> <documento do quadro>` ou `permissao negada (quadro): <n> <documento do quadro>`: o endereço do documento que o quadro mostra, que decidiu (a origem do pedido é a do app e não diz nada do quadro), ou `(sem documento)` quando ele não mostra nenhum |
+| a permissão pedida pela página do app (`PermissionRequested` da janela) | a regra de sempre | a recusa: `permissao negada: <n> <endereço do pedido>`; o pedido que a regra deixa passar: `permissao deixada (janela): <n> <endereço do pedido>` (só o tipo e a origem; a fumaça usa essa linha para saber quem deixou o microfone passar) |
+| a captura de tela pedida por um quadro (`ScreenCaptureStarting` do quadro) | cancela se a regra não deixa, e marca como tratada | `captura de tela permitida (quadro)` ou `captura de tela cancelada (quadro)` |
+| a captura de tela que chega ao nível da janela (`ScreenCaptureStarting` da janela) | cancela sempre | `captura de tela cancelada` |
+| uma mensagem que não vem da página do app (`WebMessageReceived` da janela) | ignora, como sempre; a do documento de uma reunião (o `Source` do evento) deixa só `mensagem ignorada (quadro)` | `mensagem ignorada de <endereço>`, agora só com o esquema e o host, como as outras (antes, até 160 caracteres do endereço: o de um quadro de reunião leva o código dela) |
+
+O perfil do WebView2 (a pasta `…\Starsonic Phone\WebView2`, a mesma em todas as aberturas) não guarda nada disso:
+toda resposta a um quadro, permitida ou negada, e toda recusa à página do app valem só para aquele pedido, e o próximo
+passa pela regra de novo. Só ficam guardados o microfone e a reprodução automática da origem do app, como antes.
+
+Um WebView2 antigo, sem uma das interfaces, deixa uma linha (`WebView2 sem os quadros (ICoreWebView2_4)`,
+`WebView2 sem a navegacao do quadro (ICoreWebView2Frame2)`, `WebView2 sem as permissoes do quadro
+(ICoreWebView2Frame3)`, `WebView2 sem a captura de tela do quadro (ICoreWebView2Frame6)`, `WebView2 sem o aviso da
+captura de tela (ICoreWebView2_27)` ou `WebView2 sem a resposta fora do perfil
+(ICoreWebView2PermissionRequestedEventArgs3)`). Uma resposta que ficaria guardada no perfil é uma recusa. Mas o lado
+fechado não vale em dois casos:
+
+- **sem o `ICoreWebView2_27`** (um runtime anterior ao 131), o app não cancela nenhuma captura de tela, nem a da
+  página do app: quem decide é a janela de escolha da tela do próprio WebView2;
+- **sem o evento de permissão do quadro** (`ICoreWebView2Frame3`), o pedido de um quadro chega à janela com a origem do
+  app, e a regra da janela deixa passar o microfone e a reprodução automática.
+
+E num WebView2 de hoje (visto no `158`, na prova de 24/11/2026), o microfone de um quadro funcionou sem deixar nenhuma
+linha no diagnóstico: a regra do quadro não foi consultada para ele. A causa é a permissão que o app grava no perfil
+para a própria origem (`SetPermissionState` do microfone e da reprodução automática, na criação do WebView2): o
+WebView2 responde por ela, sem evento, ao pedido de um quadro, que leva a origem do app. A fumaça do Windows não decide
+isso pela versão: ela julga pelo que o diagnóstico mostra. Com as duas linhas do microfone (o quadro da reunião e o
+quadro vazio do app), vale a regra do quadro, e o quadro vazio sai negado. Sem nenhuma das duas, o modo é o do perfil, e
+a fumaça só registra dois fatos, sem falhar: o microfone do quadro da reunião funciona sem linha, e o quadro vazio do app
+(a mesma origem) também o ganha. Com uma só, falha.
+
+O que continua valendo nos dois modos, e a fumaça prova em cada rodada: um quadro no endereço exato da reunião, com um
+`allow` que não lista o microfone, pede o microfone e recebe `NotAllowedError`; e a navegação do quadro fora do chat é
+bloqueada. A câmera e a captura de tela continuam passando pela regra do quadro.
+
+O `quit` mandado pelo quadro (a fumaça, regra 4) é medido assim: o quadro tem o `chrome.webview` (`tem_ponte`), manda
+o `quit`, e dois segundos depois o app está aberto e o diagnóstico não tem o `pedido para sair (interface)`. Um quadro
+sem o `chrome.webview` ou um diagnóstico que não se leu reprovam; eles não valem como "não agiu". Nas rodadas do `131`
+e do `158` o quadro tinha o `chrome.webview` e o app seguiu aberto, sem a linha da ponte, e **também sem a linha
+`mensagem ignorada (quadro)`**: a fumaça não distingue "a mensagem chegou ao tratador da janela e foi ignorada" de "o
+WebView2 não a entregou ao app". Nos dois casos, o `quit` do quadro não faz nada, que é o que a regra pede.
 
 ## O modo iPhone (etapa 2)
 
@@ -1176,6 +1419,9 @@ Recusados inteiros: nada muda, nenhum gancho é chamado, e o diagnóstico ganha 
   `answer` não é recusado: o comando vale, e o `DesktopApp` passa `false` ao motor;
 - (0.4.0) a sala de vídeo: `salaAdicionar`, `salaTirar`, `salaEncerrar` e `salaVoltar`. O `ligacao.sala` do iPhone é
   sempre `null`;
+- (0.5.0) as reuniões: `reuniaoNavegador`, `reuniaoPedido`, `reuniaoResposta`, `reuniaoMostrar` e `reuniaoLink`, e o
+  `soVoz`. O estado do iPhone não tem o `reuniao`, e a aba Reuniões não existe nele; o `video.soVoz` dele é sempre
+  `false`, e a `sessao` e o `abrir` da reunião nunca vão a ele;
 - (0.2.0) o chat: `chatKey`, `chatLink`, `chatUnlink`, `chatNotify`, `chatBadge` e `chatDownload`. O estado do iPhone
   não tem o `chat`, e o `DesktopApp::SetWindowInFront` e o `DesktopApp::OpenChat` só deixam uma linha no diagnóstico
   (`janela na frente: recusada no modo iPhone`, `abrir o chat: recusado no modo iPhone`): o `ready` do iPhone nunca leva

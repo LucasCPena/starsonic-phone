@@ -6,7 +6,10 @@ import { oferecerAtenderComVideo, videoDe } from './estado';
 
 export const ALTURA_DO_AVISO = { voz: 168, video: 222, porteiro: 430 } as const;
 
-/** Sem ligação tocando: 168; o porteiro com a imagem (`cedo`): 430; o que oferece vídeo, com o vídeo do app ligado e sem outra ligação: 222. */
+/**
+ * Sem ligação tocando: 168; o porteiro com a imagem (`cedo`): 430; o que oferece vídeo, com o vídeo do app ligado, sem
+ * outra ligação e sem o `soVoz` do núcleo (a reunião dentro do app; o oferecerAtenderComVideo): 222.
+ */
 export function alturaDoAviso(state: AppState, card: CallCard | null): number {
   if (!card) return ALTURA_DO_AVISO.voz;
   const video = videoDe(state, card);

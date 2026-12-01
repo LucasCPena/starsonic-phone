@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { capturar, comandos, depoisDoQueChegou, empurrar, esperarComando, semViolacoesSerias, verTextos } from '../helpers';
-import { abrirNoChat } from './abrir';
+import { abrirNoChat, abrirOMais, chatDentro, esperarOsEventos, pararORelogio } from './abrir';
 import { ApiDeTeste, baseDoChat, empresaComPessoas, ligarComputador } from './servidor';
 
 // O CSP da página só deixa falar com o endereço do chat de verdade; o servidor de teste fica no 127.0.0.1:4180.
@@ -222,6 +222,7 @@ test('the first time shows Nenhuma conversa ainda and the + menu', async ({ page
   // Sem nenhuma conversa, sem a busca (o quadro Vazio).
   await expect(page.getByRole('searchbox', { name: 'Procurar conversa' })).toHaveCount(0);
 
+  await chatDentro(page);
   const mais = page.getByRole('button', { name: 'Nova conversa ou novo grupo' });
   await expect(mais).toHaveAttribute('aria-expanded', 'false');
   await mais.click();
@@ -276,6 +277,7 @@ test('a computer taken out shows the message and stops trying', async ({ page })
   await esperarComando(page, { cmd: 'chatBadge', n: 0 });
 
   // Dois minutos depois, nenhum pedido ao servidor: nem ligar os eventos de novo, nem reler, nem entrar.
+  await pararORelogio(page);
   const antes = pedidos;
   await page.clock.runFor(120_000);
   await page.waitForTimeout(500);
@@ -296,11 +298,109 @@ test('a request with no answer gives up after 20 s and tries again', async ({ pa
   const faixa = page.getByRole('status').filter({ hasText: 'Sem conexão com o chat. Tentando de novo…' });
   await expect(faixa).toHaveCount(0);
 
+  await pararORelogio(page);
   await page.clock.runFor(20_000);
   await expect(faixa).toBeVisible();
   // Depois da espera da vez (no máximo 1,5 s na primeira), o entrar vai de novo.
   await page.clock.runFor(1_500);
   await expect.poll(() => presos.length).toBe(2);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('chatDentro waits for the chat to finish entering, and then the + menu stays open', async ({ page }) => {
+  const { pessoas } = await empresaComPessoas(EMPRESA, [RECEPCAO]);
+  // O entrar fica preso: o chat está entrando, e o "+" já está na tela.
+  const presos: Route[] = [];
+  await page.route(`${baseDoChat()}/api/v1/pessoas/eu`, (rota) => {
+    presos.push(rota);
+  });
+  await abrirNoChat(page, { chave: pessoas[0].chave, ...RECEPCAO });
+  await expect.poll(() => presos.length).toBe(1);
+  await expect(page.getByRole('button', { name: 'Nova conversa ou novo grupo' })).toBeVisible();
+
+  let dentro = false;
+  const espera = chatDentro(page).then(() => {
+    dentro = true;
+  });
+  await depoisDoQueChegou(page);
+  expect(dentro).toBe(false);
+
+  await presos[0].continue();
+  await espera;
+  await expect(page.getByRole('heading', { name: 'Nenhuma conversa ainda' })).toBeVisible();
+  // Com o chat dentro, o "+" abre e o menu fica aberto (a lista só nasce de novo com outra pessoa).
+  await abrirOMais(page);
+  await depoisDoQueChegou(page);
+  await expect(page.getByRole('menu', { name: 'Nova conversa ou novo grupo' }).getByRole('menuitem')).toHaveCount(2);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('the + menu opened before the chat finishes entering stays open', async ({ page }) => {
+  const { pessoas } = await empresaComPessoas(EMPRESA, [RECEPCAO]);
+  // O entrar fica preso: o chat está entrando, e o "+" já está na tela.
+  const presos: Route[] = [];
+  await page.route(`${baseDoChat()}/api/v1/pessoas/eu`, (rota) => {
+    presos.push(rota);
+  });
+  await abrirNoChat(page, { chave: pessoas[0].chave, ...RECEPCAO });
+  await expect.poll(() => presos.length).toBe(1);
+  await page.getByRole('button', { name: 'Nova conversa ou novo grupo' }).click();
+  const menu = page.getByRole('menu', { name: 'Nova conversa ou novo grupo' });
+  await expect(menu).toBeVisible();
+
+  // O chat termina de entrar (a pessoa passa de nenhuma para a primeira): a lista não nasce de novo.
+  await presos[0].continue();
+  await chatDentro(page);
+  await depoisDoQueChegou(page);
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem')).toHaveCount(2);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('a message counted by the list reread and also by its event counts once', async ({ page }) => {
+  const { pessoas } = await empresaComPessoas(EMPRESA, [RECEPCAO, ANA]);
+  const [a, ana] = pessoas;
+  const dupla = await ana.api.criarDupla(a.pessoa.id);
+  await ana.api.enviarTexto(dupla, 'Bom dia!');
+
+  // A releitura de quando os eventos ligam (o segundo pedido das conversas) fica presa. O servidor monta o resumo da
+  // conversa em consultas separadas (a última mensagem, depois a contagem): uma mensagem que entra entre as duas vem
+  // contada em naoLidas e fora da `ultima`. Aqui a resposta presa é essa: a contagem com a mensagem nova e a `ultima`
+  // de antes dela.
+  const url = `${baseDoChat()}/api/v1/conversas`;
+  const presas: Route[] = [];
+  let primeira: { conversas: Array<{ id: number; ultima: unknown }> } | null = null;
+  let pedidos = 0;
+  await page.route(url, async (rota) => {
+    pedidos += 1;
+    if (pedidos === 2) {
+      presas.push(rota);
+      return;
+    }
+    const r = await rota.fetch();
+    primeira ??= await r.json();
+    await rota.fulfill({ response: r });
+  });
+  await abrirNoChat(page, { chave: a.chave, ...RECEPCAO });
+  await expect(linhas(page)).toHaveCount(1);
+  await expect.poll(() => presas.length).toBe(1);
+  await esperarOsEventos(page);
+
+  // A mensagem chega pelo evento (a lista mostra 2) e a releitura presa volta com ela já contada.
+  await ana.api.enviarTexto(dupla, 'Pode me mandar a proposta da ACME?');
+  await expect(linhas(page).first().locator('.chat-numero')).toHaveText('2');
+  const lida = await presas[0].fetch();
+  const corpo = await lida.json();
+  expect(corpo.conversas[0].naoLidas).toBe(2);
+  corpo.conversas[0].ultima = primeira!.conversas[0].ultima;
+  await presas[0].fulfill({ response: lida, json: corpo });
+
+  // A leitura presa traz a contagem com a mensagem e a `ultima` sem ela: o app confere com uma leitura nova (o 3º
+  // pedido).
+  await expect.poll(() => pedidos).toBe(3);
+  await depoisDoQueChegou(page);
+  await expect(linhas(page).first().locator('.chat-numero')).toHaveText('2');
+  await expect(abaChat(page)).toHaveAccessibleName('Chat, 2 mensagens não lidas');
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
@@ -334,6 +434,7 @@ test('a WebSocket that never opens gives up after 20 s and connects again', asyn
     const faixa = page.getByRole('status').filter({ hasText: 'Sem conexão com o chat. Tentando de novo…' });
     await expect(faixa).toHaveCount(0);
 
+    await pararORelogio(page);
     await page.clock.runFor(20_000);
     await expect(faixa).toBeVisible();
     // Uma queda: depois da espera da vez, um bilhete novo e outra conexão.
@@ -485,8 +586,13 @@ test('the page CSP lets the app reach only the chat server', () => {
   const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)?.[1];
   expect(csp).toBe(
     "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; " +
-      "connect-src 'self' https://chat.starcloud-starsonic.com.br:8443 wss://chat.starcloud-starsonic.com.br:8443; media-src 'self'",
+      "connect-src 'self' https://chat.starcloud-starsonic.com.br:8443 wss://chat.starcloud-starsonic.com.br:8443; " +
+      "frame-src https://chat.starcloud-starsonic.com.br:8443; media-src 'self'",
   );
+  // A página do aviso não mostra quadro nenhum de fora.
+  const aviso = readFileSync(fileURLToPath(new URL('../../dist/aviso.html', import.meta.url)), 'utf8');
+  expect(aviso).not.toContain('frame-src');
+  expect(aviso).not.toContain('chat.starcloud-starsonic.com.br');
 });
 
 for (const tema of ['light', 'dark'] as const) {
@@ -514,7 +620,7 @@ for (const tema of ['light', 'dark'] as const) {
       await semViolacoesSerias(page);
       await capturar(page, 'chat-lista', nomeDoTema(tema));
 
-      await page.getByRole('button', { name: 'Nova conversa ou novo grupo' }).click();
+      await abrirOMais(page);
       await expect(page.getByRole('menu', { name: 'Nova conversa ou novo grupo' })).toBeVisible();
       await semViolacoesSerias(page);
       await capturar(page, 'chat-lista-menu', nomeDoTema(tema));
@@ -537,7 +643,7 @@ for (const tema of ['light', 'dark'] as const) {
       await expect(faixa).toHaveCount(0);
       await semViolacoesSerias(page);
       await capturar(page, 'chat-vazio', nomeDoTema(tema));
-      await page.getByRole('button', { name: 'Nova conversa ou novo grupo' }).click();
+      await abrirOMais(page);
       await expect(page.getByRole('menu', { name: 'Nova conversa ou novo grupo' })).toBeVisible();
       await capturar(page, 'chat-vazio-menu', nomeDoTema(tema));
     });

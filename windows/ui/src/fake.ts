@@ -20,6 +20,8 @@
 // modo da janela, a câmera na ligação e o cartão Vídeo do administrador. O `noticeHeight` só fica no `__comandos`. O
 // `__fake.mandar(comando)` manda o comando como se a página o mandasse (só dos testes da ponte falsa). No iPhone, o vídeo
 // é recusado.
+// (reuniões, 3b) O `fixo` do videoWindow: o tamanho fixo fica no fim da última ligação. O `soVoz` fica no `video.soVoz`
+// do estado e, ligado, o answer atende sem o vídeo (o dial daqui nunca liga com vídeo); o iPhone o recusa.
 // (0.3.0) As memórias do vídeo, como o executável ("A memória do vídeo"): a de cada vista da página nasce no primeiro
 // `videoViews` que a mostra (as vistas da outra página são ignoradas) e chega pelo `sharedbufferreceived`, depois. O evento
 // leva a própria memória, sem o structuredClone das mensagens: o quadro que um teste grava depois aparece na página. O
@@ -48,6 +50,7 @@ import type {
   CallCard,
   CallState,
   CompanyContact,
+  PedidoDoAviso,
   CompanyList,
   CodecDeVideo,
   Contact,
@@ -70,6 +73,18 @@ const MAXIMO_DE_PORTEIROS = 20;
 const CODIGO_DE_PUXAR = /^(?:[0-9*#+]|\{ramal\})*$/;
 /** (0.2.0) A chave do chat que o chatLink aceita (docs/ponte-windows.md, "Os comandos do chat"). */
 const CHAVE_DO_CHAT = /^[A-Za-z0-9_-]{43}$/;
+/** (reuniões) O pedido que o núcleo aceita no `reuniaoPedido`: o id (16 hexa), o nome e o assunto. */
+// eslint-disable-next-line no-control-regex
+const COM_CONTROLE = /[\u0000-\u001f\u007f-\u009f]/;
+/** O tamanho em pontos de código, como o núcleo conta (um emoji são 2 unidades de UTF-16 e 1 ponto). */
+const pontos = (t: string): number => [...t].length;
+function pedidoValido(p: unknown): p is PedidoDoAviso {
+  if (typeof p !== 'object' || p === null) return false;
+  const { id, nome, assunto } = p as Record<string, unknown>;
+  if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) return false;
+  if (typeof nome !== 'string' || pontos(nome) < 1 || pontos(nome) > 120 || COM_CONTROLE.test(nome)) return false;
+  return assunto === null || (typeof assunto === 'string' && pontos(assunto) <= 120 && !COM_CONTROLE.test(assunto));
+}
 
 type Listener = (event: { data: unknown }) => void;
 type OuvinteDeMemoria = (event: SharedBufferEventLike) => void;
@@ -234,12 +249,15 @@ export function createFakeWebview(name: string): { webview: WebviewLike; view: F
     if (!ios) deliver({ v: 1, type: 'ring', tipo } satisfies IncomingMessage);
   };
   const toast = (texto: string) => deliver({ v: 1, type: 'toast', texto } satisfies IncomingMessage);
-  // Quando a última ligação acaba, a janela do vídeo volta a `normal` (o núcleo). (0.4.0) A sala vai com o `fora` e o
-  // `cheia` da ligação.
+  // Quando a última ligação acaba, a janela do vídeo volta a `normal` (o núcleo), menos a de um tamanho fixo (o `fixo`
+  // do último videoWindow: o da reunião dentro do app). (0.4.0) A sala vai com o `fora` e o `cheia` da ligação.
+  let janelaFixa = false;
   const setCall = (ligacao: CallState | null) =>
     change({
       ligacao: ligacao && acertarSala(ligacao),
-      ...(ligacao === null && state.video && state.video.janela !== 'normal' ? { video: { ...state.video, janela: 'normal' as const } } : {}),
+      ...(ligacao === null && state.video && state.video.janela !== 'normal' && !janelaFixa
+        ? { video: { ...state.video, janela: 'normal' as const } }
+        : {}),
     });
 
   // (rc.4) A planilha da empresa do C++ de mentira: o link salvo é lido ("lendo") e, um instante depois, a leitura é boa
@@ -416,16 +434,19 @@ export function createFakeWebview(name: string): { webview: WebviewLike; view: F
     if (salaFalsa.comando(command)) return true;
     const l = state.ligacao;
     switch (command.cmd) {
-      case 'answer':
-        // (0.3.0) Só com o `video: true` a nossa câmera liga; a imagem da outra ponta segue a oferta.
+      case 'answer': {
+        // (0.3.0) Só com o `video: true` a nossa câmera liga; a imagem da outra ponta segue a oferta. (3b) Com o soVoz,
+        // nunca.
+        const comVideo = command.video === true && !ios && state.video?.soVoz !== true;
         if (l?.top.phase === 'ringing') {
-          setCall({ ...l, top: atendida(l.top, command.video === true && !ios) });
+          setCall({ ...l, top: atendida(l.top, comVideo) });
           ring('parar');
         } else if (l?.second && l.secondKind === 'ringing') {
-          setCall({ ...l, top: atendida(l.second, command.video === true && !ios), second: { ...l.top, held: true }, secondKind: 'held' });
+          setCall({ ...l, top: atendida(l.second, comVideo), second: { ...l.top, held: true }, secondKind: 'held' });
           ring('parar');
         }
         return true;
+      }
       case 'camera': {
         // A câmera da ligação de cima: com o id do motor e fora do toque; sem ligação, nada.
         if (ios || typeof command.on !== 'boolean' || !l || l.top.id <= 0 || l.top.phase === 'ringing' || !l.top.video) return true;
@@ -571,11 +592,21 @@ export function createFakeWebview(name: string): { webview: WebviewLike; view: F
         break;
       case 'videoWindow':
         if (ios || !state.video || !['normal', 'grande', 'telaCheia'].includes(String(command.modo))) break;
+        // (reuniões, 3b) O `fixo` é opcional; um que não é booleano recusa o comando, como no núcleo.
+        if (command.fixo !== undefined && typeof command.fixo !== 'boolean') break;
+        janelaFixa = command.fixo === true;
         mudarVideo((v) => ({ ...v, janela: command.modo as VideoSettings['janela'] }));
         break;
       case 'h264Retry':
         if (state.video?.h264.situacao === 'falhou') baixarH264();
         break;
+      case 'soVoz': {
+        // (reuniões, 3b) O núcleo guarda o último: o estado só muda quando ele muda.
+        const ligado = command.ligado;
+        if (ios || typeof ligado !== 'boolean' || state.video?.soVoz === ligado) break;
+        mudarVideo((v) => ({ ...v, soVoz: ligado }));
+        break;
+      }
       case 'videoViews': {
         // A memória de cada vista da página nasce no primeiro `videoViews` que a mostra; uma vista que não é da página
         // (a `principal` tem o `remoto` e o `local`, o `aviso`, o `porteiro`) é ignorada.
@@ -591,6 +622,43 @@ export function createFakeWebview(name: string): { webview: WebviewLike; view: F
       }
       case 'noticeHeight':
         // A altura do aviso é do executável: as specs só olham o comando.
+        break;
+      case 'reuniaoNavegador':
+      case 'reuniaoLink':
+        // (reuniões) A reunião e os links do chat no navegador são do executável: as specs só olham o comando.
+        break;
+      case 'reuniaoPedido': {
+        // (reuniões) Como o núcleo: o pedido que o aviso mostra entra no estado (sem o `pedido`, sai); um pedido sem o
+        // `assunto` (texto ou null) ou sem o `escondida`, ou com o `pedido: null`, é recusado. No iPhone, nada.
+        if (ios) break;
+        const { pedido, escondida } = command;
+        if (!('pedido' in command)) {
+          if (state.reuniao) {
+            const { reuniao: _tira, ...resto } = state;
+            state = resto;
+            publish();
+          }
+          break;
+        }
+        if (!pedidoValido(pedido) || typeof escondida !== 'boolean') break;
+        change({ reuniao: { pedido: { id: pedido.id, nome: pedido.nome, assunto: pedido.assunto }, escondida } });
+        break;
+      }
+      case 'reuniaoResposta': {
+        // (reuniões) A resposta do pedido do estado chega à janela principal e o núcleo o esquece; a de outro id, nada.
+        if (ios || !state.reuniao || command.pedido !== state.reuniao.pedido.id) break;
+        if (command.resposta !== 'aceitar' && command.resposta !== 'recusar' && command.resposta !== 'fechar') break;
+        const { pedido, resposta } = command;
+        deliver({ v: 1, type: 'reuniaoResposta', pedido, resposta } satisfies IncomingMessage);
+        const { reuniao: _esquece, ...semPedido } = state;
+        state = semPedido;
+        publish();
+        break;
+      }
+      case 'reuniaoMostrar':
+        // (reuniões) O clique fora dos botões do aviso: a janela principal vai para a aba Reuniões.
+        if (ios) break;
+        deliver({ v: 1, type: 'abrir', tela: 'reunioes' } satisfies IncomingMessage);
         break;
       case 'chatNotify':
       case 'chatBadge':
