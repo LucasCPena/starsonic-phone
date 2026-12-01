@@ -1180,12 +1180,17 @@ fechado não vale em dois casos:
   app, e a regra da janela deixa passar o microfone e a reprodução automática.
 
 E num WebView2 de hoje (visto no `158`, na prova de 24/11/2026), o microfone de um quadro funcionou sem deixar nenhuma
-linha no diagnóstico: a regra do quadro não foi consultada para ele. A causa não foi mostrada, e duas explicações cabem
-nos fatos: o WebView2 responde pela permissão do microfone que o app guarda no perfil para a própria origem (o pedido
-de um quadro leva a origem do app), sem nenhum evento; ou o pedido chega ao evento da janela, cuja regra deixa o
-microfone da origem do app e não escreve linha quando deixa. Nos dois casos, o que limitaria o microfone a um quadro de
-reunião é o `allow` do `iframe` (só a origem do chat) e o bloqueio da navegação do quadro, e isso não foi testado para
-o microfone. A câmera e a captura de tela continuam passando pela regra.
+linha no diagnóstico: a regra do quadro não foi consultada para ele. A causa é a permissão que o app grava no perfil
+para a própria origem (`SetPermissionState` do microfone e da reprodução automática, na criação do WebView2): o
+WebView2 responde por ela, sem evento, ao pedido de um quadro, que leva a origem do app. A fumaça do Windows não decide
+isso pela versão: ela julga pelo que o diagnóstico mostra. Com as duas linhas do microfone (o quadro da reunião e o
+quadro vazio do app), vale a regra do quadro, e o quadro vazio sai negado. Sem nenhuma das duas, o modo é o do perfil, e
+a fumaça só registra dois fatos, sem falhar: o microfone do quadro da reunião funciona sem linha, e o quadro vazio do app
+(a mesma origem) também o ganha. Com uma só, falha.
+
+O que continua valendo nos dois modos, e a fumaça prova em cada rodada: um quadro no endereço exato da reunião, com um
+`allow` que não lista o microfone, pede o microfone e recebe `NotAllowedError`; e a navegação do quadro fora do chat é
+bloqueada. A câmera e a captura de tela continuam passando pela regra do quadro.
 
 ## O modo iPhone (etapa 2)
 

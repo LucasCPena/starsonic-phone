@@ -10,6 +10,7 @@ test_reuniao_fumaca.py; o run_meeting só roda no Windows. Este módulo não imp
 módulo dele (o smoke). Nada daqui leva o código da reunião, um passe, a chave do computador nem o código de vínculo ao
 registro do teste, ao console ou ao resultado-fumaca.json."""
 import http.client
+import json
 import os
 import pathlib
 import re
@@ -412,6 +413,22 @@ def probe_blank_frame(page, pump) -> dict:
         page.evaluate(REMOVE_SCRIPT, BLANK_ID)
 
 
+def probe_no_allow_frame(page, origin: str, code: str, pump, timeout: float = 20) -> dict:
+    """Um quadro do endereço exato da reunião, com o allow vazio (sem o microfone), pede o microfone: o documento é uma
+    reunião, mas a política de permissões da página de cima não o deixa. {"microfone": o probe_media} ou {"erro":
+    "sem o quadro"}. O quadro sai no fim."""
+    page.evaluate(REFUSED_SCRIPT, [REFUSED_ID, origin + "/r/" + code])
+    try:
+        deadline = time.monotonic() + timeout
+        frame = _wait(lambda: _frame_of(page, origin + "/r/" + code), deadline, pump)
+        if frame is None:
+            return {"erro": "sem o quadro"}
+        pump(1000)
+        return {"microfone": probe_media(frame, audio=True, video=False)}
+    finally:
+        page.evaluate(REMOVE_SCRIPT, REFUSED_ID)
+
+
 def post_quit_message(frame) -> bool:
     """O documento do quadro manda ao executável o comando quit, se o WebView2 der o chrome.webview a ele. Devolve se
     o quadro tem o chrome.webview."""
@@ -467,11 +484,12 @@ def probe_after_enter(page, frame, pump, timeout: float = 10) -> dict:
 
 
 def copied_link_is_meeting_link(text, code: str) -> bool:
-    """O texto da área de transferência é só o link da reunião: https, o servidor, /r/ e o código, sem o passe, sem
-    caminho, consulta ou fragmento a mais."""
+    """O texto da área de transferência é só o link da reunião, como o servidor o dá: o esquema (o chat de teste usa
+    http e o endereço dele; o de verdade, https), o servidor, /r/ e o código, sem o passe, sem caminho, consulta ou
+    fragmento a mais."""
     if not isinstance(text, str):
         return False
-    return re.fullmatch(r"https://[^/\s?#]+/r/%s" % re.escape(code), text.strip()) is not None
+    return re.fullmatch(r"https?://[^/\s?#]+/r/%s" % re.escape(code), text.strip()) is not None
 
 
 def read_clipboard():
@@ -606,6 +624,39 @@ def _list(node, key):
     return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
 
 
+MEETING_MICROPHONE_LINE = "permissao permitida (quadro): 1 https://chat.starcloud-starsonic.com.br"
+
+
+def microphone_facts(record: dict) -> dict:
+    """Como o microfone foi respondido nesta rodada, pelo que o diagnóstico mostra (e não pela versão do WebView2):
+    "regra" (o quadro da reunião e o quadro vazio do app deixaram, cada um, a linha da regra do quadro), "perfil"
+    (nenhum dos dois deixou linha: o WebView2 respondeu pela permissão que o app guarda no perfil para a origem dele, sem evento) ou
+    "misto" (só um deixou). Os fatos do modo "perfil": o microfone do quadro da reunião funciona sem linha, e o quadro
+    vazio do app (a mesma origem: o próprio app) pode ganhá-lo."""
+    main, refusals = _part(record, "principal"), _part(record, "recusas")
+    main_lines = _list(main, "diagnostico")
+    for attempt in (_part(record, "tela").get("tentativas") or []):
+        if isinstance(attempt, dict):
+            main_lines += _list(attempt, "diagnostico")
+    frame_line = MEETING_MICROPHONE_LINE in main_lines
+    blank_line = any(line.startswith(BLANK_MICROPHONE_LINE[0]) for line in _list(refusals, "diagnostico"))
+    mode = "regra" if frame_line and blank_line else "perfil" if not frame_line and not blank_line else "misto"
+    blank = _part(refusals, "vazio", "microfone")
+    return {"modo": mode,
+            "quadro_da_reuniao_sem_linha": mode == "perfil" and _part(main, "midia").get("faixas") == TRACKS,
+            "quadro_vazio_com_microfone": mode == "perfil" and blank.get("faixas") == ["audio:live"]}
+
+
+def pass_of_response(text):
+    """O passe de uma resposta do POST .../passe (o JSON {"passe": ...}), ou None."""
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    passe = value.get("passe") if isinstance(value, dict) else None
+    return passe if isinstance(passe, str) and passe else None
+
+
 def problems_of(record: dict) -> list[str]:
     """O portão do item 13: [] quando a prova passa; uma frase para cada fato que falta. Um record pela metade (uma
     abertura que quebrou) reprova pelo que falta nele, sem levantar exceção."""
@@ -678,8 +729,12 @@ def problems_of(record: dict) -> list[str]:
             problems.append("um quadro recusado carregou (ou nao foi visto): %s" % name)
     blank = _part(refusals, "vazio")
     window_lines = [line for line in _list(refusals, "diagnostico") if line.startswith("permissao deixada (janela)")]
+    mode = microphone_facts(record)["modo"]
     for what, name in (("camera", "a camera"), ("microfone", "o microfone"), ("tela", "a tela")):
         answer = _part(blank, what)
+        # Com o WebView2 que responde pelo perfil, o quadro vazio do app (a origem do próprio app) pode ter o microfone.
+        if what == "microfone" and mode == "perfil":
+            continue
         if not str(answer.get("erro", "")).startswith("NotAllowedError"):
             cause = ""
             if what == "microfone":
@@ -688,6 +743,12 @@ def problems_of(record: dict) -> list[str]:
                          else " (sem linha da regra da janela: ninguem foi consultado)")
             problems.append("o quadro vazio do app pediu %s e nao levou um NotAllowedError: %s%s"
                             % (name, blank.get(what, blank), cause))
+    no_allow = _part(refusals, "sem_allow", "microfone")
+    if not str(no_allow.get("erro", "")).startswith("NotAllowedError"):
+        problems.append("o quadro da reuniao sem o microfone no allow pediu o microfone e nao foi recusado: %s"
+                        % (_part(refusals, "sem_allow") or refusals.get("sem_allow"),))
+    if main.get("quadro") is True and not main.get("passes_vistos"):
+        problems.append("a fumaca nao viu nenhum passe nas respostas do chat: a conferencia dos logs ficaria vazia")
     for part, name in ((main, "principal"), (refusals, "das recusas")):
         if part.get("fechou") is not True:
             problems.append("a abertura %s nao fechou com o --sair (%s)" % (name, part.get("fechou")))
@@ -719,9 +780,10 @@ def problems_of(record: dict) -> list[str]:
         if isinstance(attempt, dict):
             main_lines += _list(attempt, "diagnostico")
     refusal_lines = _list(refusals, "diagnostico")
-    wanted = [("principal", [(line, False) for line in MAIN_LINES], main_lines),
-              ("das recusas", [(line, False) for line in REFUSAL_LINES] + [BLANK_MICROPHONE_LINE] + left_lines,
-               refusal_lines)]
+    main_needed = [(line, False) for line in MAIN_LINES if mode != "perfil" or line != MEETING_MICROPHONE_LINE]
+    refusal_needed = [(line, False) for line in REFUSAL_LINES] + ([BLANK_MICROPHONE_LINE] if mode != "perfil" else [])
+    wanted = [("principal", main_needed, main_lines),
+              ("das recusas", refusal_needed + left_lines, refusal_lines)]
     for name, needed_lines, where in wanted:
         for needed, by_start in needed_lines:
             if not any(line.startswith(needed) if by_start else line == needed for line in where):
@@ -764,6 +826,43 @@ class _Item:
         self.raw_logs = []
         self.folders = []
         self.current = {}
+
+    def watch_passes(self, page):
+        """Ouve, pelo CDP, as respostas do POST .../passe da página do app: o passe sai delas, não do que o app imprime.
+        O corpo só é lido depois (collect_passes), fora do evento."""
+        self.current["passe_ids"] = []
+        try:
+            cdp = page.context.new_cdp_session(page)
+            cdp.send("Network.enable")
+            ids = self.current["passe_ids"]
+
+            def seen(event):
+                url = (event.get("response") or {}).get("url") or ""
+                if re.search(r"/api/v1/reunioes/[^/?#]+/passe$", url):
+                    ids.append(event.get("requestId"))
+
+            cdp.on("Network.responseReceived", seen)
+            self.current["cdp"] = cdp
+        except Exception as error:   # noqa: BLE001 - sem o CDP de rede, o portao diz que nao viu passe
+            self.say("os passes nao serao vistos: %s" % type(error).__name__)
+
+    def collect_passes(self, part):
+        """Lê o corpo das respostas do passe vistas até agora e guarda cada passe para tirá-lo do que sai e conferir os
+        logs. part["passes_vistos"] é só a conta."""
+        cdp = self.current.get("cdp")
+        done = self.current.setdefault("passe_lidos", set())
+        for request_id in list(self.current.get("passe_ids", [])):
+            if cdp is None or request_id in done:
+                continue
+            done.add(request_id)
+            try:
+                body = cdp.send("Network.getResponseBody", {"requestId": request_id}).get("body")
+            except Exception:   # noqa: BLE001 - uma resposta que o navegador ja soltou
+                continue
+            one = pass_of_response(body)
+            if one and one not in self.passes:
+                self.passes.append(one)
+        part["passes_vistos"] = len(self.passes)
 
     def clean(self, value):
         value = scrub(value, self.secrets)
@@ -823,6 +922,11 @@ class _Item:
                 page.on("pageerror", lambda error: lines.append("pageerror: %s" % error))
                 body(page, page.wait_for_timeout)
             finally:
+                try:
+                    self.collect_passes(part)
+                except Exception:   # noqa: BLE001 - o navegador já caído: os passes que se viram ficam
+                    pass
+                self.current.pop("cdp", None)
                 part.setdefault("fechou", self.close())
                 if console:
                     part["console"] = self.clean(lines)
@@ -917,6 +1021,7 @@ class _Item:
     def reach_meeting(self, page, pump, part, copy=False, frame_wait=40):
         """Da página do app sem conta até o quadro da vista: a conta, o chat, a aba, a linha, (o Copiar link), o link do
         app e o quadro. Devolve o Frame ou None; part["etapas"] diz até onde chegou."""
+        self.watch_passes(page)
         listen(page, CHAT_ORIGIN)
         for name, action in (("conta", lambda: self.sign_in(page)), ("chat", lambda: self.link_chat(page)),
                              ("aba", lambda: self.open_tab(page)), ("linha", lambda: self.wait_row(page))):
@@ -935,6 +1040,7 @@ class _Item:
             part["fechou"] = self.close()
             raise self.smoke.SmokeFailure(NOT_THROUGH_FRONT)
         self.step(part, "entrada", lambda: _must(wait_for_entry(page, pump), "sem o estado da entrada"))
+        self.collect_passes(part)
         said = self.clean(read_messages(page))
         self.say("quadro aberto; mensagens %s; microfone %s; csp %s"
                  % (said["mensagens"], said["microfone"], said["csp"]))
@@ -1140,6 +1246,10 @@ class _Item:
             # Um quadro do próprio app, sem endereço: não é uma reunião, e não ganha a câmera, o microfone nem a tela.
             part["vazio"] = self.clean(probe_blank_frame(page, pump))
             self.say("o quadro vazio do app pediu: %s" % part["vazio"])
+            # O microfone do quadro da reunião sem o microfone no allow: a política de permissões o recusa, com o
+            # WebView2 que responde pela regra do quadro ou pelo perfil.
+            part["sem_allow"] = self.clean(probe_no_allow_frame(page, CHAT_ORIGIN, self.code, pump))
+            self.say("o quadro da reuniao sem o microfone no allow pediu: %s" % part["sem_allow"])
             # O quadro que deixa a reunião: só um documento de reunião ganha a câmera e a tela.
             frame = self.reach_meeting(page, pump, part)
             part["saiu"] = (self.clean(probe_left_meeting(page, CHAT_ORIGIN, self.code, pump)) if frame is not None
@@ -1158,7 +1268,9 @@ class _Item:
             if any(leaks(text, [value for value in values if value]) for text in self.raw_logs):
                 found.append(label)
         self.record["vazou"] = found
+        self.record["microfone"] = microphone_facts(self.record)
         self.say("vazou: %s" % found)
+        self.say("o microfone: %s" % self.record["microfone"])
 
     def undo(self):
         """8. Tudo de volta, cada passo no try dele; o desfeito confere o hosts e a lista do Windows."""

@@ -94,6 +94,7 @@ def complete():
                                                               "janela_igual": True}},
                           "depois_do_entrar": {"clicou": True, "telas": ["entrando", "aviso"],
                                                "mensagens": ["pronta", "estado:entrada"]},
+                          "passes_vistos": 2,
                           "fechou": True, "console": [], "csp": [], "diagnostico": list(MAIN_LINES)},
             "tela": {"tentativas": [{"captura": "pedaco", "resultado": {"faixa": "live", "superficie": "monitor"},
                                      "diagnostico": []}], "ok": "pedaco"},
@@ -103,6 +104,7 @@ def complete():
                         "recusados": {"administracao": False, "consulta": False, "de_fora": False},
                         "vazio": {"camera": dict(NOT_ALLOWED), "tela": dict(NOT_ALLOWED),
                                   "microfone": dict(NOT_ALLOWED)},
+                        "sem_allow": {"microfone": dict(NOT_ALLOWED)},
                         "saiu": {"navegou": False, "camera": None, "tela": None},
                         "fechou": True, "csp": [], "diagnostico": list(REFUSAL_LINES)},
             "vazou": [],
@@ -186,6 +188,9 @@ class VerdictTest(unittest.TestCase):
             (("recusas", "vazio", "tela"), {"faixa": "live", "superficie": "monitor"}, "quadro vazio"),
             (("recusas", "vazio", "tela"), {"erro": "sem resposta"}, "quadro vazio"),
             (("recusas", "vazio", "microfone"), {"faixas": ["audio:live"]}, "quadro vazio"),
+            (("recusas", "sem_allow", "microfone"), {"faixas": ["audio:live"]}, "sem o microfone no allow"),
+            (("recusas", "sem_allow"), {"erro": "sem o quadro"}, "sem o microfone no allow"),
+            (("principal", "passes_vistos"), 0, "nenhum passe"),
             (("principal", "copiar", "link"), False, "Copiar link"),
             (("principal", "copiar"), {}, "Copiar link"),
             (("principal", "atributos", "allow"), False, "allow"),
@@ -354,11 +359,14 @@ class VerdictTest(unittest.TestCase):
         self.assertIn("regra da janela deixou", problems[0])
         self.assertIn(line, problems[0])
         # Sem a linha da janela, é um microfone dado sem ninguém ter sido consultado (a permissão guardada).
+        # A linha do quadro da reuniao fica e a do quadro vazio sai: o modo e misto, e as duas faltas aparecem.
         record = complete()
         record["recusas"]["vazio"]["microfone"] = {"faixas": ["audio:live"]}
+        record["recusas"]["diagnostico"] = [l for l in REFUSAL_LINES if not l.startswith(BLANK_MICROPHONE_START)]
         problems = reuniao_fumaca.problems_of(record)
-        self.assertEqual(len(problems), 1, problems)
-        self.assertIn("sem linha da regra da janela", problems[0])
+        self.assertEqual(len(problems), 2, problems)
+        self.assertTrue(any("sem linha da regra da janela" in problem for problem in problems), problems)
+        self.assertTrue(any(missing("das recusas", BLANK_MICROPHONE_START) == problem for problem in problems))
         # O microfone negado, com a linha do quadro, passa; uma linha da janela do app (a página dele) não atrapalha.
         record = complete()
         record["recusas"]["diagnostico"].append(line)
@@ -370,13 +378,40 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(reuniao_fumaca.problems_of(record),
                          [missing("principal", "permissao permitida (quadro): 1 " + CHAT)])
 
+    def test_a_webview2_that_answers_the_microphone_from_the_profile_is_recorded_not_failed(self):
+        # Nenhuma das duas linhas do microfone, e o quadro vazio do app (a origem do proprio app) com o microfone.
+        record = complete()
+        record["principal"]["diagnostico"] = [l for l in MAIN_LINES if l != reuniao_fumaca.MEETING_MICROPHONE_LINE]
+        record["recusas"]["diagnostico"] = [l for l in REFUSAL_LINES if not l.startswith(BLANK_MICROPHONE_START)]
+        record["recusas"]["vazio"]["microfone"] = {"faixas": ["audio:live"]}
+        self.assertEqual(reuniao_fumaca.problems_of(record), [])
+        self.assertEqual(reuniao_fumaca.microphone_facts(record),
+                         {"modo": "perfil", "quadro_da_reuniao_sem_linha": True, "quadro_vazio_com_microfone": True})
+        # O quadro da reuniao sem o microfone no allow continua recusado, nos dois modos.
+        record["recusas"]["sem_allow"]["microfone"] = {"faixas": ["audio:live"]}
+        self.assertEqual(len(reuniao_fumaca.problems_of(record)), 1)
+        # Com as duas linhas, o modo e o da regra; com uma so, e misto e falha.
+        self.assertEqual(reuniao_fumaca.microphone_facts(complete())["modo"], "regra")
+        mixed = complete()
+        mixed["principal"]["diagnostico"] = [l for l in MAIN_LINES if l != reuniao_fumaca.MEETING_MICROPHONE_LINE]
+        self.assertEqual(reuniao_fumaca.microphone_facts(mixed)["modo"], "misto")
+        self.assertEqual(reuniao_fumaca.problems_of(mixed),
+                         [missing("principal", reuniao_fumaca.MEETING_MICROPHONE_LINE)])
+
+    def test_the_pass_is_read_from_the_response_of_the_pass_request(self):
+        self.assertEqual(reuniao_fumaca.pass_of_response('{"passe": "abc123"}'), "abc123")
+        for wrong in (None, "", "nao e json", "[]", '{"passe": 3}', '{"passe": ""}', '{}'):
+            self.assertIsNone(reuniao_fumaca.pass_of_response(wrong), wrong)
+
     def test_the_copied_link_must_be_the_meeting_link(self):
         good = reuniao_local.CHAT_ORIGIN + "/r/" + CODE
         self.assertTrue(reuniao_fumaca.copied_link_is_meeting_link(good, CODE))
         other = "https://chat.exemplo.com.br/r/" + CODE + "\r\n"
         self.assertTrue(reuniao_fumaca.copied_link_is_meeting_link(other, CODE))
+        # O chat de teste monta o link com http e o endereco em que escuta.
+        self.assertTrue(reuniao_fumaca.copied_link_is_meeting_link("http://127.0.0.1:60937/r/" + CODE, CODE))
         for wrong in (None, "", "starsonic://reuniao/" + CODE, good + "#p=abc", good + "?x=1", good + "/",
-                      reuniao_local.CHAT_ORIGIN + "/r/outracodigo", "http://chat.exemplo.com.br/r/" + CODE,
+                      reuniao_local.CHAT_ORIGIN + "/r/outracodigo", "ftp://chat.exemplo.com.br/r/" + CODE,
                       "veja " + good, good + " " + good):
             self.assertFalse(reuniao_fumaca.copied_link_is_meeting_link(wrong, CODE), wrong)
 
