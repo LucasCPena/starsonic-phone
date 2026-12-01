@@ -437,22 +437,32 @@ func TestPessoasDaEmpresa_LocalizacaoETipo(t *testing.T) {
 	if err := b.MarcarMapa(ctx, e.ID, pc.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	for nome, f := range map[string]func() ([]PessoaComComputadores, error){
-		"PessoasDaEmpresa": func() ([]PessoaComComputadores, error) { return b.PessoasDaEmpresa(ctx, e.ID) },
-		"PessoasDeTodas":   func() ([]PessoaComComputadores, error) { return b.PessoasDeTodas(ctx) },
-	} {
-		l, err := f()
-		if err != nil || len(l) != 1 {
-			t.Fatalf("%s = %+v, %v", nome, l, err)
-		}
-		p := l[0]
-		if !p.MandaLocalizacao || p.PausadaEm != 55 || p.PausadaPor != "Ana" || len(p.Computadores) != 2 {
-			t.Fatalf("%s: pessoa = %+v", nome, p)
-		}
-		// Em ordem de nome: CEL, PC.
-		if p.Computadores[0].Tipo != "celular" || p.Computadores[0].MostraMapa ||
-			p.Computadores[1].Tipo != "computador" || !p.Computadores[1].MostraMapa {
-			t.Fatalf("%s: computadores = %+v", nome, p.Computadores)
+	l, err := b.PessoasDaEmpresa(ctx, e.ID)
+	if err != nil || len(l) != 1 {
+		t.Fatalf("PessoasDaEmpresa = %+v, %v", l, err)
+	}
+	p := l[0]
+	if !p.MandaLocalizacao || p.PausadaEm != 55 || p.PausadaPor != "Ana" || len(p.Computadores) != 2 {
+		t.Fatalf("pessoa = %+v", p)
+	}
+	// Em ordem de nome: CEL, PC.
+	if p.Computadores[0].Tipo != "celular" || p.Computadores[0].MostraMapa ||
+		p.Computadores[1].Tipo != "computador" || !p.Computadores[1].MostraMapa {
+		t.Fatalf("computadores = %+v", p.Computadores)
+	}
+
+	// A primeira página não lê esses campos: voltam zerados (o resto da pessoa vem igual).
+	todas, err := b.PessoasDeTodas(ctx)
+	if err != nil || len(todas) != 1 || len(todas[0].Computadores) != 2 {
+		t.Fatalf("PessoasDeTodas = %+v, %v", todas, err)
+	}
+	q := todas[0]
+	if q.MandaLocalizacao || q.PausadaEm != 0 || q.PausadaPor != "" {
+		t.Fatalf("PessoasDeTodas leu a localização da pessoa: %+v", q)
+	}
+	for _, c := range q.Computadores {
+		if c.Tipo != "" || c.MostraMapa {
+			t.Fatalf("PessoasDeTodas leu o tipo ou o mapa do computador: %+v", c)
 		}
 	}
 }

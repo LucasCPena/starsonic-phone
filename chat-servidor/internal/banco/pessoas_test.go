@@ -320,7 +320,7 @@ func TestPessoasDaEmpresa(t *testing.T) {
 }
 
 // O PessoasDeTodas devolve, de uma vez, o que o PessoasDaEmpresa devolve de cada empresa, com a
-// empresa de cada pessoa.
+// empresa de cada pessoa, menos os campos da localização (que só o PessoasDaEmpresa lê).
 func TestPessoasDeTodas(t *testing.T) {
 	b := abrirTeste(t)
 	ctx := context.Background()
@@ -371,6 +371,13 @@ func TestPessoasDeTodas(t *testing.T) {
 		quer, err := b.PessoasDaEmpresa(ctx, e.ID)
 		if err != nil {
 			t.Fatal(err)
+		}
+		// A primeira página não lê a localização: zera esses campos de quem os lê.
+		for i := range quer {
+			quer[i].MandaLocalizacao, quer[i].PausadaEm, quer[i].PausadaPor = false, 0, ""
+			for j := range quer[i].Computadores {
+				quer[i].Computadores[j].Tipo, quer[i].Computadores[j].MostraMapa = "", false
+			}
 		}
 		if len(quer) == 0 || !reflect.DeepEqual(daEmpresa, quer) {
 			t.Fatalf("%s: PessoasDeTodas = %+v; o PessoasDaEmpresa = %+v", e.Nome, daEmpresa, quer)
