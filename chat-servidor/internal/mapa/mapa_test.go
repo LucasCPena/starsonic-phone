@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -83,17 +85,59 @@ func novoMapa(t *testing.T, f *fora, rel tempo.Relogio, pasta string, max int64)
 	return m
 }
 
+// registroLog guarda as linhas do log (a mensagem e os atributos), para o teste conferir.
+type registroLog struct {
+	mu     sync.Mutex
+	linhas []string
+}
+
+func (r *registroLog) Enabled(context.Context, slog.Level) bool { return true }
+func (r *registroLog) Handle(_ context.Context, rec slog.Record) error {
+	s := rec.Message
+	rec.Attrs(func(a slog.Attr) bool {
+		s += " " + a.Key + "=" + a.Value.String()
+		return true
+	})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.linhas = append(r.linhas, s)
+	return nil
+}
+func (r *registroLog) WithAttrs([]slog.Attr) slog.Handler { return r }
+func (r *registroLog) WithGroup(string) slog.Handler      { return r }
+
+func (r *registroLog) todas() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.linhas)
+}
+
+// capturarLog troca o log padrão por um registro até o fim do teste.
+func capturarLog(t *testing.T) *registroLog {
+	t.Helper()
+	antes := slog.Default()
+	r := &registroLog{}
+	slog.SetDefault(slog.New(r))
+	t.Cleanup(func() { slog.SetDefault(antes) })
+	return r
+}
+
+func TestMain(m *testing.M) {
+	slog.SetDefault(slog.New(slog.DiscardHandler)) // os testes não imprimem o log
+	os.Exit(m.Run())
+}
+
 func relogio() *tempo.Teste { return tempo.NovoTeste(time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)) }
 
 func TestMapa_BuscaGuardaEReusa(t *testing.T) {
 	f := novoFora(t, umPNG("public, max-age=3600"))
 	m := novoMapa(t, f, relogio(), "", 0)
 	ctx := t.Context()
-	a, err := m.Imagem(ctx, 5, 10, 12)
+	a, err := m.Imagem(ctx, 1, 5, 10, 12)
 	if err != nil || !bytes.Equal(a, pngDe(100, 7)) {
 		t.Fatalf("1ª: %v, %d bytes", err, len(a))
 	}
-	b, err := m.Imagem(ctx, 5, 10, 12)
+	b, err := m.Imagem(ctx, 1, 5, 10, 12)
 	if err != nil || !bytes.Equal(b, a) {
 		t.Fatalf("2ª: %v", err)
 	}
@@ -106,7 +150,7 @@ func TestMapa_BuscaGuardaEReusa(t *testing.T) {
 	if f.caminhos[0] != "/5/10/12.png" {
 		t.Fatalf("caminho = %q", f.caminhos[0])
 	}
-	if _, err := os.Stat(filepath.Join(m.pasta, "5", "10", "12.png")); err != nil {
+	if _, err := os.Stat(filepath.Join(m.pasta, "1", "5", "10", "12.png")); err != nil {
 		t.Fatalf("a cópia não está em <z>/<x>/<y>.png: %v", err)
 	}
 }
@@ -124,19 +168,19 @@ func TestMapa_VencidaEForaDoAr(t *testing.T) {
 	})
 	m := novoMapa(t, f, rel, "", 0)
 	ctx := t.Context()
-	a, err := m.Imagem(ctx, 3, 1, 1)
+	a, err := m.Imagem(ctx, 1, 3, 1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Com 6 dias ainda vale: não pede de novo (o mínimo de 7 dias).
 	rel.Avancar(6 * 24 * time.Hour)
-	if _, err := m.Imagem(ctx, 3, 1, 1); err != nil || f.pedidos.Load() != 1 {
+	if _, err := m.Imagem(ctx, 1, 3, 1, 1); err != nil || f.pedidos.Load() != 1 {
 		t.Fatalf("com 6 dias: %v, %d pedidos", err, f.pedidos.Load())
 	}
 	// Passados 8 dias a cópia venceu, o servidor de fora está fora do ar: a vencida sai assim mesmo.
 	rel.Avancar(2 * 24 * time.Hour)
 	ok.Store(false)
-	b, err := m.Imagem(ctx, 3, 1, 1)
+	b, err := m.Imagem(ctx, 1, 3, 1, 1)
 	if err != nil || !bytes.Equal(a, b) {
 		t.Fatalf("vencida com o de fora fora do ar: %v", err)
 	}
@@ -144,16 +188,16 @@ func TestMapa_VencidaEForaDoAr(t *testing.T) {
 		t.Fatalf("pedidos = %d, queria 2 (uma tentativa de buscar de novo)", f.pedidos.Load())
 	}
 	// Sem cópia nenhuma: ErrIndisponivel.
-	if _, err := m.Imagem(ctx, 3, 2, 2); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != 2 {
+	if _, err := m.Imagem(ctx, 1, 3, 2, 2); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != 2 {
 		t.Fatalf("sem cópia: %v", err)
 	}
 	// De volta ao ar: a vencida é buscada de novo e a cópia nova vale.
 	ok.Store(true)
 	rel.Avancar(31 * time.Second) // passada a pausa depois da falha
-	if _, err := m.Imagem(ctx, 3, 1, 1); err != nil || f.pedidos.Load() != 3 {
+	if _, err := m.Imagem(ctx, 1, 3, 1, 1); err != nil || f.pedidos.Load() != 3 {
 		t.Fatalf("de volta: %v, %d pedidos", err, f.pedidos.Load())
 	}
-	if _, err := m.Imagem(ctx, 3, 1, 1); err != nil || f.pedidos.Load() != 3 {
+	if _, err := m.Imagem(ctx, 1, 3, 1, 1); err != nil || f.pedidos.Load() != 3 {
 		t.Fatalf("renovada: %v, %d pedidos", err, f.pedidos.Load())
 	}
 }
@@ -184,16 +228,16 @@ func TestMapa_ValidadeDaCopia(t *testing.T) {
 				w.Write(pngDe(10, 1))
 			})
 			m := novoMapa(t, f, rel, "", 0)
-			if _, err := m.Imagem(t.Context(), 1, 0, 0); err != nil {
+			if _, err := m.Imagem(t.Context(), 1, 1, 0, 0); err != nil {
 				t.Fatal(err)
 			}
 			rel.Avancar(time.Duration(c.dias*24)*time.Hour - time.Minute)
-			m.Imagem(t.Context(), 1, 0, 0)
+			m.Imagem(t.Context(), 1, 1, 0, 0)
 			if f.pedidos.Load() != 1 {
 				t.Fatalf("pediu de novo antes de %v dias", c.dias)
 			}
 			rel.Avancar(2 * time.Minute)
-			m.Imagem(t.Context(), 1, 0, 0)
+			m.Imagem(t.Context(), 1, 1, 0, 0)
 			if f.pedidos.Load() != 2 {
 				t.Fatalf("não pediu de novo depois de %v dias", c.dias)
 			}
@@ -213,10 +257,10 @@ func TestMapa_RespostaRuim(t *testing.T) {
 		t.Run(nome, func(t *testing.T) {
 			f := novoFora(t, h)
 			m := novoMapa(t, f, relogio(), "", 0)
-			if _, err := m.Imagem(t.Context(), 2, 1, 1); !errors.Is(err, ErrIndisponivel) {
+			if _, err := m.Imagem(t.Context(), 1, 2, 1, 1); !errors.Is(err, ErrIndisponivel) {
 				t.Fatalf("erro = %v", err)
 			}
-			if _, err := os.Stat(filepath.Join(m.pasta, "2", "1", "1.png")); err == nil {
+			if _, err := os.Stat(filepath.Join(m.pasta, "1", "2", "1", "1.png")); err == nil {
 				t.Fatal("guardou uma resposta ruim")
 			}
 		})
@@ -224,7 +268,7 @@ func TestMapa_RespostaRuim(t *testing.T) {
 	t.Run("exatamente 2MiB passa", func(t *testing.T) {
 		f := novoFora(t, func(w http.ResponseWriter, r *http.Request) { w.Write(pngDe(2<<20-8, 1)) })
 		m := novoMapa(t, f, relogio(), "", 0)
-		if b, err := m.Imagem(t.Context(), 2, 1, 1); err != nil || len(b) != 2<<20 {
+		if b, err := m.Imagem(t.Context(), 1, 2, 1, 1); err != nil || len(b) != 2<<20 {
 			t.Fatalf("%v, %d bytes", err, len(b))
 		}
 	})
@@ -240,7 +284,7 @@ func TestMapa_UmaBuscaPorVez(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			b, err := m.Imagem(t.Context(), 4, 3, 3)
+			b, err := m.Imagem(t.Context(), 1, 4, 3, 3)
 			if err == nil && !bytes.Equal(b, pngDe(100, 7)) {
 				err = errors.New("bytes diferentes")
 			}
@@ -270,7 +314,7 @@ func TestMapa_Limite(t *testing.T) {
 	// 10 imagens = 1000 bytes: ainda dentro do limite.
 	for x := range 10 {
 		rel.Avancar(time.Second)
-		if _, err := m.Imagem(ctx, 4, x, 0); err != nil {
+		if _, err := m.Imagem(ctx, 1, 4, x, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -279,24 +323,25 @@ func TestMapa_Limite(t *testing.T) {
 	}
 	// Usa de novo a 0 (a mais velha): ela passa a ser a mais recente.
 	rel.Avancar(time.Second)
-	if _, err := m.Imagem(ctx, 4, 0, 0); err != nil {
+	if _, err := m.Imagem(ctx, 1, 4, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	// A 11ª passa de 1000: saem as menos usadas até 900 (90%).
 	rel.Avancar(time.Second)
-	if _, err := m.Imagem(ctx, 4, 10, 0); err != nil {
+	if _, err := m.Imagem(ctx, 1, 4, 10, 0); err != nil {
 		t.Fatal(err)
 	}
 	if m.total() > 900 {
 		t.Fatalf("total = %d depois de passar do limite; queria até 900", m.total())
 	}
 	existe := func(x int) bool {
-		_, err := os.Stat(filepath.Join(m.pasta, "4", fmt.Sprint(x), "0.png"))
+		_, err := os.Stat(filepath.Join(m.pasta, "1", "4", fmt.Sprint(x), "0.png"))
 		return err == nil
 	}
 	// Saíram a 1 e a 2 (as menos usadas); a 0 ficou, porque foi usada de novo, e a 10 também.
 	if existe(1) || existe(2) || !existe(0) || !existe(10) || !existe(3) {
-		t.Fatalf("saiu a imagem errada: 0=%v 1=%v 2=%v 3=%v 10=%v", existe(0), existe(1), existe(2), existe(3), existe(10))
+		t.Fatalf("saiu a imagem errada: 0=%v 1=%v 2=%v 3=%v 10=%v", existe(0), existe(1), existe(2), existe(3),
+			existe(10))
 	}
 	if n := f.pedidos.Load(); n != 11 {
 		t.Fatalf("pedidos = %d", n)
@@ -310,16 +355,16 @@ func TestMapa_SobreviveAoReinicio(t *testing.T) {
 	m := novoMapa(t, f, rel, pasta, 1000)
 	for x := range 3 {
 		rel.Avancar(time.Second)
-		if _, err := m.Imagem(t.Context(), 4, x, 0); err != nil {
+		if _, err := m.Imagem(t.Context(), 1, 4, x, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
 	rel.Avancar(time.Second)
-	if _, err := m.Imagem(t.Context(), 4, 0, 0); err != nil { // a 0 é a mais usada agora
+	if _, err := m.Imagem(t.Context(), 1, 4, 0, 0); err != nil { // a 0 é a mais usada agora
 		t.Fatal(err)
 	}
 	// Um resto de gravação que não terminou.
-	resto := filepath.Join(pasta, "4", "0", ".tmp-12345")
+	resto := filepath.Join(pasta, "1", "4", "0", ".tmp-12345")
 	os.WriteFile(resto, []byte("x"), 0o600)
 
 	// "Reinicia": outro Mapa sobre a mesma pasta e o mesmo relógio.
@@ -331,23 +376,28 @@ func TestMapa_SobreviveAoReinicio(t *testing.T) {
 	if m2.total() != 3*int64(len(pngDe(100, 7))) {
 		t.Fatalf("total = %d", m2.total())
 	}
-	if _, err := m2.Imagem(t.Context(), 4, 1, 0); err != nil || f.pedidos.Load() != 3 {
+	if _, err := m2.Imagem(t.Context(), 1, 4, 0, 0); err != nil || f.pedidos.Load() != 3 {
 		t.Fatalf("a cópia não valeu depois de reiniciar: %v, %d pedidos", err, f.pedidos.Load())
 	}
 	// A validade também ficou: com 10 dias e um minuto, vence.
 	rel.Avancar(10*24*time.Hour + time.Minute)
-	if _, err := m2.Imagem(t.Context(), 4, 2, 0); err != nil || f.pedidos.Load() != 4 {
+	if _, err := m2.Imagem(t.Context(), 1, 4, 2, 0); err != nil || f.pedidos.Load() != 4 {
 		t.Fatalf("a validade não ficou: %v, %d pedidos", err, f.pedidos.Load())
 	}
-	// A ordem do uso também: a 1 foi usada depois de reiniciar, a 0 antes e a 2 acaba de ser buscada. Estoura o
-	// limite de 1000 com 8 imagens novas: a mais velha (a 0) sai primeiro.
+	// A ordem do uso também. A 0 tem a validade mais antiga (foi buscada primeiro), mas foi usada por último
+	// (depois de reiniciar); a 1 foi a menos usada; a 2 acaba de ser buscada. Com o limite de 400 e uma imagem
+	// nova, passa do limite e sai uma só: a menos usada, a 1. Se o último uso fosse lido da validade, sairia a 0.
 	m3 := novoMapa(t, f, rel, pasta, 400)
 	rel.Avancar(time.Second)
-	if _, err := m3.Imagem(t.Context(), 4, 9, 9); err != nil {
+	if _, err := m3.Imagem(t.Context(), 1, 4, 9, 9); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(pasta, "4", "0", "0.png")); err == nil {
-		t.Fatal("a menos usada devia ter saído primeiro")
+	existe := func(x int) bool {
+		_, err := os.Stat(filepath.Join(pasta, "1", "4", fmt.Sprint(x), "0.png"))
+		return err == nil
+	}
+	if existe(1) || !existe(0) || !existe(2) {
+		t.Fatalf("a menos usada (a 1) devia ter saído: 0=%v 1=%v 2=%v", existe(0), existe(1), existe(2))
 	}
 }
 
@@ -357,12 +407,12 @@ func TestMapa_ForaDoMapa(t *testing.T) {
 	casos := [][3]int{{20, 0, 0}, {-1, 0, 0}, {3, 8, 0}, {3, 0, 8}, {0, 1, 0}, {0, 0, 1}, {3, -1, 0},
 		{3, 0, -1}, {19, 1 << 19, 0}}
 	for _, c := range casos {
-		if _, err := m.Imagem(t.Context(), c[0], c[1], c[2]); !errors.Is(err, ErrForaDoMapa) {
+		if _, err := m.Imagem(t.Context(), 1, c[0], c[1], c[2]); !errors.Is(err, ErrForaDoMapa) {
 			t.Errorf("%v: erro = %v", c, err)
 		}
 	}
 	for _, c := range [][3]int{{0, 0, 0}, {3, 7, 7}, {19, 1<<19 - 1, 1<<19 - 1}} {
-		if _, err := m.Imagem(t.Context(), c[0], c[1], c[2]); err != nil {
+		if _, err := m.Imagem(t.Context(), 1, c[0], c[1], c[2]); err != nil {
 			t.Errorf("%v: erro = %v", c, err)
 		}
 	}
@@ -380,11 +430,11 @@ func TestMapa_ModoTeste(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := m.Imagem(t.Context(), 5, 1, 1)
+	b, err := m.Imagem(t.Context(), 1, 5, 1, 1)
 	if err != nil || !bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")) {
 		t.Fatalf("%v, %d bytes", err, len(b))
 	}
-	if _, err := m.Imagem(t.Context(), 5, 99, 1); !errors.Is(err, ErrForaDoMapa) {
+	if _, err := m.Imagem(t.Context(), 1, 5, 99, 1); !errors.Is(err, ErrForaDoMapa) {
 		t.Fatalf("fora do mapa no modo de teste: %v", err)
 	}
 	if m.Credito() != "© OpenStreetMap" {
@@ -425,9 +475,10 @@ func TestMapa_Novo(t *testing.T) {
 
 // Nenhuma mensagem de erro nem linha de log leva o z, o x ou o y.
 func TestMapa_ErroNaoDizOndeEstao(t *testing.T) {
+	log := capturarLog(t)
 	f := novoFora(t, func(w http.ResponseWriter, r *http.Request) { http.Error(w, "x", 500) })
 	m := novoMapa(t, f, relogio(), "", 0)
-	_, err := m.Imagem(t.Context(), 17, 12345, 54321)
+	_, err := m.Imagem(t.Context(), 1, 17, 12345, 54321)
 	if !errors.Is(err, ErrIndisponivel) {
 		t.Fatal(err)
 	}
@@ -436,9 +487,21 @@ func TestMapa_ErroNaoDizOndeEstao(t *testing.T) {
 			t.Fatalf("o erro %q leva %q", err, s)
 		}
 	}
-	_, err = m.Imagem(t.Context(), 17, 999999999, 1)
+	_, err = m.Imagem(t.Context(), 1, 17, 999999999, 1)
 	if !errors.Is(err, ErrForaDoMapa) || strings.Contains(err.Error(), "999999999") {
 		t.Fatalf("erro = %v", err)
+	}
+	// O log: houve a linha da busca que falhou, e nenhuma leva o z, o x nem o y.
+	linhas := log.todas()
+	if len(linhas) == 0 {
+		t.Fatal("a busca que falhou não deixou uma linha no log")
+	}
+	for _, l := range linhas {
+		for _, s := range []string{"17", "12345", "54321", "999999999"} {
+			if strings.Contains(l, s) {
+				t.Fatalf("a linha do log %q leva %q", l, s)
+			}
+		}
 	}
 }
 
@@ -448,10 +511,10 @@ func TestMapa_CancelarNaoDerrubaOsOutros(t *testing.T) {
 	m := novoMapa(t, f, relogio(), "", 0)
 	ctx1, cancela := context.WithCancel(t.Context())
 	fim := make(chan error, 1)
-	go func() { _, err := m.Imagem(ctx1, 4, 1, 1); fim <- err }()
+	go func() { _, err := m.Imagem(ctx1, 1, 4, 1, 1); fim <- err }()
 	<-f.chegaram
 	outro := make(chan error, 1)
-	go func() { _, err := m.Imagem(t.Context(), 4, 1, 1); outro <- err }()
+	go func() { _, err := m.Imagem(t.Context(), 1, 4, 1, 1); outro <- err }()
 	time.Sleep(50 * time.Millisecond)
 	cancela() // quem começou a busca desiste
 	if err := <-fim; err == nil {
@@ -480,29 +543,164 @@ func TestMapa_PausaDepoisDeFalha(t *testing.T) {
 	m := novoMapa(t, f, rel, "", 0)
 	ctx := t.Context()
 	// Uma imagem com cópia que depois vence.
-	if _, err := m.Imagem(ctx, 4, 1, 1); err != nil {
+	if _, err := m.Imagem(ctx, 1, 4, 1, 1); err != nil {
 		t.Fatal(err)
 	}
 	rel.Avancar(8 * 24 * time.Hour)
 	ok.Store(false)
 	antes := f.pedidos.Load()
 
-	if _, err := m.Imagem(ctx, 4, 2, 2); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != antes+1 {
+	if _, err := m.Imagem(ctx, 1, 4, 2, 2); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != antes+1 {
 		t.Fatalf("A: %v, %d pedidos", err, f.pedidos.Load()-antes)
 	}
 	rel.Avancar(29 * time.Second)
-	if _, err := m.Imagem(ctx, 4, 3, 3); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != antes+1 {
+	if _, err := m.Imagem(ctx, 1, 4, 3, 3); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != antes+1 {
 		t.Fatalf("B na pausa: %v, %d pedidos", err, f.pedidos.Load()-antes)
 	}
-	if b, err := m.Imagem(ctx, 4, 1, 1); err != nil || !bytes.Equal(b, pngDe(100, 7)) || f.pedidos.Load() != antes+1 {
+	b, err := m.Imagem(ctx, 1, 4, 1, 1)
+	if err != nil || !bytes.Equal(b, pngDe(100, 7)) || f.pedidos.Load() != antes+1 {
 		t.Fatalf("vencida na pausa: %v, %d pedidos", err, f.pedidos.Load()-antes)
 	}
 	rel.Avancar(2 * time.Second) // +31 s
-	if _, err := m.Imagem(ctx, 4, 3, 3); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != antes+2 {
+	if _, err := m.Imagem(ctx, 1, 4, 3, 3); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != antes+2 {
 		t.Fatalf("depois da pausa: %v, %d pedidos", err, f.pedidos.Load()-antes)
 	}
 	// A nova falha começa outra pausa.
-	if _, err := m.Imagem(ctx, 4, 5, 5); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != antes+2 {
+	if _, err := m.Imagem(ctx, 1, 4, 5, 5); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != antes+2 {
 		t.Fatalf("outra pausa: %v, %d pedidos", err, f.pedidos.Load()-antes)
+	}
+}
+
+// Uma cópia vazia (ou sem a assinatura do PNG), como a que um desligamento no meio da gravação deixa, nunca sai.
+func TestMapa_CopiaSemPNGEhRefeita(t *testing.T) {
+	rel := relogio()
+	f := novoFora(t, umPNG(""))
+	pasta := filepath.Join(t.TempDir(), "mapa")
+	m := novoMapa(t, f, rel, pasta, 0)
+	if _, err := m.Imagem(t.Context(), 1, 4, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Imagem(t.Context(), 1, 4, 2, 2); err != nil {
+		t.Fatal(err)
+	}
+	tamanho := int64(len(pngDe(100, 7)))
+	for _, ruim := range [][]byte{{}, []byte("<html>nao sou png</html>")} {
+		arq := filepath.Join(pasta, "1", "4", "1", "1.png")
+		if err := os.WriteFile(arq, ruim, 0o600); err != nil { // o índice ainda leva a entrada da cópia boa
+			t.Fatal(err)
+		}
+		antes := f.pedidos.Load()
+		b, err := m.Imagem(t.Context(), 1, 4, 1, 1)
+		if err != nil || !bytes.Equal(b, pngDe(100, 7)) || f.pedidos.Load() != antes+1 {
+			t.Fatalf("cópia ruim (%d bytes): %v, %d bytes, %d pedidos", len(ruim), err, len(b), f.pedidos.Load()-antes)
+		}
+		if m.total() != 2*tamanho {
+			t.Fatalf("total = %d; queria %d", m.total(), 2*tamanho)
+		}
+		if dados, _ := os.ReadFile(arq); !bytes.Equal(dados, pngDe(100, 7)) {
+			t.Fatal("a cópia nova não foi guardada")
+		}
+	}
+	// Depois de reiniciar, o mesmo: a volta pela pasta conta a cópia ruim, e o primeiro uso a joga fora.
+	if err := os.WriteFile(filepath.Join(pasta, "1", "4", "2", "2.png"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m2 := novoMapa(t, f, rel, pasta, 0)
+	antes := f.pedidos.Load()
+	if b, err := m2.Imagem(t.Context(), 1, 4, 2, 2); err != nil || len(b) == 0 || f.pedidos.Load() != antes+1 {
+		t.Fatalf("depois de reiniciar: %v, %d bytes, %d pedidos", err, len(b), f.pedidos.Load()-antes)
+	}
+	if m2.total() != 2*tamanho {
+		t.Fatalf("total depois de reiniciar = %d", m2.total())
+	}
+}
+
+// Cada empresa tem a sua cópia: a imagem guardada para uma empresa nunca sai para outra.
+func TestMapa_UmaCopiaPorEmpresa(t *testing.T) {
+	f := novoFora(t, umPNG(""))
+	m := novoMapa(t, f, relogio(), "", 0)
+	ctx := t.Context()
+	if _, err := m.Imagem(ctx, 1, 5, 3, 4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Imagem(ctx, 1, 5, 3, 4); err != nil || f.pedidos.Load() != 1 {
+		t.Fatalf("a mesma empresa: %v, %d pedidos", err, f.pedidos.Load())
+	}
+	if _, err := m.Imagem(ctx, 2, 5, 3, 4); err != nil || f.pedidos.Load() != 2 {
+		t.Fatalf("outra empresa: %v, %d pedidos; queria buscar de fora", err, f.pedidos.Load())
+	}
+	for _, e := range []string{"1", "2"} {
+		if _, err := os.Stat(filepath.Join(m.pasta, e, "5", "3", "4.png")); err != nil {
+			t.Fatalf("a cópia da empresa %s não está em <empresa>/<z>/<x>/<y>.png: %v", e, err)
+		}
+	}
+	if m.total() != 2*int64(len(pngDe(100, 7))) {
+		t.Fatalf("total = %d", m.total())
+	}
+	// Depois de reiniciar, cada empresa continua com a sua.
+	m2 := novoMapa(t, f, relogio(), m.pasta, 0)
+	for _, e := range []int64{1, 2} {
+		if _, err := m2.Imagem(ctx, e, 5, 3, 4); err != nil || f.pedidos.Load() != 2 {
+			t.Fatalf("empresa %d depois de reiniciar: %v, %d pedidos", e, err, f.pedidos.Load())
+		}
+	}
+}
+
+// Duas empresas pedindo a mesma imagem juntas fazem duas buscas: uma não entra na busca da outra.
+func TestMapa_BuscaNaoEhDividida(t *testing.T) {
+	f := novoFora(t, umPNG(""))
+	f.segurar = make(chan struct{})
+	m := novoMapa(t, f, relogio(), "", 0)
+	var wg sync.WaitGroup
+	for _, e := range []int64{1, 2} {
+		for range 3 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, err := m.Imagem(t.Context(), e, 4, 3, 3); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+	}
+	<-f.chegaram
+	time.Sleep(200 * time.Millisecond) // dá tempo de a busca da outra empresa chegar também
+	close(f.segurar)
+	wg.Wait()
+	if n := f.pedidos.Load(); n != 2 {
+		t.Fatalf("pedidos = %d, queria 2 (um por empresa)", n)
+	}
+}
+
+// Na pausa depois de uma falha, uma empresa não fica sabendo o que a outra tem guardado: a que não tem a imagem
+// leva ErrIndisponivel, a que tem recebe a dela.
+func TestMapa_PausaNaoMostraACopiaDeOutraEmpresa(t *testing.T) {
+	ok := atomic.Bool{}
+	ok.Store(true)
+	f := novoFora(t, func(w http.ResponseWriter, r *http.Request) {
+		if !ok.Load() {
+			http.Error(w, "x", 500)
+			return
+		}
+		umPNG("")(w, r)
+	})
+	m := novoMapa(t, f, relogio(), "", 0)
+	ctx := t.Context()
+	if _, err := m.Imagem(ctx, 1, 4, 1, 1); err != nil { // só a empresa 1 tem esta
+		t.Fatal(err)
+	}
+	ok.Store(false)
+	if _, err := m.Imagem(ctx, 2, 4, 9, 9); !errors.Is(err, ErrIndisponivel) { // a falha começa a pausa
+		t.Fatal(err)
+	}
+	antes := f.pedidos.Load()
+	if _, err := m.Imagem(ctx, 2, 4, 1, 1); !errors.Is(err, ErrIndisponivel) {
+		t.Fatalf("a empresa 2 na pausa: %v; queria ErrIndisponivel", err)
+	}
+	if _, err := m.Imagem(ctx, 1, 4, 1, 1); err != nil {
+		t.Fatalf("a empresa 1 na pausa: %v", err)
+	}
+	if f.pedidos.Load() != antes {
+		t.Fatalf("a pausa chamou o servidor de fora")
 	}
 }

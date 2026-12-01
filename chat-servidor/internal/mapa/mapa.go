@@ -61,7 +61,7 @@ var imagemDeTeste []byte
 type Config struct {
 	Endereco string // https://, com {z}, {x} e {y}; vazio vale o EnderecoPadrao
 	Credito  string // vazio vale o CreditoPadrao
-	Pasta    string // onde ficam as cópias (<Pasta>/<z>/<x>/<y>.png); obrigatória, a não ser no modo de teste
+	Pasta    string // onde ficam as cópias (<Pasta>/<empresa>/<z>/<x>/<y>.png); obrigatória, a não ser no modo de teste
 	Versao   string // a versão do servidor, para o User-Agent
 	MaxBytes int64  // o tanto de cópias no disco; 0 vale 1 GiB
 	// Teste faz o Imagem entregar sempre a imagem de teste, sem usar o Cliente nem o disco.
@@ -72,7 +72,11 @@ type Config struct {
 	Relogio tempo.Relogio
 }
 
-type chave struct{ z, x, y int }
+// chave é uma imagem de uma empresa: cada empresa tem a sua cópia, e nada de uma chega a outra.
+type chave struct {
+	empresa int64
+	z, x, y int
+}
 
 type entrada struct {
 	tamanho int64
@@ -168,9 +172,10 @@ func soHTTPS(r *http.Request, via []*http.Request) error {
 // Credito é o texto que o mapa mostra sempre.
 func (m *Mapa) Credito() string { return m.credito }
 
-// caminho é o arquivo da cópia.
+// caminho é o arquivo da cópia: <Pasta>/<empresa>/<z>/<x>/<y>.png.
 func (m *Mapa) caminho(k chave) string {
-	return filepath.Join(m.pasta, strconv.Itoa(k.z), strconv.Itoa(k.x), strconv.Itoa(k.y)+".png")
+	return filepath.Join(m.pasta, strconv.FormatInt(k.empresa, 10), strconv.Itoa(k.z), strconv.Itoa(k.x),
+		strconv.Itoa(k.y)+".png")
 }
 
 // numero lê um inteiro escrito do jeito que o caminho() escreve, ou diz que não é.
@@ -195,20 +200,22 @@ func (m *Mapa) lerPasta() error {
 			return nil
 		}
 		partes := strings.Split(filepath.ToSlash(rel), "/")
-		if len(partes) != 3 || !strings.HasSuffix(partes[2], ".png") {
+		if len(partes) != 4 || !strings.HasSuffix(partes[3], ".png") {
 			return nil
 		}
-		z, ok1 := numero(partes[0])
-		x, ok2 := numero(partes[1])
-		y, ok3 := numero(strings.TrimSuffix(partes[2], ".png"))
-		if !ok1 || !ok2 || !ok3 || dentro(z, x, y) != nil {
+		emp, err := strconv.ParseInt(partes[0], 10, 64)
+		z, ok1 := numero(partes[1])
+		x, ok2 := numero(partes[2])
+		y, ok3 := numero(strings.TrimSuffix(partes[3], ".png"))
+		if err != nil || emp <= 0 || strconv.FormatInt(emp, 10) != partes[0] || !ok1 || !ok2 || !ok3 ||
+			dentro(z, x, y) != nil {
 			return nil
 		}
 		fi, err := d.Info()
 		if err != nil {
 			return nil
 		}
-		m.indice[chave{z, x, y}] = &entrada{tamanho: fi.Size(), vence: fi.ModTime(), uso: ultimoUso(fi)}
+		m.indice[chave{emp, z, x, y}] = &entrada{tamanho: fi.Size(), vence: fi.ModTime(), uso: ultimoUso(fi)}
 		m.soma += fi.Size()
 		return nil
 	})
@@ -222,19 +229,21 @@ func dentro(z, x, y int) error {
 	return nil
 }
 
-// Imagem devolve o PNG da imagem z/x/y. Quem chama não muda o que volta (no modo de teste, é sempre o mesmo
-// slice).
+// Imagem devolve o PNG da imagem z/x/y para a empresa. Quem chama não muda o que volta (no modo de teste, é sempre
+// o mesmo slice).
 //
-// Com a cópia no disco valendo, ela sai de lá. Senão a imagem é buscada de fora, e só uma busca por imagem anda de
-// cada vez. Se a busca falha, sai a cópia vencida, se houver; sem ela, o erro é o ErrIndisponivel.
-func (m *Mapa) Imagem(ctx context.Context, z, x, y int) ([]byte, error) {
+// Cada empresa tem a sua cópia: a imagem guardada para uma empresa nunca sai para outra, nem no tempo da resposta
+// nem na pausa depois de uma falha. Com a cópia da empresa no disco valendo, ela sai de lá. Senão a imagem é buscada
+// de fora, e só uma busca por imagem de cada empresa anda de cada vez. Se a busca falha, sai a cópia vencida, se
+// houver; sem ela, o erro é o ErrIndisponivel.
+func (m *Mapa) Imagem(ctx context.Context, empresaID int64, z, x, y int) ([]byte, error) {
 	if err := dentro(z, x, y); err != nil {
 		return nil, err
 	}
 	if m.teste {
 		return imagemDeTeste, nil
 	}
-	k := chave{z, x, y}
+	k := chave{empresaID, z, x, y}
 	if dados, vencida, ok := m.daCopia(k); ok && !vencida {
 		return dados, nil
 	}
@@ -308,7 +317,13 @@ func (m *Mapa) daCopia(k chave) (dados []byte, vencida, ok bool) {
 	m.mu.Unlock()
 
 	dados, err := os.ReadFile(m.caminho(k))
-	if err != nil { // a cópia sumiu do disco: o índice esquece dela
+	if err == nil && !bytes.HasPrefix(dados, []byte(assinaturaPNG)) {
+		// Uma cópia vazia ou estragada (um desligamento no meio da gravação pode deixar uma): sai do disco e a imagem
+		// é buscada como se não houvesse cópia.
+		os.Remove(m.caminho(k))
+		err = errors.New("cópia sem PNG")
+	}
+	if err != nil { // a cópia sumiu do disco ou não vale: o índice esquece dela
 		m.mu.Lock()
 		if m.indice[k] == e {
 			m.soma -= e.tamanho
@@ -391,7 +406,8 @@ func (m *Mapa) podar() {
 		if c := a.e.uso.Compare(b.e.uso); c != 0 {
 			return c
 		}
-		return slices.Compare([]int{a.k.z, a.k.x, a.k.y}, []int{b.k.z, b.k.x, b.k.y})
+		return slices.Compare([]int64{a.k.empresa, int64(a.k.z), int64(a.k.x), int64(a.k.y)},
+			[]int64{b.k.empresa, int64(b.k.z), int64(b.k.x), int64(b.k.y)})
 	})
 	alvo := m.max / 10 * 9
 	for _, p := range todas {

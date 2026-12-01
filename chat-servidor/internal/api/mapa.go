@@ -34,7 +34,8 @@ func inteiroDoCaminho(s string) (int, bool) {
 //
 // Nada do pedido (o z, o x, o y) vai para o log nem para uma mensagem de erro.
 func (s *servidor) imagemDoMapa(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := computadorDoMapa(w, r); !ok {
+	_, emp, ok := computadorDoMapa(w, r)
+	if !ok {
 		return
 	}
 	z, okZ := inteiroDoCaminho(r.PathValue("z"))
@@ -44,7 +45,7 @@ func (s *servidor) imagemDoMapa(w http.ResponseWriter, r *http.Request) {
 		escreverErro(w, http.StatusBadRequest, "invalido", nil)
 		return
 	}
-	dados, err := s.mapa.Imagem(r.Context(), z, x, y)
+	dados, err := s.mapa.Imagem(r.Context(), emp.ID, z, x, y)
 	switch {
 	case errors.Is(err, mapa.ErrForaDoMapa):
 		escreverErro(w, http.StatusBadRequest, "invalido", nil)
