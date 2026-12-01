@@ -256,6 +256,53 @@ test('com a aba escondida, a releitura desacelera e volta aos 30 s', async ({ pa
   await expect.poll(() => leituras).toBe(esperadas + 1);
 });
 
+test('uma leitura que dá certo volta a espera da releitura aos 30 s', async ({ page }) => {
+  const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
+  await page.clock.install({ time: meioDiaDeHoje() });
+  await abrirNoChat(page, { chave: pessoas[0].chave, ...RECEPCAO });
+  await expect(abaReunioes(page)).toBeVisible();
+  await pararORelogio(page);
+
+  let leituras = 0;
+  let falhar = true;
+  await page.route(eAListaDasReunioes, (rota) => {
+    if (rota.request().method() !== 'GET') return rota.fallback();
+    leituras += 1;
+    return falhar ? rota.abort() : rota.fallback();
+  });
+  const frase = page.getByRole('status').filter({ hasText: SEM_CONEXAO });
+  // Com a aba à vista, quatro falhas seguidas (a espera de uma aba escondida já seria a de 5 minutos)...
+  await abaReunioes(page).click();
+  await expect.poll(() => leituras).toBe(1);
+  await expect(frase).toBeVisible();
+  for (let n = 2; n <= 4; n++) {
+    await dandoTempo(page);
+    await page.clock.runFor(30_000);
+    await expect.poll(() => leituras).toBe(n);
+    await dandoTempo(page);
+  }
+  // ...uma leitura que dá certo (a lista volta)...
+  falhar = false;
+  await page.clock.runFor(30_000);
+  await expect.poll(() => leituras).toBe(5);
+  await expect(frase).toHaveCount(0);
+  await dandoTempo(page);
+  // ...e a falha seguinte conta de novo desde a primeira: com a aba escondida, a próxima leitura sai em 30 s (e não em
+  // 5 min).
+  falhar = true;
+  await page.clock.runFor(30_000);
+  await expect.poll(() => leituras).toBe(6);
+  await expect(frase).toBeVisible();
+  await dandoTempo(page);
+  await abas(page).first().click();
+  await expect(titulo(page)).toHaveCount(0);
+  await page.clock.runFor(29_000);
+  await dandoTempo(page);
+  expect(leituras).toBe(6);
+  await page.clock.runFor(1_000);
+  await expect.poll(() => leituras).toBe(7);
+});
+
 test('desligar e ligar o chat esconde a aba até a primeira resposta', async ({ page }) => {
   const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
   await abrirNoChat(page, { chave: pessoas[0].chave, ...RECEPCAO });

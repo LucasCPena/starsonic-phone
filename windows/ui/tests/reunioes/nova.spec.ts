@@ -29,7 +29,9 @@ const campoHora = (page: Page) => page.getByRole('textbox', { name: 'Hora', exac
 const campoVale = (page: Page) => page.getByRole('combobox', { name: 'O link vale até', exact: true });
 const campoAteDia = (page: Page) => page.getByRole('textbox', { name: 'O link vale até Dia', exact: true });
 const campoAteHora = (page: Page) => page.getByRole('textbox', { name: 'O link vale até Hora', exact: true });
-const alerta = (page: Page) => page.getByRole('alert');
+// As três regiões de erro do formulário ficam montadas, vazias: o alerta de que os testes falam é o que tem texto.
+const alerta = (page: Page) => page.getByRole('alert').filter({ hasText: /./ });
+const regioes = (page: Page) => page.locator('#nova-dia-erro, #nova-ate-erro, #nova-erro');
 const copiado = (page: Page) => page.getByRole('status').filter({ hasText: 'Link copiado' });
 const ehOPost = (rota: Route) => rota.request().method() === 'POST';
 const nomeDoTema = (tema: 'light' | 'dark') => (tema === 'light' ? 'claro' : 'escuro');
@@ -341,6 +343,75 @@ test('o erro de um campo só some quando aquele campo muda', async ({ page }) =>
   await criar(page).click();
   await expect(page.getByRole('heading', { name: 'Reuniões', level: 1 })).toBeVisible();
   await expect(linhas(page)).toHaveCount(1);
+});
+
+test('as três regiões de erro ficam montadas, vazias, e só trocam o texto', async ({ page }) => {
+  const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
+  await page.route(
+    (url) => url.pathname === LISTA,
+    async (rota) => {
+      if (!ehOPost(rota)) return rota.fallback();
+      await rota.fulfill({ status: 429, json: { erro: 'limite' } });
+    },
+  );
+  await abrirANova(page, noRelogioDaPagina(0, 14, 7), pessoas[0]);
+  const regiao = (id: string) => page.locator(`#${id}`);
+  const ids = ['nova-dia-erro', 'nova-ate-erro', 'nova-erro'];
+  // Antes de qualquer erro: as três existem, são alertas, e estão vazias.
+  await expect(regioes(page)).toHaveCount(3);
+  await expect(page.locator('[role="alert"]#nova-dia-erro, [role="alert"]#nova-ate-erro, [role="alert"]#nova-erro'))
+    .toHaveCount(3);
+  for (const id of ids) await expect(regiao(id), id).toHaveText('');
+  // Vazias, não abrem espaço: nenhuma altura, e a folga entre os vizinhos é a do formulário.
+  const folgas = () =>
+    page.evaluate(() => {
+      const caixa = (e: Element | null) => e!.getBoundingClientRect();
+      const par = document.querySelector('.reun-par')!;
+      const ate = document.getElementById('nova-ate-erro')!;
+      const form = document.getElementById('nova-erro')!;
+      return {
+        alturas: ['nova-dia-erro', 'nova-ate-erro', 'nova-erro'].map((id) => caixa(document.getElementById(id)).height),
+        // O campo seguinte ao Dia e Hora fica a uma folga (14 px) deles.
+        entreODiaEOVale: caixa(par.nextElementSibling!.nextElementSibling).top - caixa(par).bottom,
+        // A validade termina na última linha dela, e o botão abre o rodapé.
+        fimDaValidade: caixa(ate.parentElement).bottom - caixa(ate.previousElementSibling).bottom,
+        inicioDoRodape: caixa(document.querySelector('.reun-rodape')).top,
+        botao: caixa(form.nextElementSibling).top,
+      };
+    });
+  const vazia = await folgas();
+  expect(vazia.alturas).toEqual([0, 0, 0]);
+  expect(vazia.entreODiaEOVale).toBeCloseTo(14, 0);
+  expect(vazia.fimDaValidade).toBeCloseTo(0, 0);
+  expect(vazia.botao).toBeCloseTo(vazia.inicioDoRodape, 0);
+
+  // Um erro só enche a região dele, e as outras continuam vazias e montadas.
+  await campoDia(page).fill(diaNaPagina(noRelogioDaPagina(-1, 0, 0)));
+  await criar(page).click();
+  await expect(regiao('nova-dia-erro')).toHaveText('O dia da reunião já passou.');
+  await expect(regiao('nova-ate-erro')).toHaveText('');
+  await expect(regiao('nova-erro')).toHaveText('');
+  await expect(regioes(page)).toHaveCount(3);
+  await expect(campoDia(page)).toHaveAccessibleDescription('O dia da reunião já passou.');
+  await campoDia(page).fill(diaNaPagina(noRelogioDaPagina(0, 0, 0)));
+  await expect(regiao('nova-dia-erro')).toHaveText('');
+  await expect(campoDia(page)).not.toHaveAttribute('aria-invalid', 'true');
+  expect(await folgas()).toEqual(vazia);
+
+  await campoVale(page).selectOption('outra');
+  await campoAteDia(page).fill(diaNaPagina(noRelogioDaPagina(40, 0, 0)));
+  await criar(page).click();
+  await expect(regiao('nova-ate-erro')).toHaveText('O link pode valer até 31 dias depois da reunião.');
+  await expect(regiao('nova-dia-erro')).toHaveText('');
+  await expect(regiao('nova-erro')).toHaveText('');
+  await campoAteDia(page).fill(diaNaPagina(noRelogioDaPagina(1, 0, 0)));
+  await expect(regiao('nova-ate-erro')).toHaveText('');
+
+  await criar(page).click();
+  await expect(regiao('nova-erro')).toHaveText('Muitas tentativas. Espere um pouco para tentar de novo.');
+  await expect(regiao('nova-dia-erro')).toHaveText('');
+  await expect(regiao('nova-ate-erro')).toHaveText('');
+  await expect(regioes(page)).toHaveCount(3);
 });
 
 test('o semReunioes ao criar não diz que o servidor não respondeu', async ({ page }) => {

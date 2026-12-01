@@ -1,8 +1,8 @@
 // A Nova reunião (o quadro NovaReuniao, a tela 3), no lugar das abas: "REUNIÕES" em cima do título e o Voltar; o
 // Assunto (opcional, até 120 caracteres), o Dia e a Hora (abrindo no dia de hoje e na próxima meia hora), até quando o
 // link vale (o fim do dia da reunião, ou outro dia e hora) e o "Criar a reunião". Os erros vão num `alert`, junto do
-// campo deles, e o formulário fica como estava: os dois da conferência (o dia que passou, a validade além dos 31 dias),
-// os do servidor (as 100 reuniões, o 400 de um dos campos, o 429) e a falta de resposta. Enquanto o pedido está no ar,
+// campo deles (as três regiões ficam montadas e só trocam o texto), e o formulário fica como estava: os dois da
+// conferência (o dia que passou, a validade além dos 31 dias), os do servidor (as 100 reuniões, o 400 de um dos campos, o 429) e a falta de resposta. Enquanto o pedido está no ar,
 // o botão fica `aria-disabled` (um `disabled` com o foco o jogaria para o fundo da página) e ignora o clique: um
 // segundo clique (ou um Enter) não cria outra. Deu certo: a pessoa volta à aba, e o link já
 // foi copiado.
@@ -66,11 +66,12 @@ function falhaDoPedido(e: unknown): Falha {
   return { texto: SERVIDOR_NAO_RESPONDEU, campo: 'form' };
 }
 
-function Erro({ id, texto }: { id: string; texto: string }) {
+/** A região do erro fica montada e só troca o texto; vazia, não tem filhos e não abre espaço (o `:empty` do CSS). */
+function Erro({ id, texto }: { id: string; texto: string | null }) {
   return (
-    <p class="field-error" id={id} role="alert">
-      <IconAlert size="sm" />
-      <span>{texto}</span>
+    <p class="field-error reun-erro" id={id} role="alert">
+      {texto !== null && <IconAlert size="sm" />}
+      {texto !== null && <span>{texto}</span>}
     </p>
   );
 }
@@ -204,7 +205,7 @@ export function Nova({ cliente, onVoltar }: Props) {
             />
           </div>
         </div>
-        {erroDoDia && <Erro id="nova-dia-erro" texto={falha.texto} />}
+        <Erro id="nova-dia-erro" texto={erroDoDia ? falha.texto : null} />
 
         <div class="field">
           <label class="label" id="nova-vale-rotulo" for="nova-vale">
@@ -257,7 +258,7 @@ export function Nova({ cliente, onVoltar }: Props) {
               {frase}
             </p>
           )}
-          {erroDoAte && <Erro id="nova-ate-erro" texto={falha.texto} />}
+          <Erro id="nova-ate-erro" texto={erroDoAte ? falha.texto : null} />
         </div>
 
         <p class="reun-nota">
@@ -266,7 +267,7 @@ export function Nova({ cliente, onVoltar }: Props) {
         </p>
 
         <div class="reun-rodape">
-          {falha?.campo === 'form' && <Erro id="nova-erro" texto={falha.texto} />}
+          <Erro id="nova-erro" texto={falha?.campo === 'form' ? falha.texto : null} />
           <button
             type="submit"
             class="btn btn-cyan chat-confirmar"
