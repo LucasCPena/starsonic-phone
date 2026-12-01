@@ -322,6 +322,10 @@ void EngineHost::OnCameraProblem(CameraProblem problem) {
     if (EngineListener* listener = listener_.load()) listener->OnCameraProblem(problem);
 }
 
+void EngineHost::OnMicrophoneProblem() {
+    if (EngineListener* listener = listener_.load()) listener->OnMicrophoneProblem();
+}
+
 void EngineHost::OnRoom(const RoomInfo& room) {
     if (EngineListener* listener = listener_.load()) listener->OnRoom(room);
 }

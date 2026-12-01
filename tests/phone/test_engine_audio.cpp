@@ -250,7 +250,13 @@ public:
     }
 };
 
-void UseSystemSound(EngineConfig& config) { config.nullAudio = false; }
+void UseSystemSound(EngineConfig& config) {
+    config.nullAudio = false;
+    config.tryOtherMicrophones = true;   // o Windows liga; o motor sem a opcao segue o caminho de antes
+}
+
+// O som do sistema, sem a opcao de tentar os outros microfones (o Android).
+void UseSystemSoundOldPath(EngineConfig& config) { config.nullAudio = false; }
 
 // Três microfones (o primeiro não abre) e um alto-falante.
 std::vector<FakeDevice> Devices(int firstError = kInputInvalidParam, int secondError = 0, int speakerError = 0) {
@@ -494,8 +500,8 @@ TEST_CASE("a speaker that does not open says nothing about the microphone") {
 
     LetEventsArrive();
     CHECK(phone.listener.MicrophoneProblems() == 0);
-    CHECK(sound.Opened().empty());   // e nenhum outro microfone foi tentado
-    CHECK_FALSE(LogHasLine(phone.listener, {"Test Mic 2"}));
+    CHECK(sound.Opened().empty());
+    CHECK_FALSE(LogHasLine(phone.listener, {"Test Mic 2"}));   // nenhum outro microfone foi tentado (nem citado)
 }
 
 TEST_CASE("the default speaker stays the default playback device") {
@@ -510,4 +516,52 @@ TEST_CASE("the default speaker stays the default playback device") {
     phone.engine->RefreshAudioDevices();
     CHECK(ActiveCaptureDev() == PJMEDIA_AUD_DEFAULT_CAPTURE_DEV);
     CHECK(ActivePlaybackDev() == PJMEDIA_AUD_DEFAULT_PLAYBACK_DEV);
+}
+
+TEST_CASE("a PC with no microphone at all gets the notice, on dial and on answer") {
+    Phone phone(Transport::Udp, nullptr, UseSystemSound);
+    INFO(phone.listener.CallsText());
+    INFO(phone.listener.LogTail());
+    FakeSound sound({{"Test Speaker", false, 0}});
+
+    SUBCASE("dial") {
+        CHECK(phone.engine->MakeCall("2002") == -1);
+        CHECK(phone_test::WaitUntil([&] { return phone.listener.MicrophoneProblems() == 1; }, kWaitSeconds));
+        LetEventsArrive();
+        CHECK(phone.listener.MicrophoneProblems() == 1);
+        CHECK_FALSE(phone.engine->HasCall());
+        CHECK(LogHasLine(phone.listener, {"nenhum microfone abriu"}));
+    }
+    SUBCASE("answer") {
+        const int id = phone.Ring();
+        CHECK_FALSE(phone.engine->Answer(id));
+        CHECK(phone_test::WaitUntil([&] { return phone.listener.MicrophoneProblems() == 1; }, kWaitSeconds));
+        LetEventsArrive();
+        CHECK(phone.listener.MicrophoneProblems() == 1);
+        CHECK_FALSE(phone.registrar.LogHas("inv-out 2001 200"));   // nenhum 200 sem som
+    }
+}
+
+TEST_CASE("without tryOtherMicrophones the engine keeps the old path") {
+    Phone phone(Transport::Udp, nullptr, UseSystemSoundOldPath);
+    INFO(phone.listener.CallsText());
+    INFO(phone.listener.LogTail());
+    FakeSound sound(Devices());
+    const std::vector<AudioDevice> devices = phone.engine->AudioDevices();
+    REQUIRE(phone.engine->SetAudioDevices(IdOf(devices, "Test Mic 1"), IdOf(devices, "Test Speaker")));
+
+    SUBCASE("answer: the 200 goes out at once, with no sound probe, as before") {
+        const int id = phone.Ring();
+        CHECK(phone.engine->Answer(id));   // antes: o motor atendia sem abrir o som (que abre depois, na midia)
+        CHECK(phone.WaitState(id, CallState::Confirmed));
+        CHECK(phone.registrar.LogHas("inv-out 2001 200"));
+    }
+    SUBCASE("dial: the refused microphone fails the call and nothing else is tried") {
+        CHECK(phone.engine->MakeCall("2002") == -1);
+    }
+    LetEventsArrive();
+    CHECK(phone.listener.MicrophoneProblems() == 0);
+    CHECK(sound.Opened().empty());                                       // nenhum outro microfone abriu
+    CHECK_FALSE(LogHasLine(phone.listener, {"esta ligacao usa"}));       // nem houve troca
+    CHECK_FALSE(LogHasLine(phone.listener, {"microfone escolhido de volta"}));   // nem o temporizador da volta
 }

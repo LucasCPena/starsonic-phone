@@ -44,7 +44,7 @@ Para trás ficam duas outras ideias:
 
 ## Fora do escopo
 
-- O aviso no Android. O motor é o mesmo e a tentativa com os outros microfones vale lá também, mas a tela do Android não ganha o aviso agora.
+- O Android. O motor é o mesmo, mas lá ele segue o caminho de antes: não tenta os outros microfones e não avisa. Os erros do Oboe são genéricos e não dizem se falhou o microfone ou o alto-falante, e tentar o som antes do 200 mudaria o momento em que o áudio abre. O app do Windows liga a tentativa e o aviso com a opção `tryOtherMicrophones` do motor; o Android não a liga, e a tela dele não ganha o aviso.
 - Ler a privacidade do Windows para dizer se o microfone foi bloqueado. O texto é o mesmo nos dois casos.
 
 ## Como provar

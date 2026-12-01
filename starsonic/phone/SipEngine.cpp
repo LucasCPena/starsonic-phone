@@ -10,6 +10,7 @@
 #include <cctype>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -400,8 +401,8 @@ public:
             return -1;
         }
         // O som abre depois das recusas da tabela, como o makeCall o abriria, para o microfone que não abre dar o aviso
-        // (ou outro microfone).
-        return calls_.Make(*account_, CallUri(number), video, [this] { return OpenSoundForCall(); });
+        // (ou outro microfone); sem a opção tryOtherMicrophones, nada disso: o caminho de antes.
+        return calls_.Make(*account_, CallUri(number), video, SoundCheck());
     }
 
     bool Answer(int callId, bool video) {
@@ -410,7 +411,7 @@ public:
         if (video) return false;
 #endif
         // O som abre depois que a tabela confirma a ligação: uma que acabou não deixa o microfone aberto.
-        return RegisterThread() && calls_.Answer(callId, video, [this] { return OpenSoundForCall(); });
+        return RegisterThread() && calls_.Answer(callId, video, SoundCheck());
     }
 
     // A sala só existe com o vídeo: sem ele (o Android), nenhum convidado é chamado.
@@ -766,12 +767,18 @@ private:
         if (!done && endpoint_) endpoint_->ScheduleTimer(kAudioChoiceTimer, kAudioChoicePollMs);
     }
 
+    // A verificação do som que a tabela roda depois de confirmar a ligação (nenhuma sem a tryOtherMicrophones).
+    std::function<bool()> SoundCheck() {
+        if (!config_.tryOtherMicrophones) return nullptr;
+        return [this] { return OpenSoundForCall(); };
+    }
+
     // Com a apiMutex_, depois que a ligação foi confirmada (a que sai, depois das recusas da tabela; a atendida, com a
     // ligação na tabela). Abre o som como o makeCall o abriria; ver OpenWithFallback para o microfone que não abre. O
     // resultado é false só quando nenhum microfone abriu (a ligação não sai nem é atendida). Com o som já aberto
     // (outra ligação) e com nullAudio, nada a fazer.
     bool OpenSoundForCall() {
-        if (config_.nullAudio) return true;
+        if (config_.nullAudio || !config_.tryOtherMicrophones) return true;
         try {
             pj::AudDevManager& manager = endpoint_->audDevManager();
             RestoreAudioChoice();   // a ligação começa pela escolha da pessoa, se o som já fechou
@@ -788,16 +795,20 @@ private:
     // Com a apiMutex_. Abre o som com esses dispositivos. Se o microfone não abre (erro de captura), tenta cada outro
     // microfone da lista (AudioDevices), na ordem dela: o primeiro que abre fica só para esta ligação (a escolha da
     // pessoa volta quando o som fecha: RestoreAudioChoice). Se nenhum abre, a escolha volta na hora, sai o
-    // OnMicrophoneProblem e o resultado é false. Um erro do alto-falante, ou outro que não é do microfone, não é
-    // tratado aqui: true, e a ligação segue (e falha) como antes.
+    // OnMicrophoneProblem e o resultado é false (também sem nenhum microfone na lista). Um erro do alto-falante, ou outro
+    // que não é do microfone, não é tratado aqui: true, e a ligação segue (e falha) como antes.
     bool OpenWithFallback(int capture, int playback) {
         const pj_status_t status = OpenSound(capture, playback);
         if (status == PJ_SUCCESS) {
             fallbackActive_ = false;
             return true;
         }
-        if (!IsCaptureOpenError(status)) return true;
         const std::vector<AudioDevice> devices = ListAudioDevices();
+        // Um PC sem nenhum microfone: o PJSIP nem acha o padrão (um erro genérico, PJMEDIA_EAUD_NODEFDEV), que não é da
+        // faixa de entrada. Sem microfone na lista, a falha é do microfone.
+        const bool noMicrophone = std::none_of(devices.begin(), devices.end(),
+                                               [](const AudioDevice& device) { return device.capture && device.id >= 0; });
+        if (!IsCaptureOpenError(status) && !noMicrophone) return true;
         const std::string failedName = capture < 0 ? std::string("padrao do sistema") : NameOf(devices, capture);
         Log(2, "microfone '" + failedName + "' nao abriu (" + std::to_string(status) + ")");
         for (const AudioDevice& device : devices) {

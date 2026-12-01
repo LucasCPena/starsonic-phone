@@ -85,11 +85,13 @@ public:
     // abre (o log ganha "camera: falhou (<código>)"); Disconnected, a câmera em uso que some. Só no motor do PJSIP com
     // o vídeo; sem o vídeo e no do baresip, nunca chega. Vazio por padrão.
     virtual void OnCameraProblem(CameraProblem /*problem*/) {}
-    // Nenhum microfone abriu: uma vez por ligação que não saiu (MakeCall devolveu -1) ou não foi atendida (Answer
-    // devolveu false) por isso. Antes o motor tenta, na ordem de AudioDevices, cada outro microfone (o primeiro que
-    // abre fica só para aquela ligação, com uma linha no log); este aviso sai quando nenhum abriu. Um erro do
-    // alto-falante não é um problema do microfone: nenhum aviso, como antes. Só no motor do PJSIP (o Windows e o
-    // Android); no do baresip, nunca chega. Vazio por padrão.
+    // Nenhum microfone abriu (ou o PC não tem nenhum): sai numa ligação que não saiu (MakeCall devolveu -1), a cada
+    // tentativa de atender que falhou (Answer devolveu false; a ligação segue tocando, e atender de novo tenta de novo)
+    // e numa escolha de outro microfone no meio da ligação (SetAudioDevices) em que nenhum abriu. Antes o motor tenta,
+    // na ordem de AudioDevices, cada outro microfone (o primeiro que abre fica só para aquela ligação, com uma linha
+    // no log). Um erro do alto-falante não é um problema do microfone: nenhum aviso, como antes. Só com
+    // EngineConfig::tryOtherMicrophones (o Windows liga; o Android não: lá o motor segue o caminho de antes, sem
+    // tentativa e sem aviso); no motor do baresip, nunca chega. Vazio por padrão.
     virtual void OnMicrophoneProblem() {}
     // A sala (RoomAdd) mudou: um evento a cada mudança de um campo do RoomInfo, com a sala inteira de agora. O que
     // traz um convidado novo (também o do nascimento da sala) chega antes do primeiro OnCallState da ligação dele; os
@@ -115,6 +117,7 @@ struct EngineConfig {
     std::string userAgent;
     Profile profile;
     bool nullAudio = false;   // sem dispositivo de som (testes)
+    bool tryOtherMicrophones = false;   // o microfone que não abre: tenta os outros e avisa (OnMicrophoneProblem)
     int logLevel = 4;
     bool h264Available = false;   // o h264Available das escolhas de vídeo de fábrica que o Create aplica
     bool nullVideo = false;       // sem câmera (testes): o motor não usa as câmeras da PJSIP, como num PC sem câmera

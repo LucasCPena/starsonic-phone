@@ -373,7 +373,7 @@ TEST_CASE("the iPhone mode ignores the microphone problem") {
     h.app->OnMicrophoneProblem();
     h.Run();
     CHECK(h.Toasts().empty());
-    CHECK_FALSE(AnyLogHas(h, "nenhum microfone"));
+    CHECK_FALSE(AnyLogHas(h, "som: nenhum microfone abriu"));
 }
 
 TEST_CASE("an OpenFailed without the cameraBlocked hook counts as not blocked") {

@@ -492,7 +492,9 @@ test('the microphone notice stays 5 seconds, not 2', async ({ page }) => {
   await page.goto('/index.html?fake=video');
   await page.clock.runFor(1_000);
   await expect(page.locator('body[data-pronto]')).toHaveCount(1);
-  const texto = 'Não deu para usar o microfone. Confira se ele está conectado e tente de novo. Se continuar, chame o suporte.';
+  const texto =
+    'Não deu para usar o microfone. Confira se ele está conectado e tente de novo. ' +
+    'Se continuar, chame o suporte.';
   const aviso = page.locator('.toast').getByText(texto, { exact: true });
   await empurrar(page, { v: 1, type: 'toast', texto });
   await page.clock.runFor(10);
