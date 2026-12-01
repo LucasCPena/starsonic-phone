@@ -7,6 +7,7 @@ import (
 
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/apitest"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/expediente"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/localizacao"
 )
 
@@ -208,4 +209,23 @@ func TestServico_ForaDoExpedienteApagaOQueChegouDepois(t *testing.T) {
 	}
 	s.Varrer(ctx, seg(18, 0, 35))
 	apitest.SemEvento(t, c, 100*time.Millisecond)
+}
+
+func TestDentro(t *testing.T) {
+	padrao := expediente.Padrao()
+	ligada := banco.Empresa{Localizacao: true, Expediente: &padrao}
+	if d, m := localizacao.Dentro(ligada, seg(10, 0, 0)); !d || !m.Equal(seg(18, 0, 0)) {
+		t.Fatalf("ligada, seg 10:00: %v %v", d, m)
+	}
+	if d, m := localizacao.Dentro(ligada, seg(19, 0, 0)); d || m.IsZero() {
+		t.Fatalf("ligada, seg 19:00: %v %v", d, m)
+	}
+	for nome, e := range map[string]banco.Empresa{
+		"desligada":      {Localizacao: false, Expediente: &padrao},
+		"sem expediente": {Localizacao: true},
+	} {
+		if d, m := localizacao.Dentro(e, seg(10, 0, 0)); d || !m.IsZero() {
+			t.Fatalf("%s: %v %v; queria false e zero", nome, d, m)
+		}
+	}
 }

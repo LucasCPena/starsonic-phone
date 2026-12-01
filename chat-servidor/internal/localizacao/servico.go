@@ -46,6 +46,15 @@ type Motorista struct {
 	Pausa          *PausaJSON   `json:"pausa"`
 }
 
+// Dentro diz se agora cai dentro do expediente da empresa e quando isso muda (zero: nunca muda). Uma empresa com a
+// localização desligada, ou sem expediente gravado, está sempre fora e não muda.
+func Dentro(e banco.Empresa, agora time.Time) (dentro bool, muda time.Time) {
+	if !e.Localizacao || e.Expediente == nil {
+		return false, time.Time{}
+	}
+	return e.Expediente.Agora(agora)
+}
+
 // Servico é o que a API e a página de administração dividem: a memória das posições e os avisos aos mapas.
 type Servico struct {
 	b   *banco.Banco
@@ -97,10 +106,7 @@ func (s *Servico) Motoristas(ctx context.Context, empresaID int64, agora time.Ti
 	if err != nil {
 		return nil, err
 	}
-	dentro := emp.Localizacao && emp.Expediente != nil
-	if dentro {
-		dentro, _ = emp.Expediente.Agora(agora)
-	}
+	dentro, _ := Dentro(emp, agora)
 	dados := s.mem.DaEmpresa(empresaID)
 	saida := make([]Motorista, 0, len(lista))
 	for _, m := range lista {
@@ -167,10 +173,7 @@ func (s *Servico) Varrer(ctx context.Context, agora time.Time) {
 	ligadas := make(map[int64]bool, len(empresas))
 	for _, e := range empresas {
 		ligadas[e.ID] = true
-		dentro := false
-		if e.Expediente != nil {
-			dentro, _ = e.Expediente.Agora(agora)
-		}
+		dentro, _ := Dentro(e, agora)
 		s.mu.Lock()
 		antes, vista := s.dentro[e.ID]
 		s.dentro[e.ID] = dentro

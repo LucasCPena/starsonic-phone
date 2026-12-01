@@ -6,13 +6,19 @@ import (
 	"errors"
 )
 
+// Os tipos de aparelho: o PC do chat e o celular do motorista.
+const (
+	TipoComputador = "computador"
+	TipoCelular    = "celular"
+)
+
 // Computador é um computador ligado a uma empresa. PessoaID 0 quer dizer "sem pessoa".
 type Computador struct {
 	ID         int64
 	EmpresaID  int64
 	Nome       string
 	PessoaID   int64
-	Tipo       string // "computador" ou "celular"
+	Tipo       string // TipoComputador ou TipoCelular
 	MostraMapa bool   // o computador mostra o mapa dos motoristas (MarcarMapa)
 }
 

@@ -72,11 +72,13 @@ type servidor struct {
 	passes         *passes
 	passesDoMinuto *limites.Janela
 
-	mensagensLimite *limites.Janela // as mensagens novas, por computador
-	arquivosLimite  *limites.Janela // os bytes de arquivos enviados, por computador
-	geralLimite     *limites.Janela // todo pedido com chave, por computador (R43)
-	pessoasEuLimite *limites.Janela // o POST /pessoas/eu, por computador, além do geral (R43)
-	ramalLimite     *limites.Janela // o PUT /computadores/eu/ramal, por computador, além do geral
+	mensagensLimite *limites.Janela      // as mensagens novas, por computador
+	arquivosLimite  *limites.Janela      // os bytes de arquivos enviados, por computador
+	geralLimite     *limites.Janela      // todo pedido com chave, por computador (R43)
+	pessoasEuLimite *limites.Janela      // o POST /pessoas/eu, por computador, além do geral (R43)
+	ramalLimite     *limites.Janela      // o PUT /computadores/eu/ramal, por computador, além do geral
+	posicaoLimite   *limites.Janela      // o PUT /localizacao/posicao, por computador, além do geral
+	localizacao     *localizacao.Servico // nil: as rotas da localização não existem
 	// travasConversa segura uma conversa (pelo id, em 64 faixas) enquanto uma mensagem é
 	// gravada e o evento sai: assim os eventos saem na ordem dos ids.
 	travasConversa [64]sync.Mutex
@@ -124,6 +126,8 @@ func Novo(d Deps) http.Handler {
 		geralLimite:     limites.Nova(maxPedidos, periodoPedidos, d.Banco.Relogio()),
 		pessoasEuLimite: limites.Nova(maxPessoasEu, periodoPedidos, d.Banco.Relogio()),
 		ramalLimite:     limites.Nova(maxRamal, periodoPedidos, d.Banco.Relogio()),
+		posicaoLimite:   limites.Nova(maxPosicao, periodoPedidos, d.Banco.Relogio()),
+		localizacao:     d.Localizacao,
 	}
 	if s.canais == nil {
 		s.canais = NovosCanais()
@@ -165,6 +169,11 @@ func Novo(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/v1/arquivos/{id}/miniatura", s.autenticar(precisaPessoa(s.baixarMiniatura)))
 	mux.HandleFunc("POST /api/v1/eventos/bilhete", s.autenticar(s.novoBilhete))
 	mux.HandleFunc("GET /api/v1/eventos", s.eventos) // sem a chave: vale o bilhete
+	if s.localizacao != nil {
+		mux.HandleFunc("GET /api/v1/localizacao", s.autenticar(s.lerLocalizacao))
+		mux.HandleFunc("PUT /api/v1/localizacao/posicao",
+			s.proteger(precisaPessoa(s.mandarPosicao), s.banco.ComputadorPorChave, s.posicaoLimite))
+	}
 	if s.gerente != nil {
 		s.rotasDasReunioes(mux)
 		s.rotasDaPagina(mux)
