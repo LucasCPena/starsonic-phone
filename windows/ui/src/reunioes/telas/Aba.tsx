@@ -8,8 +8,9 @@
 // campo do link de uma reunião (de qualquer pessoa): com um texto, o "Entrar" (o botão principal; o Enter é ele) e o
 // "Abrir no navegador" (3b: o Entrar abre a reunião dentro do app); o que
 // o `codigoDoTexto` não aceita diz "Este não é um link de reunião do Starsonic." sem pedido nenhum; os erros ficam
-// num `alert` embaixo do campo, e o da outra empresa traz o "Abrir no navegador" sem o passe. Deu certo: o campo
-// esvazia. O "Abrir no navegador" do menu da linha manda o erro dele ao aviso curto do app.
+// num `alert` embaixo do campo (sempre montado, só troca o texto), e o da outra empresa traz o "Abrir no navegador"
+// sem o passe. Deu certo: o campo esvazia, e o foco volta a ele (também depois do clique do convidado). O "Abrir no
+// navegador" do menu da linha manda o erro dele ao aviso curto do app.
 // (3b) O "Entrar" da linha abre a reunião dentro do app: é o botão principal, antes do "Copiar link"; no tamanho
 // Mínimo, é o primeiro item do menu. Ocupado (o passe vindo), fica `aria-disabled` e ignora o clique: um `disabled` com
 // o foco o jogaria para o fundo. O erro do passe fica na linha, num `alert` sempre montado; o da reunião de outra
@@ -318,6 +319,7 @@ function CampoDoLink({ base, onAbrirDoCampo, onAbrirComoConvidado, onEntrar, lin
   /** O código da reunião de outra empresa: o botão do erro a abre como convidado. */
   const [convidado, setConvidado] = useState<string | null>(null);
   const viva = useRef(true);
+  const campo = useRef<HTMLInputElement>(null);
   useLayoutEffect(
     () => () => {
       viva.current = false;
@@ -348,6 +350,8 @@ function CampoDoLink({ base, onAbrirDoCampo, onAbrirComoConvidado, onEntrar, lin
     setOcupado(false);
     if (r.ok) {
       setTexto('');
+      // O "Abrir no navegador" que deu certo sai com o texto, e o foco ia junto: ele volta ao campo.
+      if (como === 'navegador') campo.current?.focus();
     } else {
       setErro(r.erro);
       setConvidado(r.outraEmpresa ? codigo : null);
@@ -369,6 +373,8 @@ function CampoDoLink({ base, onAbrirDoCampo, onAbrirComoConvidado, onEntrar, lin
     setTexto('');
     setErro(null);
     setConvidado(null);
+    // O botão do convidado sai com o clique, e o foco ia junto: ele volta ao campo.
+    campo.current?.focus();
   };
 
   return (
@@ -386,6 +392,7 @@ function CampoDoLink({ base, onAbrirDoCampo, onAbrirComoConvidado, onEntrar, lin
         <label class="reun-link-campo">
           <IconLink size="sm" />
           <input
+            ref={campo}
             type="text"
             class="reun-link-input"
             aria-label={ENTRAR_COM_O_LINK}
@@ -412,11 +419,9 @@ function CampoDoLink({ base, onAbrirDoCampo, onAbrirComoConvidado, onEntrar, lin
           </button>
         )}
       </div>
-      {erro !== null && (
-        <p class="reun-link-erro" role="alert">
-          {erro}
-        </p>
-      )}
+      <p class="reun-link-erro" role="alert">
+        {erro}
+      </p>
       {convidado !== null && (
         <button type="button" class="btn btn-cyan reun-link-abrir" onClick={comoConvidado}>
           {ABRIR_NO_NAVEGADOR}

@@ -1,11 +1,10 @@
 // O cancelar de uma reunião (o quadro Cancelar, a tela 5): "Cancelar a reunião?", o assunto e a hora, o que acontece
 // com o link e com quem está nela, o "Voltar" e o "Cancelar a reunião". Um <dialog> modal (o showModal, como o
 // EncerrarSala), com o foco no Voltar. O Voltar e o Esc fecham com o close() antes de avisar, e quem mostra a pergunta
-// devolve o foco ao botão do menu. A falha fica num `alert` dentro do diálogo, que continua aberto; com o pedido no ar,
-// o "Cancelar a reunião" fica desligado. Se a reunião sai da tela com a pergunta aberta (o cancelar deu certo, e a
-// lista foi relida), o foco vai para o "Nova reunião", esteja ele dentro do diálogo ou solto no `body`: o botão que
-// estava com o foco fica desligado com o pedido no ar (o `disabled`, que o teste da pergunta confere), e o Chromium
-// tira o foco de um botão desligado.
+// devolve o foco ao botão do menu. A falha fica num `alert` dentro do diálogo, sempre montado (só troca o texto), e o
+// diálogo continua aberto; com o pedido no ar, o "Cancelar a reunião" fica `aria-disabled` e ignora o clique (um
+// `disabled` com o foco o jogaria para o fundo da página). Se a reunião sai da tela com a pergunta aberta (o cancelar
+// deu certo, e a lista foi relida), o foco vai para o "Nova reunião", esteja ele dentro do diálogo ou solto no `body`.
 import type { VNode } from 'preact';
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import { quando, textoDoCancelar } from '../formato';
@@ -82,16 +81,21 @@ export function Cancelar({ reuniao, agora, ocupado, falhou, onVoltar, onCancelar
       <h2 id="cancelar-titulo">{CANCELAR_A_REUNIAO_PERGUNTA}</h2>
       <p class="reun-cancelar-quem">{quemEQuando(reuniao, agora)}</p>
       <p id="cancelar-texto">{textoDoCancelar(reuniao)}</p>
-      {falhou && (
-        <p class="reun-cancelar-erro" role="alert">
-          {SERVIDOR_NAO_RESPONDEU}
-        </p>
-      )}
+      <p class="reun-cancelar-erro" role="alert">
+        {falhou ? SERVIDOR_NAO_RESPONDEU : ''}
+      </p>
       <div class="reun-cancelar-botoes">
         <button type="button" class="reun-cancelar-voltar" autofocus onClick={voltar}>
           {VOLTAR}
         </button>
-        <button type="button" class="reun-cancelar-ok" disabled={ocupado} onClick={onCancelar}>
+        <button
+          type="button"
+          class="reun-cancelar-ok"
+          aria-disabled={ocupado ? 'true' : undefined}
+          onClick={() => {
+            if (!ocupado) onCancelar();
+          }}
+        >
           {CANCELAR_A_REUNIAO}
         </button>
       </div>

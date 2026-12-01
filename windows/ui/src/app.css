@@ -1203,7 +1203,7 @@ html.aviso-doc, .aviso-doc body { width: 100%; height: 100%; margin: 0; overflow
 .chat-pessoa-sub { font-size: 12px; line-height: 1.3; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* O botão de baixo (o Criar grupo e o Pôr pessoas), desligado sem o que ele precisa. */
 .chat-confirmar { flex: none; width: 100%; height: 48px; font-size: 15px; font-weight: 800; }
-.chat-confirmar:disabled { opacity: 0.45; }
+.chat-confirmar:disabled, .chat-confirmar[aria-disabled="true"] { opacity: 0.45; }
 
 /* A nova conversa: a busca, o Novo grupo, os colegas (a lista rola por dentro) e a nota embaixo. */
 .chat-nova { gap: 10px; padding: 16px 16px 0; }
@@ -1783,6 +1783,7 @@ html.aviso-doc, .aviso-doc body { width: 100%; height: 100%; margin: 0; overflow
   overflow-wrap: anywhere; }
 .reun-cancelar .reun-cancelar-quem { line-height: 1.4; font-weight: 700; color: var(--text-strong); }
 .reun-cancelar .reun-cancelar-erro { font-weight: 600; color: #b02a2a; }
+.reun-cancelar .reun-cancelar-erro:empty { margin: 0; }
 @media (prefers-color-scheme: dark) { .reun-cancelar .reun-cancelar-erro { color: #ff8f8f; } }
 .reun-cancelar-botoes { display: flex; gap: 10px; margin-top: 8px; }
 .reun-cancelar-botoes button { flex: 1; min-width: 0; height: 46px; border-radius: 999px;
@@ -1791,7 +1792,7 @@ html.aviso-doc, .aviso-doc body { width: 100%; height: 100%; margin: 0; overflow
 .reun-cancelar-voltar:hover { border-color: var(--cyan); }
 .reun-cancelar-ok { background: #c23b3b; color: #ffffff; border: 0; }
 .reun-cancelar-ok:hover { background: #ad3333; }
-.reun-cancelar-ok:disabled { background: #ad3333; opacity: 0.7; }
+.reun-cancelar-ok:disabled, .reun-cancelar-ok[aria-disabled="true"] { background: #ad3333; opacity: 0.7; }
 
 .reun-form { gap: 14px; padding: 16px; }
 .reun-form > * { flex: none; }
@@ -1830,6 +1831,8 @@ html.aviso-doc, .aviso-doc body { width: 100%; height: 100%; margin: 0; overflow
 .reun-link-abrir[aria-disabled="true"] { background: var(--cyan-d); box-shadow: none; }
 .reun-link-navegador[aria-disabled="true"] { opacity: 0.55; }
 .reun-link-erro { margin: 0; font-size: 13px; line-height: 1.45; font-weight: 600; color: #b02a2a; }
+/* Sempre montado: sem texto, não abre espaço (a folga de uma linha do formulário sai com a margem). */
+.reun-link > .reun-link-erro:empty { margin-top: -8px; }
 @media (prefers-color-scheme: dark) { .reun-link-erro { color: #ff8f8f; } }
 
 /* A reunião dentro da janela do app (reunioes/telas/Reuniao.tsx): por cima da tela de agora, inerte embaixo. */

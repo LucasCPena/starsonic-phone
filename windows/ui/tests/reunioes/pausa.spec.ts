@@ -5,7 +5,7 @@
 // o fimDaLigacao espera a resposta dela e dá tempo de o app tratá-la antes de o relógio andar. Antes dos outros runFor,
 // um pedido de verdade ao servidor da página dá tempo de o app tratar o que ainda estava no ar.
 import { expect, test, type Page, type Response } from '@playwright/test';
-import { comandos, mudarEstado, semViolacoesSerias } from '../helpers';
+import { comandos, esperarComando, mudarEstado, semViolacoesSerias } from '../helpers';
 import { empresaComReunioes } from '../chat/servidor';
 import { esperarOsEventos, pararORelogio } from '../chat/abrir';
 import { haPausa, novaVez } from '../../src/reunioes/pausa';
@@ -141,7 +141,7 @@ async function respondendoAPausa(page: Page, inicial: Resposta) {
  */
 async function abrir(
   page: Page,
-  o: { cenario?: 'chat-duas-contas'; valeAte?: number; pausa?: Resposta; colega?: boolean } = {},
+  o: { cenario?: 'chat-duas-contas'; valeAte?: number | (() => number); pausa?: Resposta; colega?: boolean } = {},
 ) {
   const quem = o.cenario ? [RECEPCAO, CAIXA] : o.colega ? [RECEPCAO, ANA] : [RECEPCAO];
   const { pessoas } = await empresaComReunioes(EMPRESA, quem);
@@ -150,13 +150,14 @@ async function abrir(
   const leituras = await numerarAsLeituras(page, 150);
   const eventos = await comEventos(page);
   if (o.valeAte !== undefined) {
+    // Uma função diz o valeAte na hora do passe (o relógio da página anda em tempo real até parar).
     const valeAte = o.valeAte;
     await page.route(
       (url) => url.pathname.endsWith('/passe'),
       async (rota) => {
         const r = await rota.fetch();
         const json = await r.json();
-        json.reuniao.valeAte = valeAte;
+        json.reuniao.valeAte = typeof valeAte === 'function' ? valeAte() : valeAte;
         await rota.fulfill({ response: r, json });
       },
     );
@@ -503,6 +504,117 @@ test('o 404 do falso do fim tira a reunião da lista: a pausa seguinte não a te
   await page.clock.runFor(10_000);
   await dandoTempo(page);
   expect(pausas.corpos).toHaveLength(2);
+});
+
+test('o 404 da pausa tira a reunião da lista: a rodada seguinte não a tenta', async ({ page }) => {
+  const { pausas } = await abrir(page, { pausa: { status: 404, json: { erro: 'naoEncontrado' } } });
+  await chegaALigacao(page, ligacao());
+  await expect.poll(() => pausas.corpos.length).toBe(1);
+  await dandoTempo(page);
+  pausas.responder(OK);
+  await page.clock.runFor(10_000);
+  await dandoTempo(page);
+  expect(pausas.corpos).toHaveLength(1);
+  // O fim da ligação também não manda o falso a uma reunião que o servidor não conhece.
+  await fimDaLigacao(page);
+  await dandoTempo(page);
+  expect(pausas.corpos).toHaveLength(1);
+});
+
+test('a fila da pausa não guarda dois pedidos iguais', async ({ page }) => {
+  const { codigo, pausas } = await abrir(page);
+  pausas.prender();
+  await chegaALigacao(page, ligacao());
+  await expect.poll(() => pausas.corpos.length).toBe(1);
+  const vez = pausas.corpos[0].vez;
+  // O pedido segue pendurado durante três rodadas de 10 s: só um verdadeiro novo espera na fila dele.
+  for (let rodada = 0; rodada < 3; rodada++) {
+    await dandoTempo(page);
+    await page.clock.runFor(10_000);
+  }
+  await dandoTempo(page);
+  pausas.liberar();
+  await expect.poll(() => pausas.corpos.length).toBe(3);
+  await dandoTempo(page);
+  expect(pausas.corpos).toEqual([1, 2, 3].map(() => ({ codigo, pausada: true, vez })));
+});
+
+test('a dúvida que começa no 409 da pausa acaba no 204 da rodada seguinte', async ({ page }) => {
+  const { codigo, eventos, pausas } = await abrir(page, { pausa: FORA });
+  await eventos.mandar(naReuniao(codigo));
+  await eventos.derrubar({ desligando: true });
+  await dandoTempo(page);
+  await chegaALigacao(page, ligacao());
+  await expect(frase(page)).toBeVisible();
+  await expect.poll(() => pausas.corpos.length).toBe(1);
+  await dandoTempo(page);
+  pausas.responder(OK);
+  await page.clock.runFor(10_000);
+  await expect.poll(() => pausas.corpos.length).toBe(2);
+  await expect(frase(page)).toHaveCount(0);
+});
+
+test('o falso do fim vai à reunião cujo link venceu durante a ligação', async ({ page }) => {
+  const { pausas } = await abrir(page, { valeAte: () => Date.now() + 20_000 });
+  await chegaALigacao(page, ligacao());
+  await expect.poll(() => pausas.corpos.length).toBe(1);
+  const vez = pausas.corpos[0].vez;
+  const valeAte = Date.now() + 20_000;
+  // A ligação dura até depois do vencimento: as rodadas deixam de tentar a reunião.
+  while ((await page.evaluate(() => Date.now())) < valeAte + 11_000) {
+    await dandoTempo(page);
+    await page.clock.runFor(10_000);
+  }
+  await dandoTempo(page);
+  const antes = pausas.corpos.length;
+  await page.clock.runFor(10_000);
+  await dandoTempo(page);
+  expect(pausas.corpos).toHaveLength(antes);
+  // O falso vai assim mesmo, com o vez da pausa: a página que recebeu a pausa só a desfaz com ele.
+  await fimDaLigacao(page);
+  await expect.poll(() => pausas.corpos.length).toBe(antes + 1);
+  expect(pausas.corpos.at(-1)).toMatchObject({ pausada: false, vez });
+});
+
+test('o 409 foraDaReuniao do falso tira o computador da reunião, e o 204 não muda nada', async ({ page }) => {
+  const { codigo, eventos, pausas } = await abrir(page);
+  const maria = { id: '0123456789abcdef', nome: 'Maria Lima' };
+  await eventos.mandar({ ...naReuniao(codigo), pedidos: [maria] });
+  await esperarComando(page, {
+    cmd: 'reuniaoPedido',
+    pedido: { id: maria.id, nome: maria.nome, assunto: 'Planejamento de dezembro' },
+    escondida: true,
+  });
+  await chegaALigacao(page, ligacao());
+  await expect.poll(() => pausas.corpos.length).toBe(1);
+  await dandoTempo(page);
+  // O 204 do falso: o computador continua na reunião, e o pedido continua no aviso.
+  await fimDaLigacao(page);
+  await expect.poll(() => pausas.corpos.length).toBe(2);
+  await dandoTempo(page);
+  expect((await comandos(page)).filter((c) => c.cmd === 'reuniaoPedido')).toHaveLength(1);
+  // O 409 do falso: o computador já não está na reunião, e o pedido sai do aviso.
+  await chegaALigacao(page, ligacao());
+  await expect.poll(() => pausas.corpos.length).toBe(3);
+  await dandoTempo(page);
+  pausas.responder(FORA);
+  await fimDaLigacao(page);
+  await expect.poll(() => pausas.corpos.length).toBe(4);
+  await esperarComando(page, { cmd: 'reuniaoPedido' });
+});
+
+test('a região vazia da frase não abre espaço', async ({ page }) => {
+  const { pausas } = await abrir(page);
+  await chegaALigacao(page, ligacao());
+  await expect.poll(() => pausas.corpos.length).toBe(1);
+  await dandoTempo(page);
+  const regiao = page.getByRole('status').and(page.locator('.call-ouvindo'));
+  await expect(regiao).toHaveCount(1);
+  await expect(regiao).toHaveText('');
+  const caixa = (await regiao.boundingBox())!;
+  expect(caixa.width).toBeLessThanOrEqual(1);
+  expect(caixa.height).toBeLessThanOrEqual(1);
+  await expect(regiao).toHaveCSS('position', 'absolute');
 });
 
 test('a ligação em espera pelo Voltar não pausa a reunião do navegador', async ({ page }) => {

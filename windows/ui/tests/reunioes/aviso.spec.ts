@@ -89,6 +89,31 @@ test('o clique fora dos botões manda o reuniaoMostrar, e nenhuma resposta', asy
   expect(await vezes(page, { cmd: 'reuniaoMostrar' })).toBe(3);
 });
 
+test('a ponte falsa conta o nome e o assunto do pedido em pontos de código, como o núcleo', async ({ page }) => {
+  await abrirAviso(page);
+  const mandar = (nome: string, assunto: string | null) =>
+    page.evaluate(
+      ([id, nome, assunto]) =>
+        (window as unknown as { __fake: { mandar(c: Record<string, unknown>): void } }).__fake.mandar({
+          cmd: 'reuniaoPedido',
+          pedido: { id, nome, assunto },
+          escondida: true,
+        }),
+      [ID, nome, assunto] as const,
+    );
+  // 120 pontos de código que ocupam 240 unidades de UTF-16: o núcleo aceita.
+  await mandar('😀'.repeat(120), '😀'.repeat(120));
+  await expect.poll(async () => (await estado(page)).reuniao?.pedido.nome).toBe('😀'.repeat(120));
+  expect((await estado(page)).reuniao?.pedido.assunto).toBe('😀'.repeat(120));
+  // Com 121, ele recusa, e o pedido de antes fica.
+  await mandar('😀'.repeat(121), null);
+  await mandar('Maria Lima', '😀'.repeat(121));
+  await page.evaluate(() => 0);
+  const r = (await estado(page)).reuniao;
+  expect(r?.pedido.nome).toBe('😀'.repeat(120));
+  expect(r?.pedido.assunto).toBe('😀'.repeat(120));
+});
+
 test('a ligação tocando toma o aviso, e o pedido volta quando ela para', async ({ page }) => {
   await abrirAviso(page, 'aviso');
   await mudarEstado(page, comAssunto('Planejamento de dezembro'));

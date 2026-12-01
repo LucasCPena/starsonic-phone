@@ -4,7 +4,7 @@
 // código de cada vez; a acessibilidade nos dois temas. O passe é de verdade: a página da reunião o aceita.
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { capturar, comandos, esperarComando, semViolacoesSerias, type Comando } from '../helpers';
-import { baseDoChat, empresaComReunioes, type ApiDeTeste } from '../chat/servidor';
+import { baseDoChat, empresaComReunioes, liberarReunioes, type ApiDeTeste } from '../chat/servidor';
 import { abrirNasReunioes, meioDiaDeHoje, noRelogioDaPagina } from './abrir';
 
 // O CSP da página só deixa falar com o endereço do chat de verdade; o servidor de teste fica no 127.0.0.1:4180.
@@ -129,7 +129,7 @@ test('o campo aceita o link inteiro e só o código', async ({ page }) => {
   }
   // Cada abrir pediu um passe novo.
   expect(comandosDoNavegador[0].passe).not.toBe(comandosDoNavegador[1].passe);
-  await expect(alerta(page)).toHaveCount(0);
+  await expect(alerta(page)).toHaveText('');
   // O Enter no campo é o "Entrar" (plano 3b), e não mais o "Abrir no navegador": a reunião abre dentro do app.
   await campo(page).fill(criada.codigo);
   await campo(page).press('Enter');
@@ -155,7 +155,7 @@ test('um texto que não é um link diz Este não é um link de reunião do Stars
   await expect(alerta(page)).toHaveText(NAO_E_LINK);
   // Mexer no texto tira o erro.
   await campo(page).fill('qualquer coisa 2');
-  await expect(alerta(page)).toHaveCount(0);
+  await expect(alerta(page)).toHaveText('');
   await page.evaluate(() => 0);
   expect(pedidos).toBe(0);
   expect(await doNavegador(page)).toEqual([]);
@@ -184,7 +184,7 @@ test('a reunião de outra empresa oferece o navegador sem o passe', async ({ pag
   await expect.poll(async () => (await doNavegador(page)).length).toBe(1);
   expect(await doNavegador(page)).toEqual([{ v: 1, cmd: 'reuniaoNavegador', codigo: delaCriada.codigo }]);
   await expect(campo(page)).toHaveValue('');
-  await expect(alerta(page)).toHaveCount(0);
+  await expect(alerta(page)).toHaveText('');
   expect(pedidos).toBe(1);
   // O Enter no campo faz o que o botão à vista faz: com o erro da outra empresa, abre como convidado, sem outro passe.
   await campo(page).fill(delaCriada.codigo);
@@ -236,6 +236,62 @@ test('o servidor antigo diz que precisa ser atualizado', async ({ page }) => {
   expect(await doNavegador(page)).toEqual([]);
 });
 
+test('o semReunioes do abrir esconde a aba, sem dizer mais nada', async ({ page }) => {
+  const { empresaId, pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
+  await marcarHoje(pessoas[0].api);
+  await abrir(page, pessoas[0]);
+  await expect(page.getByRole('article')).toHaveCount(1);
+  // O servidor deixa de ter as reuniões: o passe diz o semReunioes (o page.route o dá, sem gastar o limite do
+  // endereço), e a leitura que o app faz em seguida diz o mesmo.
+  await liberarReunioes(empresaId, false);
+  await page.route(ePasse, (rota) => rota.fulfill({ status: 403, json: { erro: 'semReunioes' } }));
+  await botaoMais(page).click();
+  await itemDoMenu(page).click();
+  await expect(page.locator('nav.nav button.tab')).toHaveText(['Teclado', 'Atalhos', 'Recentes', 'Contatos', 'Chat']);
+  await expect(page.locator('.toast-box')).toHaveCount(0);
+  expect(await doNavegador(page)).toEqual([]);
+});
+
+test('a releitura que falha depois de um 404 diz que o servidor não respondeu', async ({ page }) => {
+  const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
+  await marcarHoje(pessoas[0].api);
+  await abrir(page, pessoas[0]);
+  await expect(page.getByRole('article')).toHaveCount(1);
+  await botaoMais(page).click();
+  // Um 404 numa reunião da lista, e a leitura que o app faz para conferir não tem resposta (a aba diz a falta de
+  // conexão, e o campo sai com ela: quem diz o erro é o aviso curto do menu).
+  await page.route(ePasse, (rota) => rota.fulfill({ status: 404, json: { erro: 'naoEncontrado' } }));
+  await page.route(
+    (url) => url.pathname === LISTA,
+    (rota) => (rota.request().method() === 'GET' ? rota.abort() : rota.fallback()),
+  );
+  await itemDoMenu(page).click();
+  await expect(page.locator('.toast-box')).toHaveText(NAO_RESPONDEU);
+  expect(await doNavegador(page)).toEqual([]);
+});
+
+test('depois de abrir no navegador pelo campo, o foco volta ao campo', async ({ page }) => {
+  const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
+  const outra = await empresaComReunioes('Outra Empresa Ltda', [{ ramal: '3001', nome: 'Carla' }]);
+  const criada = await marcarHoje(pessoas[0].api);
+  const delaCriada = await marcarHoje(outra.pessoas[0].api);
+  await abrir(page, pessoas[0]);
+  await campo(page).fill(criada.codigo);
+  await abrirNoNavegador(page).click();
+  await expect.poll(async () => (await doNavegador(page)).length).toBe(1);
+  await expect(campo(page)).toHaveValue('');
+  await expect(campo(page)).toBeFocused();
+  // O clique de convidado (a reunião de outra empresa, o 403 que o page.route dá): o botão sai, e o foco volta.
+  await page.route(ePasse, (rota) => rota.fulfill({ status: 403, json: { erro: 'outraEmpresa' } }));
+  await campo(page).fill(delaCriada.codigo);
+  await abrirNoNavegador(page).click();
+  await expect(alerta(page)).toHaveText(OUTRA_EMPRESA);
+  await abrirNoNavegador(page).click();
+  await expect.poll(async () => (await doNavegador(page)).length).toBe(2);
+  await expect(campo(page)).toHaveValue('');
+  await expect(campo(page)).toBeFocused();
+});
+
 test('as muitas tentativas e o servidor que não responde dizem cada um a sua frase', async ({ page }) => {
   const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
   const criada = await marcarHoje(pessoas[0].api);
@@ -264,7 +320,7 @@ test('as muitas tentativas e o servidor que não responde dizem cada um a sua fr
   modo = 'segue';
   await abrirNoNavegador(page).click();
   await expect.poll(async () => (await doNavegador(page)).length).toBe(1);
-  await expect(alerta(page)).toHaveCount(0);
+  await expect(alerta(page)).toHaveText('');
 });
 
 test('o passe não aparece no console, na tela nem em outro comando', async ({ page }) => {
@@ -320,7 +376,7 @@ test('a troca de pessoa no meio do pedido não abre nada', async ({ page }) => {
   await page.evaluate(() => 0);
   expect(await doNavegador(page)).toEqual([]);
   await expect(page.locator('.toast-box')).toHaveCount(0);
-  await expect(alerta(page)).toHaveCount(0);
+  await expect(alerta(page)).toHaveText('');
 });
 
 test('um segundo clique com o pedido no ar não pede outro passe', async ({ page }) => {

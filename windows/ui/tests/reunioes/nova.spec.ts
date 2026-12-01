@@ -295,6 +295,103 @@ test('o semReunioes na hora de criar esconde a aba', async ({ page }) => {
   await expect(abas(page).first()).toHaveAttribute('aria-current', 'page');
 });
 
+test('o erro de um campo só some quando aquele campo muda', async ({ page }) => {
+  const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
+  let resposta: { status: number; json: object } | null = { status: 429, json: { erro: 'limite' } };
+  await page.route(
+    (url) => url.pathname === LISTA,
+    async (rota) => {
+      if (!ehOPost(rota) || resposta === null) return rota.fallback();
+      await rota.fulfill(resposta);
+    },
+  );
+  await abrirANova(page, noRelogioDaPagina(0, 14, 7), pessoas[0]);
+  const PASSOU = 'O dia da reunião já passou.';
+  const TRINTA_E_UM = 'O link pode valer até 31 dias depois da reunião.';
+
+  // O erro do Dia fica enquanto o Dia e a Hora não mudam: o Assunto e a validade não o tiram.
+  await campoDia(page).fill(diaNaPagina(noRelogioDaPagina(-1, 0, 0)));
+  await criar(page).click();
+  await expect(alerta(page)).toHaveText(PASSOU);
+  await campoAssunto(page).fill(ASSUNTO_DO_TESTE);
+  await campoVale(page).selectOption('outra');
+  await expect(alerta(page)).toHaveText(PASSOU);
+  await expect(campoDia(page)).toHaveAttribute('aria-invalid', 'true');
+  await campoHora(page).fill('15:00');
+  await expect(alerta(page)).toHaveCount(0);
+  await expect(campoDia(page)).not.toHaveAttribute('aria-invalid', 'true');
+
+  // O erro da validade fica com o Assunto mudando; sai quando o campo dela muda.
+  await campoDia(page).fill(diaNaPagina(noRelogioDaPagina(0, 0, 0)));
+  await campoAteDia(page).fill(diaNaPagina(noRelogioDaPagina(40, 0, 0)));
+  await criar(page).click();
+  await expect(alerta(page)).toHaveText(TRINTA_E_UM);
+  await campoAssunto(page).fill(`${ASSUNTO_DO_TESTE} 2`);
+  await expect(alerta(page)).toHaveText(TRINTA_E_UM);
+  await expect(campoAteDia(page)).toHaveAttribute('aria-invalid', 'true');
+  await campoAteDia(page).fill(diaNaPagina(noRelogioDaPagina(1, 0, 0)));
+  await expect(alerta(page)).toHaveCount(0);
+
+  // O erro do pedido (do servidor) fica enquanto nenhum campo seu muda, e sai no próximo Criar.
+  await criar(page).click();
+  await expect(alerta(page)).toHaveText('Muitas tentativas. Espere um pouco para tentar de novo.');
+  await campoAssunto(page).fill(`${ASSUNTO_DO_TESTE} 3`);
+  await expect(alerta(page)).toHaveText('Muitas tentativas. Espere um pouco para tentar de novo.');
+  resposta = null;
+  await criar(page).click();
+  await expect(page.getByRole('heading', { name: 'Reuniões', level: 1 })).toBeVisible();
+  await expect(linhas(page)).toHaveCount(1);
+});
+
+test('o semReunioes ao criar não diz que o servidor não respondeu', async ({ page }) => {
+  const { empresaId, pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
+  await abrirANova(page, noRelogioDaPagina(0, 14, 7), pessoas[0]);
+  // Quem vigia a página: nenhum desenho, nem de passagem, mostra a falta de resposta.
+  await page.evaluate(() => {
+    const w = window as unknown as { viuAFalta: boolean };
+    w.viuAFalta = false;
+    new MutationObserver(() => {
+      if (document.body.innerText.includes('não respondeu')) w.viuAFalta = true;
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await liberarReunioes(empresaId, false);
+  await criar(page).click();
+  await expect(abas(page)).toHaveText(['Teclado', 'Atalhos', 'Recentes', 'Contatos', 'Chat']);
+  await expect(tituloNova(page)).toHaveCount(0);
+  await expect(abas(page).first()).toHaveAttribute('aria-current', 'page');
+  expect(await page.evaluate(() => (window as unknown as { viuAFalta: boolean }).viuAFalta)).toBe(false);
+});
+
+test('o Criar a reunião ocupado guarda o foco', async ({ page }) => {
+  const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
+  let posts = 0;
+  let soltar!: () => void;
+  const solto = new Promise<void>((r) => (soltar = r));
+  await page.route(
+    (url) => url.pathname === LISTA,
+    async (rota) => {
+      if (!ehOPost(rota)) return rota.fallback();
+      posts += 1;
+      await solto;
+      await rota.continue();
+    },
+  );
+  await abrirANova(page, noRelogioDaPagina(0, 14, 7), pessoas[0]);
+  await criar(page).focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => posts).toBe(1);
+  // Ocupado, o botão é `aria-disabled` (um `disabled` com o foco o jogaria para o fundo da página) e ignora o clique.
+  await expect(criar(page)).toHaveAttribute('aria-disabled', 'true');
+  await expect(criar(page)).not.toHaveAttribute('disabled', /.*/);
+  await expect(criar(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Space');
+  await expect(criar(page)).toBeFocused();
+  soltar();
+  await expect(linhas(page)).toHaveCount(1);
+  expect(posts).toBe(1);
+});
+
 test('um segundo clique enquanto o pedido está no ar não cria outra', async ({ page }) => {
   const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
   let posts = 0;

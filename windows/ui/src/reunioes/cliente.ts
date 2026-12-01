@@ -3,9 +3,12 @@
 // - A leitura da lista (GET /reunioes) acontece a cada conexão dos eventos, quando a aba entra na vista e a cada 30 s
 //   com ela à vista. Deu certo: a lista e a aba. O 403 `semReunioes` (a empresa não tem as reuniões): a aba some, e a
 //   pergunta se repete a cada 5 minutos e a cada conexão dos eventos. Qualquer outra falha é a falta de conexão, e a
-//   próxima leitura tenta de novo (com a aba escondida, também em 30 s). O Parado (a pessoa trocou) não conta.
+//   próxima leitura tenta de novo: em 30 s com a aba à vista; com ela escondida, a espera cresce a cada falha seguida
+//   (30 s, 60 s, 120 s e, daí em diante, 5 minutos) e volta aos 30 s com a primeira leitura que dá certo, com a aba à
+//   vista ou com uma conexão dos eventos. O Parado (a pessoa trocou) não conta.
 // - A aba começa escondida (`aba` falso) e só aparece com a primeira leitura que dá certo: uma empresa sem as reuniões
-//   nunca a vê, nem por um instante.
+//   nunca a vê, nem por um instante. O chat desligado (a parada com a situação `desligado`) a esconde de novo: ela só
+//   volta com a primeira leitura que dá certo depois de ligado.
 // - A parada da sessão (a pessoa trocou, o chat desligou) esquece a lista e para os relógios; a aba fica como estava
 //   (as reuniões são da empresa, e o computador continua nela). A lista da pessoa seguinte vem da primeira leitura
 //   dela.
@@ -35,7 +38,7 @@
 // Nada de uma reunião vai ao console.
 import type { Bridge } from '../bridge';
 import { ehChave, ErroChat } from '../chat/api';
-import { ehParado, type ChatCliente } from '../chat/cliente';
+import { ehParado, type ChatCliente, type SituacaoChat } from '../chat/cliente';
 import { limitCharacters } from '../format';
 import { haPausa, novaVez } from './pausa';
 import type { CallState, Command, RespostaDoAviso } from '../state';
@@ -72,8 +75,10 @@ export type ResultadoDoNavegador = { ok: true } | ResultadoSemPasse;
 
 /** A lista é lida de novo a esta distância, com a aba à vista (e depois de uma falha). */
 export const RELEITURA_MS = 30_000;
-/** A pergunta que a aba escondida pelo semReunioes repete. */
+/** A pergunta que a aba escondida pelo semReunioes repete (e a espera mais longa da releitura depois de falhas). */
 export const PERGUNTA_DE_NOVO_MS = 300_000;
+/** As esperas da releitura com a aba escondida depois da 1ª, da 2ª e da 3ª falha seguida (da 4ª em diante, 5 min). */
+const ESPERAS_DA_FALHA_MS = [RELEITURA_MS, 2 * RELEITURA_MS, 4 * RELEITURA_MS];
 /** O "Link copiado" da linha dura isto. */
 export const LINK_COPIADO_MS = 2_000;
 
@@ -130,7 +135,8 @@ interface PedidoGuardado {
 /** Os campos da pausa de uma reunião que acaba de ser conhecida. */
 const SEM_PAUSA = { falhou: false, desligou: false, duvida: null };
 
-const ehSemReunioes = (e: unknown): boolean => e instanceof ErroChat && e.status === 403 && e.erro === 'semReunioes';
+export const ehSemReunioes = (e: unknown): boolean =>
+  e instanceof ErroChat && e.status === 403 && e.erro === 'semReunioes';
 
 export class ReunioesCliente {
   private readonly chat: ChatCliente;
@@ -142,6 +148,8 @@ export class ReunioesCliente {
   private lista: Reuniao[] | null = null;
   /** A última leitura falhou (sem rede, um 5xx...): a frase da falta de conexão. */
   private falhou = false;
+  /** Quantas leituras falharam em seguida (sem contar o semReunioes): a espera da releitura com a aba escondida. */
+  private falhas = 0;
   /** O servidor disse que a empresa não tem as reuniões (o 403 semReunioes): a pergunta se repete a cada 5 minutos. */
   private semReunioes = false;
   private aVista = false;
@@ -184,6 +192,8 @@ export class ReunioesCliente {
    * verdadeiro ainda no ar deixaria a página em pausa depois da ligação.
    */
   private readonly filaDaPausa = new Map<string, Promise<void>>();
+  /** O `pausada` verdadeiro que espera na fila de cada reunião (ainda não saiu), com a pausa dele; um só. */
+  private readonly verdadeiroEsperando = new Map<string, Pausa>();
   /** A reunião da vista dentro do app (o código e se ela está escondida), ou null. */
   private noApp: { codigo: string; escondida: boolean } | null = null;
   /**
@@ -202,12 +212,13 @@ export class ReunioesCliente {
     o.chat.assinarSessao({
       evento: (e) => this.evento(e),
       conectou: () => {
+        this.falhas = 0;
         void this.ler();
         // Cada volta dos eventos (a primeira não tem reunião nenhuma): o que houve enquanto caiu.
         this.conferirTodas();
       },
       desligando: () => this.desligando(),
-      parou: () => this.parou(),
+      parou: (situacao) => this.parou(situacao),
     });
   }
 
@@ -231,8 +242,12 @@ export class ReunioesCliente {
   abaAVista(aVista: boolean): void {
     if (this.aVista === aVista) return;
     this.aVista = aVista;
-    if (aVista) void this.ler();
-    else this.armar();
+    if (aVista) {
+      this.falhas = 0;
+      void this.ler();
+    } else {
+      this.armar();
+    }
   }
 
   /**
@@ -408,28 +423,42 @@ export class ReunioesCliente {
       this.lista = lista;
       this.falhou = false;
       this.semReunioes = false;
+      this.falhas = 0;
     } else if (ehSemReunioes(erro)) {
       this.aba = false;
       this.lista = null;
       this.falhou = false;
       this.semReunioes = true;
+      this.falhas = 0;
     } else {
       this.falhou = true;
+      this.falhas += 1;
     }
     this.armar();
     this.publicar();
   }
 
-  /** A próxima leitura: 30 s com a aba à vista (ou depois de uma falha); 5 minutos se o servidor a escondeu. */
+  /**
+   * A próxima leitura: 30 s com a aba à vista; 5 minutos se o servidor a escondeu; com a aba escondida e a última
+   * leitura falha, a espera cresce com as falhas seguidas (30 s, 60 s, 120 s e depois 5 minutos).
+   */
   private armar(): void {
     clearTimeout(this.relogio);
     this.relogio = undefined;
-    const ms = this.semReunioes ? PERGUNTA_DE_NOVO_MS : this.aVista || this.falhou ? RELEITURA_MS : null;
+    let ms: number | null = null;
+    if (this.semReunioes) ms = PERGUNTA_DE_NOVO_MS;
+    else if (this.aVista) ms = RELEITURA_MS;
+    else if (this.falhou) ms = ESPERAS_DA_FALHA_MS[this.falhas - 1] ?? PERGUNTA_DE_NOVO_MS;
     if (ms !== null) this.relogio = setTimeout(() => void this.ler(), ms);
   }
 
-  /** A sessão parou: a lista é esquecida e os relógios param. A aba fica como estava. */
-  private parou(): void {
+  /**
+   * A sessão parou: a lista é esquecida e os relógios param. A aba fica como estava, a não ser com o chat desligado
+   * (`desligado`): ela some até a primeira leitura que dá certo depois de ligado.
+   */
+  private parou(situacao: SituacaoChat): void {
+    if (situacao === 'desligado') this.aba = false;
+    this.falhas = 0;
     this.vez += 1;
     this.leitura += 1;
     clearTimeout(this.relogio);
@@ -450,6 +479,7 @@ export class ReunioesCliente {
     // Nada mais é mandado da pausa de antes: a de agora recomeça com a primeira reunião que um evento trouxer.
     this.pausa?.enviadas.clear();
     this.filaDaPausa.clear();
+    this.verdadeiroEsperando.clear();
     clearTimeout(this.relogioDaPausa);
     this.relogioDaPausa = undefined;
     this.mudou();
@@ -672,7 +702,9 @@ export class ReunioesCliente {
   private enviarAPausa(codigo: string, pausada: boolean, pausa: Pausa): Promise<void> {
     const vez = this.vez;
     const anterior = this.filaDaPausa.get(codigo) ?? Promise.resolve();
+    if (pausada) this.verdadeiroEsperando.set(codigo, pausa);
     const este = anterior.then(async () => {
+      if (pausada && this.verdadeiroEsperando.get(codigo) === pausa) this.verdadeiroEsperando.delete(codigo);
       if (vez !== this.vez) throw new Error('parou');
       if (pausada && this.pausa !== pausa) return;
       await this.chat.pedir((api) => api.pausarReuniao(codigo, pausada, pausa.vez));
@@ -710,6 +742,8 @@ export class ReunioesCliente {
     const antes = this.abertas.get(codigo);
     if (!antes || this.ehDoApp(codigo) || !this.linkVale(antes, Date.now())) return;
     pausa.enviadas.add(codigo);
+    // Já há um verdadeiro desta pausa esperando atrás do pedido no ar: ele leva a pausa, e este não entra na fila.
+    if (this.verdadeiroEsperando.get(codigo) === pausa) return;
     const vez = this.vez;
     const epoca = antes.epoca;
     try {

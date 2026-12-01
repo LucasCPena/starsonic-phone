@@ -3,7 +3,7 @@
 // aba à vista; a meia-noite; o semReunioes; a troca de pessoa; a acessibilidade e os três tamanhos da janela. As
 // reuniões são criadas pela ApiDeTeste, com as horas do relógio da página (noRelogioDaPagina).
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { capturar, semViolacoesSerias } from '../helpers';
+import { capturar, mudarEstado, semViolacoesSerias } from '../helpers';
 import { abrirNoChat, pararORelogio } from '../chat/abrir';
 import { empresaComPessoas, empresaComReunioes, liberarReunioes } from '../chat/servidor';
 import {
@@ -33,6 +33,18 @@ const titulo = (page: Page) => page.getByRole('heading', { name: 'Reuniões', le
 const linhas = (page: Page) => page.getByRole('article');
 const eAListaDasReunioes = (url: URL) => url.pathname === LISTA;
 const nomeDoTema = (tema: 'light' | 'dark') => (tema === 'light' ? 'claro' : 'escuro');
+
+// Uma leitura da lista ainda no ar (a que demora de propósito) quando o teste acaba não deve falhar o seguinte.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+/** Dá tempo de a resposta de um pedido chegar ao app: um pedido real ao servidor da página e duas idas e voltas. */
+async function dandoTempo(page: Page): Promise<void> {
+  await page.evaluate(() => fetch('/index.html').then((r) => r.text()));
+  await page.evaluate(() => 0);
+  await page.evaluate(() => 0);
+}
 
 /** O dia por extenso como o leitor de tela o lê: "quinta-feira, 26 de novembro". */
 const porExtenso = (ms: number) =>
@@ -196,6 +208,76 @@ test('a lista é lida de novo a cada 30 s com a aba à vista, e não fora dela',
   await abaReunioes(page).click();
   await esperarALeitura(page, l, antes + 3);
   expect(l.lidas()).toBe(antes + 3);
+});
+
+test('com a aba escondida, a releitura desacelera e volta aos 30 s', async ({ page }) => {
+  const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
+  await page.clock.install({ time: meioDiaDeHoje() });
+  await abrirNoChat(page, { chave: pessoas[0].chave, ...RECEPCAO });
+  await expect(abaReunioes(page)).toBeVisible();
+  await pararORelogio(page);
+
+  // Daqui em diante, a leitura da lista falha (sem rede) e é contada.
+  let leituras = 0;
+  await page.route(eAListaDasReunioes, (rota) => {
+    if (rota.request().method() !== 'GET') return rota.fallback();
+    leituras += 1;
+    return rota.abort();
+  });
+  await abaReunioes(page).click();
+  await expect.poll(() => leituras).toBe(1);
+  await expect(page.getByRole('status').filter({ hasText: SEM_CONEXAO })).toBeVisible();
+  await dandoTempo(page);
+  // A aba à vista relê a cada 30 s; escondida, cada falha dobra a espera (30, 60 e 120 s) até os 5 minutos.
+  await abas(page).first().click();
+  await expect(titulo(page)).toHaveCount(0);
+  let esperadas = 1;
+  for (const segundos of [30, 60, 120, 300, 300]) {
+    await page.clock.runFor(segundos * 1000 - 1000);
+    await dandoTempo(page);
+    expect(leituras, `antes dos ${segundos} s`).toBe(esperadas);
+    await page.clock.runFor(1000);
+    esperadas += 1;
+    await expect.poll(() => leituras, `aos ${segundos} s`).toBe(esperadas);
+    await dandoTempo(page);
+  }
+
+  // A aba à vista de novo: a leitura na hora, e escondida outra vez, a próxima sai em 30 s.
+  await abaReunioes(page).click();
+  esperadas += 1;
+  await expect.poll(() => leituras).toBe(esperadas);
+  await dandoTempo(page);
+  await abas(page).first().click();
+  await expect(titulo(page)).toHaveCount(0);
+  await page.clock.runFor(29_000);
+  await dandoTempo(page);
+  expect(leituras).toBe(esperadas);
+  await page.clock.runFor(1000);
+  await expect.poll(() => leituras).toBe(esperadas + 1);
+});
+
+test('desligar e ligar o chat esconde a aba até a primeira resposta', async ({ page }) => {
+  const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
+  await abrirNoChat(page, { chave: pessoas[0].chave, ...RECEPCAO });
+  await expect(abas(page)).toHaveCount(6);
+
+  await mudarEstado(page, (s) => ({ ...s, chat: { ...s.chat, ligado: false } }));
+  await expect(abas(page)).toHaveText(['Teclado', 'Atalhos', 'Recentes', 'Contatos']);
+  // Ligado de novo, com a leitura da lista segura: a aba espera pela primeira resposta (uma empresa sem as reuniões
+  // nunca a vê, nem por um instante).
+  let segurada = 0;
+  let soltar!: () => void;
+  const solto = new Promise<void>((r) => (soltar = r));
+  await page.route(eAListaDasReunioes, async (rota: Route) => {
+    segurada += 1;
+    await solto;
+    await rota.continue();
+  });
+  await mudarEstado(page, (s) => ({ ...s, chat: { ...s.chat, ligado: true } }));
+  await expect.poll(() => segurada).toBeGreaterThan(0);
+  await expect(abas(page)).toHaveText(['Teclado', 'Atalhos', 'Recentes', 'Contatos', 'Chat']);
+  soltar();
+  await expect(abas(page)).toHaveText(['Teclado', 'Atalhos', 'Recentes', 'Contatos', 'Chat', 'Reuniões']);
 });
 
 test('à meia-noite, o Amanhã vira Hoje sem recarregar', async ({ page }) => {

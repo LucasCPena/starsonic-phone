@@ -3,14 +3,15 @@
 // link vale (o fim do dia da reunião, ou outro dia e hora) e o "Criar a reunião". Os erros vão num `alert`, junto do
 // campo deles, e o formulário fica como estava: os dois da conferência (o dia que passou, a validade além dos 31 dias),
 // os do servidor (as 100 reuniões, o 400 de um dos campos, o 429) e a falta de resposta. Enquanto o pedido está no ar,
-// o botão fica desligado: um segundo clique (ou um Enter) não cria outra. Deu certo: a pessoa volta à aba, e o link já
+// o botão fica `aria-disabled` (um `disabled` com o foco o jogaria para o fundo da página) e ignora o clique: um
+// segundo clique (ou um Enter) não cria outra. Deu certo: a pessoa volta à aba, e o link já
 // foi copiado.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { BackBar } from '../../components/BackBar';
 import { ErroChat } from '../../chat/api';
 import { ehParado } from '../../chat/cliente';
 import { IconAlert, IconChevronDown, IconContacts } from '../../icons';
-import type { ReunioesCliente } from '../cliente';
+import { ehSemReunioes, type ReunioesCliente } from '../cliente';
 import { ateQuando, conferirNova, inicioPadrao, type NovaReuniao } from '../formato';
 import {
   ASSUNTO,
@@ -95,10 +96,19 @@ export function Nova({ cliente, onVoltar }: Props) {
     };
   }, []);
 
-  /** Muda um campo; o erro de antes sai (a pessoa já está corrigindo). */
+  /**
+   * Muda um campo. O erro de antes só sai se é do campo que mudou (a pessoa já está corrigindo): o do Dia vai com o Dia
+   * e a Hora; o da validade, com os campos dela e com o Dia e a Hora (o fim do dia depende deles). O do pedido todo
+   * fica até o próximo "Criar a reunião", que tira qualquer um.
+   */
   const mudar = (parte: Partial<NovaReuniao>) => {
     setForm((f) => ({ ...f, ...parte }));
-    setFalha(null);
+    const mudou = (...campos: Array<keyof NovaReuniao>) => campos.some((c) => c in parte);
+    setFalha((f) => {
+      if (f?.campo === 'dia') return mudou('dia', 'hora') ? null : f;
+      if (f?.campo === 'ate') return mudou('dia', 'hora', 'validade', 'ateDia', 'ateHora') ? null : f;
+      return f;
+    });
   };
 
   // A frase de até quando o link vale: a conferência sem o relógio (só os campos), e o `agora` só para dizer "hoje".
@@ -126,8 +136,9 @@ export function Nova({ cliente, onVoltar }: Props) {
         ocupada.current = false;
         if (!montada.current) return;
         setEmCurso(false);
-        // A pessoa trocou no meio: a tela sai sozinha, e a falha não é dela.
-        if (!ehParado(erro)) setFalha(falhaDoPedido(erro));
+        // A pessoa trocou no meio, ou a empresa não tem as reuniões (o 403 semReunioes): a tela sai sozinha, e a falha
+        // não é dela.
+        if (!ehParado(erro) && !ehSemReunioes(erro)) setFalha(falhaDoPedido(erro));
       },
     );
   };
@@ -256,7 +267,14 @@ export function Nova({ cliente, onVoltar }: Props) {
 
         <div class="reun-rodape">
           {falha?.campo === 'form' && <Erro id="nova-erro" texto={falha.texto} />}
-          <button type="submit" class="btn btn-cyan chat-confirmar" disabled={emCurso}>
+          <button
+            type="submit"
+            class="btn btn-cyan chat-confirmar"
+            aria-disabled={emCurso ? 'true' : undefined}
+            onClick={(e) => {
+              if (emCurso) e.preventDefault();
+            }}
+          >
             {CRIAR_A_REUNIAO}
           </button>
           <p class="reun-rodape-nota">{O_LINK_E_COPIADO}</p>

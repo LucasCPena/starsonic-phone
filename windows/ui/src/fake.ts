@@ -76,12 +76,14 @@ const CHAVE_DO_CHAT = /^[A-Za-z0-9_-]{43}$/;
 /** (reuniões) O pedido que o núcleo aceita no `reuniaoPedido`: o id (16 hexa), o nome e o assunto. */
 // eslint-disable-next-line no-control-regex
 const COM_CONTROLE = /[\u0000-\u001f\u007f-\u009f]/;
+/** O tamanho em pontos de código, como o núcleo conta (um emoji são 2 unidades de UTF-16 e 1 ponto). */
+const pontos = (t: string): number => [...t].length;
 function pedidoValido(p: unknown): p is PedidoDoAviso {
   if (typeof p !== 'object' || p === null) return false;
   const { id, nome, assunto } = p as Record<string, unknown>;
   if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) return false;
-  if (typeof nome !== 'string' || nome.length < 1 || nome.length > 120 || COM_CONTROLE.test(nome)) return false;
-  return assunto === null || (typeof assunto === 'string' && assunto.length <= 120 && !COM_CONTROLE.test(assunto));
+  if (typeof nome !== 'string' || pontos(nome) < 1 || pontos(nome) > 120 || COM_CONTROLE.test(nome)) return false;
+  return assunto === null || (typeof assunto === 'string' && pontos(assunto) <= 120 && !COM_CONTROLE.test(assunto));
 }
 
 type Listener = (event: { data: unknown }) => void;

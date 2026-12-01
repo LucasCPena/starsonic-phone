@@ -186,7 +186,9 @@ test('o cancelar pergunta antes, com o assunto e a hora', async ({ page }) => {
   await expect(pergunta(page)).toHaveAccessibleDescription('O link para de valer na hora.');
   await expect(pergunta(page).getByRole('button')).toHaveText(['Voltar', 'Cancelar a reunião']);
   await expect(voltar(page)).toBeFocused();
-  await expect(pergunta(page).getByRole('alert')).toHaveCount(0);
+  // O alerta do diálogo já está montado, vazio: ele só troca o texto.
+  await expect(pergunta(page).getByRole('alert')).toHaveCount(1);
+  await expect(pergunta(page).getByRole('alert')).toHaveText('');
 });
 
 test('com a reunião acontecendo, o cancelar diz quantas pessoas saem', async ({ page }) => {
@@ -316,7 +318,7 @@ test('um erro 5xx e o 429 também ficam no diálogo', async ({ page }) => {
   expect((await pessoas[0].api.pedir('GET', LISTA)).json.reunioes).toHaveLength(1);
 });
 
-test('enquanto o pedido está no ar, o Cancelar a reunião fica desligado', async ({ page }) => {
+test('enquanto o pedido está no ar, o Cancelar a reunião fica desligado e ignora o clique', async ({ page }) => {
   const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
   await marcarHoje(pessoas[0].api, PLANEJAMENTO);
   let pedidos = 0;
@@ -339,6 +341,38 @@ test('enquanto o pedido está no ar, o Cancelar a reunião fica desligado', asyn
   await expect(pergunta(page)).toHaveCount(0);
   await expect(linhas(page)).toHaveCount(0);
   expect(pedidos).toBe(1);
+});
+
+test('o Cancelar a reunião ocupado guarda o foco', async ({ page }) => {
+  const { pessoas } = await empresaComReunioes(EMPRESA, [RECEPCAO]);
+  await marcarHoje(pessoas[0].api, PLANEJAMENTO);
+  let pedidos = 0;
+  let soltar!: () => void;
+  const solto = new Promise<void>((r) => (soltar = r));
+  await page.route(eOCancelar, async (rota: Route) => {
+    if (rota.request().method() !== 'DELETE') return rota.continue();
+    pedidos += 1;
+    await solto;
+    return rota.continue();
+  });
+  await abrir(page, pessoas[0]);
+  await botaoMais(page).click();
+  await itemCancelar(page).click();
+  await cancelarNoDialogo(page).focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => pedidos).toBe(1);
+  // Ocupado, o botão é `aria-disabled` (um `disabled` com o foco o jogaria para o fundo da página) e ignora o Enter.
+  await expect(cancelarNoDialogo(page)).toHaveAttribute('aria-disabled', 'true');
+  await expect(cancelarNoDialogo(page)).not.toHaveAttribute('disabled', /.*/);
+  await expect(cancelarNoDialogo(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Space');
+  await expect(cancelarNoDialogo(page)).toBeFocused();
+  soltar();
+  await expect(pergunta(page)).toHaveCount(0);
+  await expect(linhas(page)).toHaveCount(0);
+  expect(pedidos).toBe(1);
+  await expect(page.getByRole('button', { name: 'Nova reunião' }).first()).toBeFocused();
 });
 
 test('a reunião que já não existe sai da lista sem erro', async ({ page }) => {

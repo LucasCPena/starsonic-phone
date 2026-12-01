@@ -614,21 +614,21 @@ test('o erro do passe aparece na aba, e a reunião de outra empresa oferece o na
   await page.route(ePasse, (rota) => rota.fulfill(resposta));
   await abrir(page, pessoas[0]);
   await botaoEntrar(page).click();
-  await expect(page.getByRole('alert')).toHaveText(MUITAS);
+  await expect(page.getByRole('article').getByRole('alert')).toHaveText(MUITAS);
   await expect(quadro(page)).toHaveCount(0);
   expect(await doTipo(page, 'videoWindow')).toEqual([]);
   // O botão volta a valer, e um Entrar novo tira o erro de antes.
   await expect(botaoEntrar(page)).not.toHaveAttribute('aria-disabled', 'true');
   resposta = { status: 403, json: { erro: 'outraEmpresa' } };
   await botaoEntrar(page).click();
-  await expect(page.getByRole('alert')).toHaveText(OUTRA_EMPRESA);
+  await expect(page.getByRole('article').getByRole('alert')).toHaveText(OUTRA_EMPRESA);
   expect(await doTipo(page, 'reuniaoNavegador')).toEqual([]);
   // O Abrir no navegador do erro abre como convidado, sem o passe.
   await botao(page, 'Abrir no navegador').click();
   await expect.poll(async () => await doTipo(page, 'reuniaoNavegador')).toEqual([
     { v: 1, cmd: 'reuniaoNavegador', codigo },
   ]);
-  await expect(page.getByRole('alert')).toHaveText('');
+  await expect(page.getByRole('article').getByRole('alert')).toHaveText('');
   await expect(quadro(page)).toHaveCount(0);
 });
 
