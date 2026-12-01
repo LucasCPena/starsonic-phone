@@ -76,6 +76,18 @@ func (s *servidor) autenticarTroca(f http.HandlerFunc) http.HandlerFunc {
 func (s *servidor) proteger(f http.HandlerFunc,
 	achar func(context.Context, []byte) (banco.Computador, banco.Empresa, error),
 	extra *limites.Janela) http.HandlerFunc {
+	return s.protegerCom(f, achar, true, extra)
+}
+
+// protegerForaDoGeral é o proteger de uma rota que tem uma janela só dela no lugar do limite geral: o pedido não
+// conta nos 600 do computador (as imagens do mapa, que são muitas por tela).
+func (s *servidor) protegerForaDoGeral(f http.HandlerFunc, propria *limites.Janela) http.HandlerFunc {
+	return s.protegerCom(f, s.banco.ComputadorPorChave, false, propria)
+}
+
+func (s *servidor) protegerCom(f http.HandlerFunc,
+	achar func(context.Context, []byte) (banco.Computador, banco.Empresa, error),
+	contaNoGeral bool, extra *limites.Janela) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r2, ok := s.identificar(w, r, achar)
 		if !ok {
@@ -83,9 +95,11 @@ func (s *servidor) proteger(f http.HandlerFunc,
 		}
 		c, _ := computadorDe(r2)
 		chave := strconv.FormatInt(c.ID, 10)
-		if ok, esperar := s.geralLimite.Usar(chave, 1); !ok {
-			erroEspera(w, "limite", esperar)
-			return
+		if contaNoGeral {
+			if ok, esperar := s.geralLimite.Usar(chave, 1); !ok {
+				erroEspera(w, "limite", esperar)
+				return
+			}
 		}
 		if extra != nil {
 			if ok, esperar := extra.Usar(chave, 1); !ok {

@@ -15,6 +15,7 @@ import (
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/eventos"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/limites"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/localizacao"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/mapa"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/reunioes"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/segredo"
 )
@@ -40,6 +41,8 @@ type Deps struct {
 	Canais *Canais
 	// Localizacao é o serviço da localização dos motoristas, o mesmo da página de administração.
 	Localizacao *localizacao.Servico
+	// Mapa serve as imagens do mapa. Sem ele, a rota das imagens não existe e o crédito do mapa é o padrão.
+	Mapa *mapa.Mapa
 }
 
 type servidor struct {
@@ -79,6 +82,8 @@ type servidor struct {
 	ramalLimite     *limites.Janela      // o PUT /computadores/eu/ramal, por computador, além do geral
 	posicaoLimite   *limites.Janela      // o PUT /localizacao/posicao, por computador, além do geral
 	localizacao     *localizacao.Servico // nil: as rotas da localização não existem
+	mapa            *mapa.Mapa           // nil: a rota das imagens do mapa não existe
+	mapaLimite      *limites.Janela      // o GET /mapa/..., por computador, no lugar do geral
 	// travasConversa segura uma conversa (pelo id, em 64 faixas) enquanto uma mensagem é
 	// gravada e o evento sai: assim os eventos saem na ordem dos ids.
 	travasConversa [64]sync.Mutex
@@ -128,6 +133,8 @@ func Novo(d Deps) http.Handler {
 		ramalLimite:     limites.Nova(maxRamal, periodoPedidos, d.Banco.Relogio()),
 		posicaoLimite:   limites.Nova(maxPosicao, periodoPedidos, d.Banco.Relogio()),
 		localizacao:     d.Localizacao,
+		mapa:            d.Mapa,
+		mapaLimite:      limites.Nova(maxMapa, periodoPedidos, d.Banco.Relogio()),
 	}
 	if s.canais == nil {
 		s.canais = NovosCanais()
@@ -176,6 +183,9 @@ func Novo(d Deps) http.Handler {
 		mux.HandleFunc("GET /api/v1/localizacao/motoristas", s.autenticar(s.listarMotoristas))
 		mux.HandleFunc("POST /api/v1/localizacao/motoristas/{id}/pausa", s.autenticar(s.pausarMotorista))
 		mux.HandleFunc("DELETE /api/v1/localizacao/motoristas/{id}/pausa", s.autenticar(s.retomarMotorista))
+		if s.mapa != nil {
+			mux.HandleFunc("GET /api/v1/mapa/{z}/{x}/{arquivo}", s.protegerForaDoGeral(s.imagemDoMapa, s.mapaLimite))
+		}
 	}
 	if s.gerente != nil {
 		s.rotasDasReunioes(mux)

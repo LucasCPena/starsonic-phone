@@ -26,6 +26,7 @@ import (
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/eventos"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/localizacao"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/mapa"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/pagina"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/reunioes"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/tarefas"
@@ -50,6 +51,9 @@ const (
 	prazoDesligar   = 10 * time.Second
 
 	hsts = "max-age=31536000"
+
+	// maxBytesDoMapa é quanto as cópias das imagens do mapa podem ocupar no disco.
+	maxBytesDoMapa = 1 << 30
 )
 
 // Deps é o que a montagem usa. O Hub é um só, da API e da página.
@@ -66,6 +70,8 @@ type Deps struct {
 	Base string
 	// Localizacao é o serviço da localização dos motoristas: o da API e o da página de administração.
 	Localizacao *localizacao.Servico
+	// Mapa serve as imagens do mapa pela API. Nil: a rota das imagens não existe.
+	Mapa *mapa.Mapa
 }
 
 // Montar monta o servidor: a API em /api/v1/, a página de administração em /admin/, e a raiz
@@ -82,7 +88,7 @@ func montar(d Deps) (http.Handler, *sync.WaitGroup, *api.Canais) {
 	mux := http.NewServeMux()
 	canais := api.NovosCanais()
 	mux.Handle("/api/v1/", api.Novo(api.Deps{Banco: d.Banco, Hub: d.Hub, Armazem: d.Armazem, Origens: d.Origens,
-		Gerente: d.Gerente, Base: d.Base, Canais: canais, Localizacao: d.Localizacao}))
+		Gerente: d.Gerente, Base: d.Base, Canais: canais, Localizacao: d.Localizacao, Mapa: d.Mapa}))
 	mux.Handle("/admin/", registrarAdmin(admin.Novo(admin.Deps{Banco: d.Banco, Hub: d.Hub, Armazem: d.Armazem, Teste: d.Teste,
 		Gerente: d.Gerente, Base: d.Base, Localizacao: d.Localizacao})))
 	// A página das reuniões não passa pelo registrarAdmin: o código do link vai no caminho e não vai para o log.
@@ -408,9 +414,15 @@ func rodar(ctx context.Context, c Config, teste bool, base string, servicos func
 	hub := eventos.NovoHub(eventos.Config{})
 	gerente := reunioes.Novo(reunioes.Deps{Banco: b, Avisos: hub, Relogio: tempo.Real()})
 	loc := localizacao.Novo(b, hub, tempo.Real())
+	// As cópias das imagens do mapa ficam em <dados>/mapa, fora da cópia de segurança (que leva o banco e os arquivos).
+	mp, err := mapa.Novo(mapa.Config{Endereco: c.Mapa.Endereco, Credito: c.Mapa.Credito,
+		Pasta: filepath.Join(c.Dados, "mapa"), Versao: c.Versao, MaxBytes: maxBytesDoMapa, Teste: teste})
+	if err != nil {
+		return err
+	}
 	ligarVideo(ctx, b, gerente, teste)
 	h, sockets, canais := montar(Deps{Banco: b, Hub: hub, Armazem: a, Origens: c.Origens, Teste: teste, Gerente: gerente, Base: base,
-		Localizacao: loc})
+		Localizacao: loc, Mapa: mp})
 
 	// O ctx das tarefas acaba junto com o ctx do servidor, ou seja, quando o desligamento
 	// começa (ou, se um servidor falhar, no defer abaixo). O defer espera as tarefas voltarem;

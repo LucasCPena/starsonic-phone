@@ -7,15 +7,16 @@ import (
 
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/localizacao"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/mapa"
 )
 
 const (
 	// maxPosicao é quantas posições por minuto um celular manda, além do limite geral.
 	maxPosicao = 10
 
-	maxPrecisao = 100000            // metros
-	maxIdadeMs  = 600000            // 10 minutos
-	creditoMapa = "© OpenStreetMap" // até o mapa da Task 6 dar o dele
+	maxPrecisao = 100000             // metros
+	maxIdadeMs  = 600000             // 10 minutos
+	creditoMapa = mapa.CreditoPadrao // o crédito quando a API não tem o mapa (Deps.Mapa nil)
 )
 
 // msOuNil é o instante em ms desde 1970 (UTC), ou null quando é zero.
@@ -52,7 +53,7 @@ func (s *servidor) lerLocalizacao(w http.ResponseWriter, r *http.Request) {
 		"manda":       manda,
 		"pausada":     pausada,
 		"mostraMapa":  c.MostraMapa,
-		"creditoMapa": creditoMapa,
+		"creditoMapa": s.creditoDoMapa(),
 	})
 }
 

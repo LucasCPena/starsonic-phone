@@ -133,13 +133,14 @@ func servir(args []string, saida io.Writer) int {
 			fmt.Fprintf(saida, "A pasta de dados não existe: %s\n", *dados)
 			return 2
 		}
-		err = servidor.RodarTeste(ctx, servidor.Config{Dados: *dados, Origens: origens}, *escutar)
+		err = servidor.RodarTeste(ctx, servidor.Config{Dados: *dados, Origens: origens, Versao: versao}, *escutar)
 	} else {
 		var c servidor.Config
 		if c, err = servidor.LerConfig(*config); err != nil {
 			fmt.Fprintln(saida, "Erro:", err)
 			return 1
 		}
+		c.Versao = versao
 		err = servidor.Rodar(ctx, c)
 	}
 	if err != nil {
