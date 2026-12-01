@@ -92,7 +92,8 @@ def complete():
                           "janela_do_quadro": {"nova": {"aberta": False}, "topo": {"ficou": True},
                                                "tela_cheia": {"entrou": False, "erro": "TypeError",
                                                               "janela_igual": True}},
-                          "depois_do_entrar": {"clicou": True, "telas": ["entrando", "aviso"],
+                          "depois_do_entrar": {"clicou": True, "telas": ["entrada", "entrando", "aviso"],
+                                               "canal": ["/api/v1/pagina/canal entrar"],
                                                "mensagens": ["pronta", "estado:entrada"]},
                           "passes_vistos": 2,
                           "fechou": True, "console": [], "csp": [], "diagnostico": list(MAIN_LINES)},
@@ -204,6 +205,11 @@ class VerdictTest(unittest.TestCase):
             (("principal", "janela_do_quadro", "tela_cheia", "janela_igual"), False, "tela cheia"),
             (("principal", "depois_do_entrar", "clicou"), False, "Entrar da pagina"),
             (("principal", "depois_do_entrar", "telas"), [], "Entrar da pagina"),
+            (("principal", "depois_do_entrar", "telas"), ["entrada"], "Entrar da pagina"),
+            (("principal", "depois_do_entrar", "canal"), [], "canal do colega"),
+            (("principal", "depois_do_entrar", "canal"), ["/api/v1/pagina/canal pedir"], "canal do colega"),
+            (("principal", "mensagem_do_quadro", "tem_ponte"), False, "mensagem do quadro"),
+            (("principal", "mensagem_do_quadro", "agiu"), None, "mensagem do quadro"),
             (("desfeito", "area_de_transferencia"), False, "area de transferencia"),
             (("principal", "fechou"), False, "nao fechou"),
             (("recusas", "fechou"), None, "nao fechou"),
@@ -329,10 +335,25 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("copiar", problems[0])
 
+    def test_the_diagnostic_log_that_cannot_be_read_is_not_read_as_no_action(self):
+        self.assertIsNone(reuniao_fumaca.bridge_acted_in(None))
+        self.assertIs(reuniao_fumaca.bridge_acted_in(""), False)
+        self.assertIs(reuniao_fumaca.bridge_acted_in("2026 pedido para sair (interface)\n"), True)
+
+    def test_the_channel_of_the_colleague_is_read_from_what_the_page_sends(self):
+        sent = [{"caminho": "/api/v1/pagina/canal", "tipo": "entrar"},
+                {"caminho": "/api/v1/pagina/canal", "tipo": "entrar"}, {"caminho": "/outro", "tipo": None}]
+        self.assertEqual(reuniao_fumaca.channel_of(sent), ["/api/v1/pagina/canal entrar", "/outro -"])
+        self.assertEqual(reuniao_fumaca.channel_of(None), [])
+        self.assertEqual(reuniao_fumaca.channel_of([3, {"caminho": 4}]), [])
+
     def test_a_frame_message_acted_on_by_the_bridge_fails(self):
         for answer in ({"tem_ponte": True, "app_aberto": False, "agiu": True},
                        {"tem_ponte": True, "app_aberto": True, "agiu": True},
-                       {"tem_ponte": True, "app_aberto": False, "agiu": False}):
+                       {"tem_ponte": True, "app_aberto": False, "agiu": False},
+                       # sem o chrome.webview o quadro nao mandou nada; e um log que nao se leu (agiu None) nao vale
+                       {"tem_ponte": False, "app_aberto": True, "agiu": False},
+                       {"tem_ponte": True, "app_aberto": True, "agiu": None}):
             record = complete()
             record["principal"]["mensagem_do_quadro"] = answer
             problems = reuniao_fumaca.problems_of(record)
@@ -515,6 +536,71 @@ class _Handle:
 class _Locator:
     def element_handle(self):
         return _Handle()
+
+
+class _FrameOfTheRefusals:
+    """Um documento de quadro que recusa tudo e diz outro endereço (o do quadro que saiu da reunião)."""
+
+    def __init__(self):
+        self.media_args = []
+
+    def evaluate(self, script, arg=None):
+        if script == reuniao_fumaca.HREF_SCRIPT:
+            return "https://outro.exemplo/"
+        if script == reuniao_fumaca.MEDIA_SCRIPT:
+            self.media_args.append(arg)
+        return {"erro": "NotAllowedError: Permission denied"}
+
+
+class _HandleOf:
+    def __init__(self, frame):
+        self.frame = frame
+
+    def content_frame(self):
+        return self.frame
+
+
+class _LocatorOf:
+    def __init__(self, frame):
+        self.frame = frame
+
+    def element_handle(self):
+        return _HandleOf(self.frame)
+
+
+class _PageWithFrame:
+    def __init__(self, frame):
+        self.frame = frame
+
+    def evaluate(self, *_):
+        return None
+
+    def locator(self, _):
+        return _LocatorOf(self.frame)
+
+
+class EveryCallIsBoundedTest(unittest.TestCase):
+    def test_the_screen_probe_of_the_blank_frame_is_the_one_given(self):
+        frame, seen = _FrameOfTheRefusals(), []
+        answer = reuniao_fumaca.probe_blank_frame(_PageWithFrame(frame), lambda ms: None,
+                                                  lambda target, pump: seen.append(target) or {"erro": "dada"})
+        self.assertEqual(seen, [frame])
+        self.assertEqual(answer["tela"], {"erro": "dada"})
+
+    def test_the_screen_probe_of_the_frame_that_left_is_the_one_given(self):
+        frame, seen = _FrameOfTheRefusals(), []
+        answer = reuniao_fumaca.probe_left_meeting(_PageWithFrame(frame), reuniao_local.CHAT_ORIGIN, "k7q49xwpht",
+                                                   lambda ms: None,
+                                                   lambda target, pump: seen.append(target) or {"erro": "dada"})
+        self.assertEqual(seen, [frame])
+        self.assertEqual(answer["tela"], {"erro": "dada"})
+
+    def test_the_media_request_carries_its_own_time_limit(self):
+        frame = _FrameOfTheRefusals()
+        reuniao_fumaca.probe_media(frame, audio=True, video=False)
+        self.assertEqual(frame.media_args, [[True, False, reuniao_fumaca.MEDIA_SECONDS * 1000]])
+        self.assertLess(reuniao_fumaca.MEDIA_SECONDS, reuniao_fumaca.HANG_SECONDS)
+        self.assertIn("Promise.race", reuniao_fumaca.MEDIA_SCRIPT)
 
 
 class _PageWithoutFrame:

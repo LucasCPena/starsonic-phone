@@ -1192,6 +1192,13 @@ O que continua valendo nos dois modos, e a fumaça prova em cada rodada: um quad
 `allow` que não lista o microfone, pede o microfone e recebe `NotAllowedError`; e a navegação do quadro fora do chat é
 bloqueada. A câmera e a captura de tela continuam passando pela regra do quadro.
 
+O `quit` mandado pelo quadro (a fumaça, regra 4) é medido assim: o quadro tem o `chrome.webview` (`tem_ponte`), manda
+o `quit`, e dois segundos depois o app está aberto e o diagnóstico não tem o `pedido para sair (interface)`. Um quadro
+sem o `chrome.webview` ou um diagnóstico que não se leu reprovam; eles não valem como "não agiu". Nas rodadas do `131`
+e do `158` o quadro tinha o `chrome.webview` e o app seguiu aberto, sem a linha da ponte, e **também sem a linha
+`mensagem ignorada (quadro)`**: a fumaça não distingue "a mensagem chegou ao tratador da janela e foi ignorada" de "o
+WebView2 não a entregou ao app". Nos dois casos, o `quit` do quadro não faz nada, que é o que a regra pede.
+
 ## O modo iPhone (etapa 2)
 
 A mesma interface e o mesmo `DesktopApp` no app do iPhone (spec do iPhone, seções 4.1, 6.1 e 8): o hospedeiro em Swift

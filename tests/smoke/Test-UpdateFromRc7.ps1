@@ -128,10 +128,12 @@ function Set-PolicyArguments([string]$Arguments) {
         if (-not $policyBefore.ContainsKey($label)) { $policyBefore[$label] = Get-PolicyState $policyViews[$label] }
     }
     foreach ($label in $policyViews.Keys) {
-        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $policyViews[$label])
+        $hive = [Microsoft.Win32.RegistryHive]::LocalMachine
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $policyViews[$label])
+        $string = [Microsoft.Win32.RegistryValueKind]::String
         try {
             $key = $base.CreateSubKey($policyPath)
-            try { $key.SetValue($policyName, $Arguments, [Microsoft.Win32.RegistryValueKind]::String) } finally { $key.Close() }
+            try { $key.SetValue($policyName, $Arguments, $string) } finally { $key.Close() }
         } finally { $base.Close() }
     }
 }
@@ -139,11 +141,13 @@ function Set-PolicyArguments([string]$Arguments) {
 function Restore-PolicyArguments {
     foreach ($label in @($policyBefore.Keys)) {
         $before = $policyBefore[$label]
-        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $policyViews[$label])
+        $hive = [Microsoft.Win32.RegistryHive]::LocalMachine
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $policyViews[$label])
+        $string = [Microsoft.Win32.RegistryValueKind]::String
         try {
             if ($before.Exists -and $null -ne $before.Value) {
                 $key = $base.CreateSubKey($policyPath)
-                try { $key.SetValue($policyName, $before.Value, [Microsoft.Win32.RegistryValueKind]::String) } finally { $key.Close() }
+                try { $key.SetValue($policyName, $before.Value, $string) } finally { $key.Close() }
             } else {
                 $key = $base.OpenSubKey($policyPath, $true)
                 if ($key) {
