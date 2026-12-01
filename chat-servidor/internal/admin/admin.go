@@ -429,11 +429,13 @@ func (p *painel) empresa(w http.ResponseWriter, r *http.Request, s sessao) {
 	t := telaEmpresa{Nome: e.Nome, Codigo: e.Codigo, Endereco: enderecoEmpresa(e.ID), Contas: contar(vistas),
 		Resumo:  fmt.Sprintf("%d %s · %s de arquivos", e.Pessoas, plural(e.Pessoas, "pessoa", "pessoas"), espaco(e.Bytes)),
 		Colunas: 5}
+	dentro := false
 	var memoria map[int64]localizacao.Dado // o que a memória tem de cada pessoa: só o "há quanto tempo", nunca o lugar
 	if p.localizacao != nil {
 		t.Localizacao, t.Colunas = cartaoDaLocalizacao(e.Empresa), 6
 		if e.Localizacao {
 			memoria = p.localizacao.Memoria().DaEmpresa(e.ID)
+			dentro, _ = localizacao.Dentro(e.Empresa, agora)
 		}
 	}
 	for _, v := range vistas {
@@ -443,7 +445,7 @@ func (p *painel) empresa(w http.ResponseWriter, r *http.Request, s sessao) {
 			lp.Localizacao = &marcaPessoa{Acao: fmt.Sprintf("%s/pessoas/%d/localizacao", t.Endereco, v.ID),
 				Manda: v.MandaLocalizacao}
 			if v.MandaLocalizacao && e.Localizacao {
-				lp.Localizacao.Estado = estadoDaLocalizacao(v.PessoaComComputadores, memoria, agora)
+				lp.Localizacao.Estado = estadoDaLocalizacao(v.PessoaComComputadores, memoria, agora, dentro)
 			}
 		}
 		for i, c := range v.Computadores {

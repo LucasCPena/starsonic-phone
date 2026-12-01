@@ -92,10 +92,11 @@
   }
 
   // O ponteiro está em cima de um botão de formulário de uma parte que seria trocada (o "Tirar do chat", o × de um
-  // computador). A troca pode mudar as linhas de lugar bem na hora do clique, e esses botões não têm volta.
+  // computador), ou de uma marca (a caixa e o texto dela, que mandam o formulário ao mudar). A troca pode mudar as
+  // linhas de lugar bem na hora do clique, e esses botões não têm volta.
   function ponteiroSegura() {
     try {
-      return document.querySelector("[data-ao-vivo] form button:hover") !== null;
+      return document.querySelector("[data-ao-vivo] form button:hover, [data-ao-vivo] form label:hover") !== null;
     } catch (semOSeletor) {
       return false;
     }

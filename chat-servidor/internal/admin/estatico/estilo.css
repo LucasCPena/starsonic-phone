@@ -997,6 +997,14 @@ form {
   gap: 12px;
 }
 
+/* Numa tela estreita, o horário vai para baixo do dia: a linha não passa da largura do cartão. */
+@media (max-width: 520px) {
+  .dia {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
+
 .horas {
   display: flex;
   align-items: center;

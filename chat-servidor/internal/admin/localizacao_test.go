@@ -655,3 +655,48 @@ func TestEmpresa_CelularNaoEntraNoEstadoDoRamal(t *testing.T) {
 		t.Fatalf("as contas da empresa na primeira página:\n%s", linha)
 	}
 }
+
+// Fora do expediente a linha de estado diz "sem posição", mesmo que a varredura ainda não tenha apagado a posição
+// da memória: na hora em que o expediente acaba, e logo depois de o gerente guardar um expediente que exclui agora.
+func TestEmpresa_EstadoForaDoExpediente(t *testing.T) {
+	p := novoPainel(t)
+	n := p.logado(t)
+	ctx := t.Context()
+	e := p.a.Empresa("ACME Comércio Ltda")
+	pagina := fmt.Sprintf("/admin/empresas/%d", e.ID)
+	if err := p.a.Banco.LigarLocalizacao(ctx, e.ID, true); err != nil { // segunda a sexta, das 08:00 às 18:00
+		t.Fatal(err)
+	}
+	_, ana := motoristaNoCelular(t, p, e, "CELULAR-ANA", "2001", "Ana Souza") // quarta, 09:00 em Brasília
+	estado := func() string {
+		resp, corpo := n.get(pagina)
+		esperarStatus(t, resp, corpo, http.StatusOK)
+		return corpo
+	}
+	if c := estado(); !strings.Contains(linhaDaPessoa(t, c, "Ana Souza"), "posição há") {
+		t.Fatalf("dentro do expediente a linha não diz a posição:\n%s", linhaDaPessoa(t, c, "Ana Souza"))
+	}
+
+	// O expediente acaba (a varredura ainda não rodou): a posição segue na memória, e a página não a mostra.
+	p.a.Relogio.Definir(time.Date(2026, 11, 4, 22, 0, 0, 0, time.UTC)) // quarta, 19:00 em Brasília
+	if _, ok := p.a.Localizacao.Memoria().Dado(e.ID, ana); !ok {
+		t.Fatal("a posição saiu da memória: o teste não prova nada")
+	}
+	linha := linhaDaPessoa(t, estado(), "Ana Souza")
+	if !strings.Contains(linha, "sem posição") || strings.Contains(linha, "posição há") {
+		t.Fatalf("fora do expediente:\n%s", linha)
+	}
+
+	// O gerente guarda um expediente que exclui agora (só o domingo), com o relógio dentro do antigo.
+	p.a.Relogio.Definir(time.Date(2026, 11, 4, 15, 0, 0, 0, time.UTC)) // quarta, 12:00
+	resp, _ := n.acao(pagina+"/expediente", url.Values{"fuso": {"America/Sao_Paulo"}, "dia_0": {"on"},
+		"inicio_0": {"08:00"}, "fim_0": {"18:00"}})
+	esperarIr(t, resp, pagina)
+	if _, ok := p.a.Localizacao.Memoria().Dado(e.ID, ana); !ok {
+		t.Fatal("a posição saiu da memória: o teste não prova nada")
+	}
+	linha = linhaDaPessoa(t, estado(), "Ana Souza")
+	if !strings.Contains(linha, "sem posição") || strings.Contains(linha, "posição há") {
+		t.Fatalf("depois de guardar um expediente que exclui agora:\n%s", linha)
+	}
+}

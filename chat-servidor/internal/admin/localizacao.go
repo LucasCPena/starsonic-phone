@@ -102,12 +102,14 @@ func cartaoDaLocalizacao(e banco.Empresa) *cartaoLocalizacao {
 }
 
 // estadoDaLocalizacao é a linha de estado de uma pessoa marcada, com a localização da empresa ligada: um destes,
-// nesta ordem. Nunca diz o lugar.
-func estadoDaLocalizacao(p banco.PessoaComComputadores, memoria map[int64]localizacao.Dado, agora time.Time) string {
+// nesta ordem. Nunca diz o lugar. Fora do expediente (dentro false) não há posição, mesmo que a varredura ainda não
+// a tenha apagado da memória: é o que os mapas também mostram.
+func estadoDaLocalizacao(p banco.PessoaComComputadores, memoria map[int64]localizacao.Dado, agora time.Time,
+	dentro bool) string {
 	if p.PausadaEm != 0 {
 		return "pausada pelo gerente"
 	}
-	if d, ok := memoria[p.ID]; ok && d.Posicao != nil {
+	if d, ok := memoria[p.ID]; ok && dentro && d.Posicao != nil {
 		return "posição " + ha(agora.Sub(d.Chegou))
 	}
 	return "sem posição"

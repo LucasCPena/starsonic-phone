@@ -307,6 +307,28 @@ test('o ponteiro em cima de um botão de formulário segura a troca', async ({ p
   await expect(aviso(page)).toBeHidden();
 });
 
+test('o ponteiro em cima de uma marca da localização segura a troca', async ({ page }) => {
+  const empresa = await criarEmpresa(page, 'ACME Comércio');
+  const pc = await Computador.ligar(empresa.codigo, 'NOTE-ANA', '2003', 'Ana Souza');
+  await pc.abrirCanal();
+  expect(await pc.dizerRamal('conectado', 60)).toBe(204);
+  await abrir(page, empresa.caminho);
+  await esperarEstado(page, 'Ana Souza', 'Online', 'há 1 min');
+
+  // A marca manda o formulário ao mudar: enquanto o ponteiro está nela, ou no texto dela, as linhas não mudam de lugar.
+  await linha(page, 'Ana Souza').getByText('Manda a localização').hover();
+  expect(await pc.dizerRamal('erro', 720)).toBe(204);
+  await rodadaSemVolta(page);
+  await esperarEstado(page, 'Ana Souza', 'Online', 'há 1 min');
+  await linha(page, 'Ana Souza').getByText('Mostra o mapa').hover();
+  await rodadaSemVolta(page);
+  await esperarEstado(page, 'Ana Souza', 'Online', 'há 1 min');
+
+  await page.mouse.move(0, 0);
+  await rodada(page);
+  await esperarEstado(page, 'Ana Souza', 'Sem registro', 'há 12 min · o app diz “Erro no cadastro”');
+});
+
 test('a rolagem para o lado fica onde estava', async ({ page }) => {
   const empresa = await criarEmpresa(page, 'ACME Comércio');
   const pc = await Computador.ligar(empresa.codigo, 'NOTE-ANA', '2003', 'Ana Souza');
@@ -534,6 +556,17 @@ function expedienteDeAgora(): { inicio: string; fim: string } {
   const agora = Date.now();
   return { inicio: hm(agora - 3_600_000), fim: hm(agora + 3_600_000) };
 }
+
+test('com a localização ligada e o expediente à mostra, a página não rola para o lado no celular', async ({ page }) => {
+  const empresa = await criarEmpresa(page, 'ACME Comércio');
+  await Computador.ligar(empresa.codigo, 'NOTE-ANA', '2003', 'Ana Souza');
+  await page.goto(empresa.caminho);
+  await cartaoLocalizacao(page).getByRole('button', { name: 'Ligar a localização' }).click();
+  await expect(cartaoLocalizacao(page).getByLabel('Início, segunda-feira')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(cartaoLocalizacao(page).getByLabel('Fim, sexta-feira')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+});
 
 test('liga a localização, guarda o expediente e mostra os erros', async ({ page }) => {
   // Os dois horários que não valem voltam com o 400 da página de erro, e o console do Chromium o anota.
