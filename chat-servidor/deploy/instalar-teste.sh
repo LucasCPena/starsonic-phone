@@ -76,6 +76,7 @@ done
 inicial='{"endereco": "chat.exemplo.com.br", "dados": "/var/lib/starsonic-chat"}'
 com_8443='{"endereco": "chat.exemplo.com.br", "dados": "/var/lib/starsonic-chat", "porta": 8443}'
 com_origens='{"endereco": "chat.exemplo.com.br", "dados": "/var/lib/starsonic-chat", "origens": ["https://a.exemplo.com.br"]}'
+com_mapa='{"endereco": "chat.exemplo.com.br", "dados": "/var/lib/starsonic-chat", "mapa": {"credito": "Mapa de exemplo"}}'
 # cenario_mudar <cenário> <versão do programa> <config.json no começo> <comando|argumento[|argumento]>...: roda os comandos
 # um depois do outro, na mesma pasta, e para no primeiro que falha. A saída do último vai para $SAIDAS/ultima.
 cenario_mudar() {
@@ -153,6 +154,9 @@ confere "porta: a corrida com o RestartSec" "falhou|$inicial|limpo" "$(cenario_p
 confere "porta: o restart falha" "falhou|$inicial|limpo" "$(cenario_porta restart-falha 0.1.1 8443 "$inicial")"
 confere "porta: a conexão cai no meio" "falhou|$inicial|limpo" "$(cenario_porta ctrl-c 0.1.1 8443 "$inicial")"
 confere "porta: com origens" "falhou|$com_origens|limpo" "$(cenario_porta normal 0.1.1 8443 "$com_origens")"
+confere "porta: com mapa, recusa e não muda" "falhou|$com_mapa|limpo" "$(cenario_porta normal 0.1.1 8443 "$com_mapa")"
+confere "porta: com mapa, o erro diz o motivo" sim "$(if grep -q 'tem "mapa"' "$SAIDAS/ultima"; then echo sim; else echo não; fi)"
+confere "porta: com mapa, nenhum restart" "" "$(cat "$SAIDAS/restarts")"
 
 # --- o certificadoDoVideo: o IP da VM do vídeo, o config.json e o comando video ---
 for ip in 10.0.0.20 10.255.255.255 172.16.0.1 172.31.255.254 192.168.1.9 10.0.0.0; do
@@ -195,6 +199,9 @@ confere "video: programa antigo" "falhou|$inicial|limpo" "$(cenario_mudar normal
 confere "video: com origens, recusa e não muda" "falhou|$com_origens|limpo" "$(cenario_mudar normal 0.2.0 "$com_origens" "mudar_video|video.exemplo.com.br|10.0.0.20")"
 confere "video: com origens, o erro diz o motivo" sim "$(if grep -q 'tem "origens"' "$SAIDAS/ultima"; then echo sim; else echo não; fi)"
 confere "video: com origens, nenhum restart" "" "$(cat "$SAIDAS/restarts")"
+confere "video: com mapa, recusa e não muda" "falhou|$com_mapa|limpo" "$(cenario_mudar normal 0.2.0 "$com_mapa" "mudar_video|video.exemplo.com.br|10.0.0.20")"
+confere "video: com mapa, o erro diz o motivo" sim "$(if grep -q 'tem "mapa"' "$SAIDAS/ultima"; then echo sim; else echo não; fi)"
+confere "video: com mapa, nenhum restart" "" "$(cat "$SAIDAS/restarts")"
 confere "video: o nome do próprio chat" "falhou|$inicial|limpo" "$(cenario_mudar normal 0.2.0 "$inicial" "mudar_video|chat.exemplo.com.br|10.0.0.20")"
 confere "video: o nome do próprio chat, nenhum restart" "" "$(cat "$SAIDAS/restarts")"
 for v in https://video.exemplo.com.br video.exemplo.com.br:7443 Video.Exemplo.com.br video 203.0.113.10 video.exemplo.com.br/x; do

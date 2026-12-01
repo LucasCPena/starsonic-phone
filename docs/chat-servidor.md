@@ -677,7 +677,7 @@ O celular aparece como um desenho entre os aparelhos da pessoa. **O estado do ra
    - O `credito` não pode ficar vazio.
    - Uma chave que não existe dentro do `"mapa"` faz o chat recusar o arquivo e não subir. Faltando o `endereco` ou o `credito`, vale o do OpenStreetMap, e o `"mapa"` pode faltar inteiro.
    - Reinicie o chat depois (`sudo systemctl restart starsonic-chat`) e confira com o passo 4 que ele subiu.
-   - **Atenção ao `instalar.sh`.** Os comandos `porta` e `video` (passos 1 e 9) gravam o `config.json` de novo, só com o endereço, os dados, a porta e o `certificadoDoVideo`. Um arquivo com mais de uma linha é recusado por eles, com a frase de que foi mudado à mão e que a troca é à mão; um `"mapa"` posto na linha única seria perdido sem aviso. Depois de rodar um dos dois, confira o `config.json` e ponha o `"mapa"` de volta.
+   - **Atenção ao `instalar.sh`.** Com o `"mapa"` no `config.json`, os comandos `porta` e `video` (passos 1 e 9) recusam, sem mudar nada, e pedem que a troca seja feita à mão no arquivo, como já fazem com o `"origens"`. Para mudar a porta ou ligar o repasse do vídeo depois disso, edite o `config.json` à mão.
 
 **As imagens que o servidor guarda.** Para não buscar a mesma imagem toda hora, o chat guarda uma cópia em disco, em `<dados>/mapa` (por padrão, `/var/lib/starsonic-chat/mapa`), com uma pasta para cada empresa.
 
