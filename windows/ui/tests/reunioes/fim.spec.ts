@@ -417,6 +417,39 @@ test('a troca de conta tira a pessoa da reunião', async ({ page }) => {
   expect(await soVoz(page)).toEqual([false, true, false]);
 });
 
+test('um pronta depois da troca de conta, antes do fim, não ganha um passe', async ({ page }) => {
+  // O relógio parado: os 2 s do `sair` não passam, e a vista fica saindo enquanto o teste manda o `pronta`.
+  const { pagina } = await naReuniao(page, { cenario: 'chat-duas-contas', relogio: true });
+  let pedidosDoPasse = 0;
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname.endsWith('/passe')) pedidosDoPasse += 1;
+  });
+  await mudarEstado(page, (s) => {
+    const conta = s.contas.find((c: { ramal: string }) => c.ramal === CAIXA.ramal);
+    return {
+      ...s,
+      contas: s.contas.map((c: { id: string }) => ({ ...c, emUso: c.id === conta.id })),
+      conta: { ...conta, status: 'conectado', texto: `Conectado · ${conta.servidor}`, internet: true },
+    };
+  });
+  await page.clock.runFor(1);
+  await expect.poll(() => tipos(pagina)).toContain('sair');
+
+  // A página, ainda de pé, manda um `pronta`: nenhum passe é pedido nem vai à página da pessoa de antes.
+  await pagina.mandar({ tipo: 'pronta' });
+  // O `link` que vem depois, em ordem, diz que o app já tratou o `pronta`.
+  await pagina.mandar({ tipo: 'link', url: 'https://exemplo.com/depois-do-pronta' });
+  await esperarComando(page, { cmd: 'reuniaoLink', url: 'https://exemplo.com/depois-do-pronta' });
+  await page.clock.runFor(1);
+  expect(pedidosDoPasse).toBe(0);
+  expect((await tipos(pagina)).filter((t) => t === 'passe')).toHaveLength(1);
+
+  // Os 2 s sem o `fim`: a vista fecha assim mesmo, com o aviso da conta.
+  await page.clock.runFor(2_000);
+  await expect(quadro(page)).toHaveCount(0);
+  await expect(aviso(page, CONTA_MUDOU)).toBeVisible();
+});
+
 test('o chat desligado tira a pessoa da reunião, com o aviso do computador', async ({ page }) => {
   const { pagina } = await naReuniao(page, { relogio: true });
   await botao(page, 'Telefone').click();

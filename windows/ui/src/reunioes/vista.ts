@@ -577,7 +577,9 @@ export class ReuniaoNoApp {
   }
 
   private aPaginaEstaPronta(): void {
-    if (this.v.reuniao === null) return;
+    // A vista que está saindo (o `sair` sem o `fim`, depois da troca de conta ou de qualquer fim) não dá passe: o novo
+    // seria da conta de agora, e a página é a da pessoa de antes.
+    if (this.v.reuniao === null || this.saindo !== null) return;
     if (!this.jaPronta && this.passe !== null) {
       this.jaPronta = true;
       clearTimeout(this.relogio);
