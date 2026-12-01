@@ -46,6 +46,7 @@ public:
     bool refuse = false;
     bool refuseRoom = false;
     bool refuseTransfers = false;
+    bool refuseAnswers = false;   // Answer anota o pedido e devolve false (nenhum microfone abriu: ninguem atendeu)
     std::function<void(int)> duringMakeCall;
     std::function<void(int)> duringRoomAdd;
 
@@ -67,7 +68,7 @@ public:
     bool Answer(int callId, bool video) override {
         answers.push_back(callId);
         answersVideo.push_back(video);
-        return true;
+        return !refuseAnswers;
     }
     bool SetCamera(int callId, bool on) override {
         cameras.emplace_back(callId, on);

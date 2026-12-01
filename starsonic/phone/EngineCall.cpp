@@ -436,7 +436,7 @@ void CallTable::Transferred(EngineCall* call, int sipCode) {
     if (targetPjsuaId != PJSUA_INVALID_ID) pjsua_call_hangup(targetPjsuaId, 0, nullptr, nullptr);
 }
 
-int CallTable::Make(pj::Account& account, const std::string& uri, bool video) {
+int CallTable::Make(pj::Account& account, const std::string& uri, bool video, const std::function<bool()>& prepare) {
     EngineCall* call = nullptr;
     int callId = 0;
     unsigned videoCount = 0;
@@ -482,6 +482,11 @@ int CallTable::Make(pj::Account& account, const std::string& uri, bool video) {
 #else
         (void)video;
 #endif
+    }
+    // O som da ligação (se o motor o pede) antes de qualquer mudança nas ligações: sem ele, a vaga volta e nada sai.
+    if (prepare && !prepare()) {
+        FinishDial(call, callId, false, nullptr);
+        return -1;
     }
     // A outra, se há, vai para a espera antes de a nova sair, e fica nela mesmo se a nova não sai. Com a sala de pé,
     // nada vai para a espera: a nova tira você da sala só depois do makeCall (abaixo).
@@ -565,7 +570,7 @@ void CallTable::FinishDial(EngineCall* call, int callId, bool made, const std::f
     if (hadRoom) Route();
 }
 
-bool CallTable::Answer(int callId, bool video) {
+bool CallTable::Answer(int callId, bool video, const std::function<bool()>& prepare) {
     int pjsuaId = PJSUA_INVALID_ID;
     unsigned videoCount = 0;
     int recvOnly = -1;
@@ -579,6 +584,7 @@ bool CallTable::Answer(int callId, bool video) {
         }
     }
     if (pjsuaId == PJSUA_INVALID_ID) return false;
+    if (prepare && !prepare()) return false;   // o som da ligação: sem ele, ninguém atende
     // Atende primeiro: se o 200 não sai, nada muda na outra. O 200 repete o setting do 180 (ou do 183), mesmo que a
     // negociação do 183 tenha recusado o vídeo: o pjsua guarda o primeiro e reclama de um diferente.
 #if PJMEDIA_HAS_VIDEO

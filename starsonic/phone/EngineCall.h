@@ -248,8 +248,12 @@ public:
     // Da API: thread registrada no PJLIB, um pedido por vez (o motor serializa). uri é a URI SIP inteira.
     // video: a oferta leva o vídeo (com o VideoEnabled; sem ele, o refused); sem o vídeo no motor, nunca, e com a sala
     // de pé também não, sem o refused (a ligação de fora é só de voz).
-    int Make(pj::Account& account, const std::string& uri, bool video);
-    bool Answer(int callId, bool video);
+    // prepare (se há) roda depois das recusas da tabela (o motor saindo, ocupado) e antes de qualquer mudança nas
+    // ligações; false (nenhum microfone abriu): nada sai, -1 sem evento nenhum, como uma recusa.
+    int Make(pj::Account& account, const std::string& uri, bool video, const std::function<bool()>& prepare = nullptr);
+    // prepare (se há) roda depois que a tabela confirma a ligação atendível (sem ela, false sem rodar) e antes do
+    // 200; false (nenhum microfone abriu): ninguém atende, false.
+    bool Answer(int callId, bool video, const std::function<bool()>& prepare = nullptr);
     bool Reject(int callId);
     bool Hangup(int callId);
     bool Activate(int callId);

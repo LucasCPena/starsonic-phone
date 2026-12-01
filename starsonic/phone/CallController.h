@@ -451,6 +451,7 @@ private:
     void ClearEndMessage();
     void Publish();
     void AnswerRinging(const CallPtr& ringing, Effects& effects, bool video = false);
+    void UndoAnswer(const CallPtr& ringing, const CallPtr& other, const CallPtr& activeBefore, bool otherHeldBefore);
     bool RedialAsVoice(const CallPtr& call, int sipCode, Effects& effects);
     void StartAutoAnswer(const CallPtr& call);
     void CancelAutoAnswer();

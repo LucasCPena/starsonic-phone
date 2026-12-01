@@ -674,6 +674,10 @@ void DesktopApp::OnCameraProblem(CameraProblem problem) {
     Post([this, problem] { HandleCameraProblem(problem); });
 }
 
+void DesktopApp::OnMicrophoneProblem() {
+    Post([this] { HandleMicrophoneProblem(); });
+}
+
 void DesktopApp::OnLog(int level, const std::string& line) {
     Log("motor " + std::to_string(level) + ": " + line);
 }

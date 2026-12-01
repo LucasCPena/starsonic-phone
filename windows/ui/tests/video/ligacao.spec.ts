@@ -484,6 +484,29 @@ test('the video problem notices stay 5 seconds, the others 2', async ({ page }) 
   await expect(aviso('Ocupado'), 'Ocupado em +2,5 s').toHaveCount(0);
 });
 
+test('the microphone notice stays 5 seconds, not 2', async ({ page }) => {
+  const inicio = new Date('2026-12-01T10:00:00-03:00').getTime();
+  // O mesmo relógio parado do teste dos avisos do vídeo (ver o comentário dele).
+  await page.clock.install({ time: inicio });
+  await page.clock.pauseAt(inicio + 60_000);
+  await page.goto('/index.html?fake=video');
+  await page.clock.runFor(1_000);
+  await expect(page.locator('body[data-pronto]')).toHaveCount(1);
+  const texto =
+    'Não deu para usar o microfone. Confira se ele está conectado e tente de novo. ' +
+    'Se continuar, chame o suporte.';
+  const aviso = page.locator('.toast').getByText(texto, { exact: true });
+  await empurrar(page, { v: 1, type: 'toast', texto });
+  await page.clock.runFor(10);
+  await expect(aviso).toBeVisible();
+  await page.clock.runFor(2_990);
+  await expect(aviso, 'em +3 s').toBeVisible();
+  await page.clock.runFor(1_500);
+  await expect(aviso, 'em +4,5 s').toBeVisible();
+  await page.clock.runFor(1_000);
+  await expect(aviso, 'em +5,5 s').toHaveCount(0);
+});
+
 test('resizing the window keeps the video fitted', async ({ page }) => {
   await abrir(page, 'video');
   const area = remoto(page);

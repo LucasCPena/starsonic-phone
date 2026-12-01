@@ -85,6 +85,14 @@ public:
     // abre (o log ganha "camera: falhou (<código>)"); Disconnected, a câmera em uso que some. Só no motor do PJSIP com
     // o vídeo; sem o vídeo e no do baresip, nunca chega. Vazio por padrão.
     virtual void OnCameraProblem(CameraProblem /*problem*/) {}
+    // Nenhum microfone abriu (ou o PC não tem nenhum): sai numa ligação que não saiu (MakeCall devolveu -1), a cada
+    // tentativa de atender que falhou (Answer devolveu false; a ligação segue tocando, e atender de novo tenta de novo)
+    // e numa escolha de outro microfone no meio da ligação (SetAudioDevices) em que nenhum abriu. Antes o motor tenta,
+    // na ordem de AudioDevices, cada outro microfone (o primeiro que abre fica só para aquela ligação, com uma linha
+    // no log). Um erro do alto-falante não é um problema do microfone: nenhum aviso, como antes. Só com
+    // EngineConfig::tryOtherMicrophones (o Windows liga; o Android não: lá o motor segue o caminho de antes, sem
+    // tentativa e sem aviso); no motor do baresip, nunca chega. Vazio por padrão.
+    virtual void OnMicrophoneProblem() {}
     // A sala (RoomAdd) mudou: um evento a cada mudança de um campo do RoomInfo, com a sala inteira de agora. O que
     // traz um convidado novo (também o do nascimento da sala) chega antes do primeiro OnCallState da ligação dele; os
     // outros, depois do evento da ligação que os causou (o Confirmed que põe o convidado na sala, o Disconnected que o
@@ -109,6 +117,7 @@ struct EngineConfig {
     std::string userAgent;
     Profile profile;
     bool nullAudio = false;   // sem dispositivo de som (testes)
+    bool tryOtherMicrophones = false;   // o microfone que não abre: tenta os outros e avisa (OnMicrophoneProblem)
     int logLevel = 4;
     bool h264Available = false;   // o h264Available das escolhas de vídeo de fábrica que o Create aplica
     bool nullVideo = false;       // sem câmera (testes): o motor não usa as câmeras da PJSIP, como num PC sem câmera
@@ -488,7 +497,10 @@ public:
     // Escolhe o microfone e o alto-falante, para a ligação de agora e as próximas. -1 é o padrão do
     // sistema. Um id que não existe (ou que não serve para o papel: um alto-falante como microfone)
     // põe o padrão no lugar dele e devolve false; com os dois ids bons, devolve true. Com nullAudio o
-    // motor fica no dispositivo nulo (só confere os ids). O mudo (SetMute) continua valendo.
+    // motor fica no dispositivo nulo (só confere os ids). O mudo (SetMute) continua valendo. O -1 do alto-falante
+    // vira o padrão de saída do PJSIP (PJMEDIA_AUD_DEFAULT_PLAYBACK_DEV, -2), não o do microfone.
+    // Se o microfone escolhido não abre, MakeCall e Answer tentam os outros (ver OnMicrophoneProblem) só para aquela
+    // ligação: a escolha daqui não muda, e volta ao PJSIP assim que o som fecha, depois da ligação.
     bool SetAudioDevices(int captureId, int playbackId);
 
     // Rele os dispositivos de som do sistema (um headset entrou ou saiu): o PJSIP guarda a lista da abertura, e os

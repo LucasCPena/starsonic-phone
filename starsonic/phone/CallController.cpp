@@ -932,11 +932,37 @@ void CallController::AnswerRinging(const CallPtr& ringing, Effects& effects, boo
     ringing->answered = true;
     ringing->phase = Call::Phase::Connecting;
     const CallPtr other = OtherThan(ringing);
+    const CallPtr activeBefore = active_;
+    const bool otherHeldBefore = other && other->held;
     active_ = ringing;
     if (other) other->held = true;   // o motor a põe em espera no Answer
     const int id = ringing->id;
-    effects.push_back([this, id, video] { engine_.Answer(id, video); });
+    effects.push_back([this, id, video, ringing, other, activeBefore, otherHeldBefore] {
+        if (engine_.Answer(id, video)) return;
+        UndoAnswer(ringing, other, activeBefore, otherHeldBefore);
+    });
     Publish();
+}
+
+// O motor não atendeu (nenhum microfone abriu): nada foi ao ar e ele não pôs a outra em espera (o Answer só a põe
+// depois de atender). A ligação volta a tocar, a ativa e a espera da outra voltam ao que eram, e a pessoa vê a
+// recebida de novo (para recusar, ou atender outra vez com o microfone de volta).
+void CallController::UndoAnswer(const CallPtr& ringing, const CallPtr& other, const CallPtr& activeBefore,
+                                bool otherHeldBefore) {
+    Act([&](Effects&) {
+        const auto present = [this](const CallPtr& call) {
+            return call && std::find(calls_.begin(), calls_.end(), call) != calls_.end();
+        };
+        // Um evento do motor que chegou no meio (a outra parte desistiu) já mudou a ligação: nada a desfazer.
+        if (!present(ringing) || ringing->ending || !ringing->answered || ringing->phase != Call::Phase::Connecting) {
+            return;
+        }
+        ringing->answered = false;
+        ringing->phase = Call::Phase::Ringing;
+        if (active_ == ringing) active_ = present(activeBefore) ? activeBefore : nullptr;
+        if (present(other)) other->held = otherHeldBefore;
+        Publish();
+    });
 }
 
 // Com a trava: o Atender automático da recebida call, que chegou sem outra ligação: daqui a autoAnswerMs_, se

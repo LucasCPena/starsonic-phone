@@ -27,6 +27,11 @@ const char kPrivacy[] =
     "O Windows bloqueou a c\xc3\xa2mera para este app. Libere em Configura\xc3\xa7\xc3\xb5" "es do Windows \xe2\x86\x92 "
     "Privacidade e seguran\xc3\xa7" "a \xe2\x86\x92 C\xc3\xa2mera.";
 
+// 0.5.0-rc.2: o aviso do microfone que nao abre (UTF-8).
+const char kNoMicrophone[] =
+    "N\xc3\xa3o deu para usar o microfone. Confira se ele est\xc3\xa1 conectado e tente de novo. "
+    "Se continuar, chame o suporte.";
+
 const VideoSettings& LastSettings(const Harness& h) {
     REQUIRE_FALSE(h.port.videoSettings.empty());
     return h.port.videoSettings.back();
@@ -346,6 +351,29 @@ TEST_CASE("camera problems become the right toasts") {
     h.Run();
     CHECK(h.Toasts() == std::vector<std::string>({kPrivacy}));
     CHECK(h.cameraBlockedCalls >= 1);
+}
+
+TEST_CASE("no microphone becomes the friendly toast") {
+    Harness h;
+    h.Start();
+    h.posts.clear();
+    h.logs.clear();
+    h.app->OnMicrophoneProblem();
+    CHECK(h.Toasts().empty());   // so poe na fila
+    h.Run();
+    CHECK(h.Toasts() == std::vector<std::string>({kNoMicrophone}));
+    CHECK(AnyLogHas(h, "som: nenhum microfone abriu"));
+}
+
+TEST_CASE("the iPhone mode ignores the microphone problem") {
+    Harness h(Platform::IPhone);
+    h.Start();
+    h.posts.clear();
+    h.logs.clear();
+    h.app->OnMicrophoneProblem();
+    h.Run();
+    CHECK(h.Toasts().empty());
+    CHECK_FALSE(AnyLogHas(h, "som: nenhum microfone abriu"));
 }
 
 TEST_CASE("an OpenFailed without the cameraBlocked hook counts as not blocked") {

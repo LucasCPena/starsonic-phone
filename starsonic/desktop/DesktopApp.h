@@ -440,6 +440,9 @@ public:
     void OnBlf(const std::string& number, BlfState state) override;
     // 0.3.0: um problema da camera, na thread de eventos do motor: vai para a fila e vira um aviso (toast).
     void OnCameraProblem(CameraProblem problem) override;
+    // 0.5.0-rc.2: nenhum microfone abriu (a ligacao nao saiu ou nao foi atendida), na thread de eventos do motor: vai
+    // para a fila e vira um aviso (toast).
+    void OnMicrophoneProblem() override;
     // 0.3.0: o video de uma ligacao, na thread de eventos do motor: vai direto ao controlador, como o OnCallState.
     void OnCallVideo(int callId, const CallVideo& video) override;
     // 0.4.0: a sala de video, na thread de eventos do motor: vai direto ao controlador, como o OnCallVideo.
@@ -542,6 +545,7 @@ private:
     void VideoWindow(const std::string& mode, bool fixed);
     void HandleH264State(H264State state);
     void HandleCameraProblem(CameraProblem problem);
+    void HandleMicrophoneProblem();
     void H264Retry();
     bool VideoOn() const;
     void CameraCommand(bool on);

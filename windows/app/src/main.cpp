@@ -473,6 +473,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     EngineConfig engineConfig;
     engineConfig.userAgent = std::string("Starsonic Phone/") + STARSONIC_VERSION;
     engineConfig.profile = profile;
+    engineConfig.tryOtherMicrophones = true;   // 0.5.0-rc.2: o microfone que nao abre: os outros e o aviso
 #if STARSONIC_TEST_HOOKS
     if (GetEnvironmentVariableW(L"STARSONIC_SOM_NULO", nullptr, 0) > 1) {
         engineConfig.nullAudio = true;
