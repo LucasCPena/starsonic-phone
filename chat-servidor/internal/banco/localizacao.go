@@ -183,10 +183,3 @@ func (b *Banco) Motoristas(ctx context.Context, empresaID int64) ([]Motorista, e
 	}
 	return lista, linhas.Err()
 }
-
-// CelularesDaPessoa são os celulares ativos que agem como a pessoa agora, em ordem de id.
-func (b *Banco) CelularesDaPessoa(ctx context.Context, pessoaID int64) ([]int64, error) {
-	return lerIDs(ctx, b.db,
-		`SELECT id FROM computadores WHERE pessoa_id = ? AND saiu_em IS NULL AND tipo = 'celular' ORDER BY id`,
-		pessoaID)
-}

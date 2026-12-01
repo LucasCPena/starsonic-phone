@@ -390,36 +390,6 @@ func TestLocalizacao_EmpresasComLocalizacao(t *testing.T) {
 	}
 }
 
-func TestLocalizacao_CelularesDaPessoa(t *testing.T) {
-	b := abrirTeste(t)
-	ctx := context.Background()
-	e, _ := b.CriarEmpresa(ctx, "ACME Comércio Ltda")
-	pc := computadorTeste(t, b, e.ID, "PC")
-	cel1 := celularTeste(t, b, e.ID, "CEL-1")
-	cel2 := celularTeste(t, b, e.ID, "CEL-2")
-	cel3 := celularTeste(t, b, e.ID, "CEL-3")
-	ana, _ := entrar(t, b, pc, "2001", "Ana")
-	entrar(t, b, cel1, "2001", "Ana")
-	entrar(t, b, cel2, "2001", "Ana")
-	entrar(t, b, cel3, "2002", "Bia")
-
-	ids, err := b.CelularesDaPessoa(ctx, ana.ID)
-	if err != nil || !slices.Equal(ids, []int64{cel1.ID, cel2.ID}) {
-		t.Fatalf("celulares = %v, %v; queria %v", ids, err, []int64{cel1.ID, cel2.ID})
-	}
-	if err := b.TirarComputador(ctx, e.ID, cel1.ID); err != nil {
-		t.Fatal(err)
-	}
-	if ids, _ = b.CelularesDaPessoa(ctx, ana.ID); !slices.Equal(ids, []int64{cel2.ID}) {
-		t.Fatalf("depois de tirar um = %v", ids)
-	}
-	// Quem agora age como outra pessoa não conta.
-	entrar(t, b, cel2, "2002", "Bia")
-	if ids, _ = b.CelularesDaPessoa(ctx, ana.ID); len(ids) != 0 {
-		t.Fatalf("celulares da Ana = %v; queria nenhum", ids)
-	}
-}
-
 func TestPessoasDaEmpresa_LocalizacaoETipo(t *testing.T) {
 	b := abrirTeste(t)
 	ctx := context.Background()
