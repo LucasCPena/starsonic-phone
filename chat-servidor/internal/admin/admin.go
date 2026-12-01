@@ -32,6 +32,7 @@ import (
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/eventos"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/limites"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/localizacao"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/regras"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/reunioes"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/tempo"
@@ -109,6 +110,8 @@ type Deps struct {
 	Gerente *reunioes.Gerente
 	// Base é o começo do link das reuniões, sem a barra do fim (o mesmo da API): o link da reunião de teste.
 	Base string
+	// Localizacao é o serviço da localização dos motoristas, o mesmo da API.
+	Localizacao *localizacao.Servico
 }
 
 type painel struct {

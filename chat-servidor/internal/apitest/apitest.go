@@ -22,6 +22,7 @@ import (
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/armazem"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/eventos"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/localizacao"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/reunioes"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/tempo"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/video/videotest"
@@ -41,6 +42,8 @@ type Ambiente struct {
 	Video    *videotest.Falso  // o agente de vídeo falso, ligado ao Gerente e no ar; usa o Relogio
 	Gerente  *reunioes.Gerente // o gerente das reuniões, o mesmo da API
 	Base     string            // o começo do link das reuniões: o endereço do Servidor, em http
+	// Localizacao é o serviço da localização, o mesmo da API; usa o Relogio.
+	Localizacao *localizacao.Servico
 }
 
 // chaveVideo é a chave do agente falso: os bytes 0 a 31, a do vetor do docs/video-agente.md.
@@ -94,7 +97,8 @@ func Novo(t *testing.T) *Ambiente {
 	falso := videotest.NovoFalso(chaveVideo(), rel.Agora)
 	g := reunioes.Novo(reunioes.Deps{Banco: b, Avisos: hub, Relogio: rel})
 	g.Ligar(falso)
-	srv.Config.Handler = api.Novo(api.Deps{Banco: b, Hub: hub, Armazem: arm, Gerente: g, Base: base})
+	loc := localizacao.Novo(b, hub, rel)
+	srv.Config.Handler = api.Novo(api.Deps{Banco: b, Hub: hub, Armazem: arm, Gerente: g, Base: base, Localizacao: loc})
 	srv.Start()
 	t.Cleanup(func() {
 		srv.Close()
@@ -102,7 +106,7 @@ func Novo(t *testing.T) *Ambiente {
 		b.Fechar()
 	})
 	return &Ambiente{T: t, Dir: dir, Caminho: caminho, Banco: b, Relogio: rel, Hub: hub,
-		Armazem: arm, Arquivos: pastaArquivos, Servidor: srv, Video: falso, Gerente: g, Base: base}
+		Armazem: arm, Arquivos: pastaArquivos, Servidor: srv, Video: falso, Gerente: g, Base: base, Localizacao: loc}
 }
 
 // LigarComPessoa liga um computador na empresa e faz ele agir como a pessoa do ramal. Devolve a chave do

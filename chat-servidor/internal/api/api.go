@@ -14,6 +14,7 @@ import (
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/eventos"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/limites"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/localizacao"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/reunioes"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/segredo"
 )
@@ -37,6 +38,8 @@ type Deps struct {
 	// Canais guarda os canais abertos da página, para o desligamento os fechar com 1001 (o servidor chama o
 	// Encerrar). Sem ele, a API usa um só dela, que ninguém encerra.
 	Canais *Canais
+	// Localizacao é o serviço da localização dos motoristas, o mesmo da página de administração.
+	Localizacao *localizacao.Servico
 }
 
 type servidor struct {

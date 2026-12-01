@@ -25,6 +25,7 @@ import (
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/armazem"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/eventos"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/localizacao"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/pagina"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/reunioes"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/tarefas"
@@ -63,6 +64,8 @@ type Deps struct {
 	// Base é o começo do link das reuniões, sem a barra do fim: https:// mais o hostPublico em produção, e http://
 	// mais o endereço em que o chat escuta no modo de teste.
 	Base string
+	// Localizacao é o serviço da localização dos motoristas: o da API e o da página de administração.
+	Localizacao *localizacao.Servico
 }
 
 // Montar monta o servidor: a API em /api/v1/, a página de administração em /admin/, e a raiz
@@ -79,9 +82,9 @@ func montar(d Deps) (http.Handler, *sync.WaitGroup, *api.Canais) {
 	mux := http.NewServeMux()
 	canais := api.NovosCanais()
 	mux.Handle("/api/v1/", api.Novo(api.Deps{Banco: d.Banco, Hub: d.Hub, Armazem: d.Armazem, Origens: d.Origens,
-		Gerente: d.Gerente, Base: d.Base, Canais: canais}))
+		Gerente: d.Gerente, Base: d.Base, Canais: canais, Localizacao: d.Localizacao}))
 	mux.Handle("/admin/", registrarAdmin(admin.Novo(admin.Deps{Banco: d.Banco, Hub: d.Hub, Armazem: d.Armazem, Teste: d.Teste,
-		Gerente: d.Gerente, Base: d.Base})))
+		Gerente: d.Gerente, Base: d.Base, Localizacao: d.Localizacao})))
 	// A página das reuniões não passa pelo registrarAdmin: o código do link vai no caminho e não vai para o log.
 	// As origens a mais para mostrar a página dentro de si só valem no modo de teste: fora dele, o d.Origens é o do CORS
 	// do config, e só o app (pagina.OrigemDoApp) pode emoldurar a página.
@@ -404,8 +407,10 @@ func rodar(ctx context.Context, c Config, teste bool, base string, servicos func
 	}
 	hub := eventos.NovoHub(eventos.Config{})
 	gerente := reunioes.Novo(reunioes.Deps{Banco: b, Avisos: hub, Relogio: tempo.Real()})
+	loc := localizacao.Novo(b, hub, tempo.Real())
 	ligarVideo(ctx, b, gerente, teste)
-	h, sockets, canais := montar(Deps{Banco: b, Hub: hub, Armazem: a, Origens: c.Origens, Teste: teste, Gerente: gerente, Base: base})
+	h, sockets, canais := montar(Deps{Banco: b, Hub: hub, Armazem: a, Origens: c.Origens, Teste: teste, Gerente: gerente, Base: base,
+		Localizacao: loc})
 
 	// O ctx das tarefas acaba junto com o ctx do servidor, ou seja, quando o desligamento
 	// começa (ou, se um servidor falhar, no defer abaixo). O defer espera as tarefas voltarem;
@@ -423,10 +428,17 @@ func rodar(ctx context.Context, c Config, teste bool, base string, servicos func
 		defer close(gerenteFeito)
 		gerente.Rodar(ctxTarefas)
 	}()
+	// A varredura do expediente da localização para junto das tarefas.
+	locFeita := make(chan struct{})
+	go func() {
+		defer close(locFeita)
+		loc.Rodar(ctxTarefas)
+	}()
 	defer func() {
 		pararTarefas()
 		<-tarefasFeitas
 		<-gerenteFeito
+		<-locFeita
 	}()
 
 	lista := servicos(h)
