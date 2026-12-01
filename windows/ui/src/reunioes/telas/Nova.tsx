@@ -2,10 +2,10 @@
 // Assunto (opcional, até 120 caracteres), o Dia e a Hora (abrindo no dia de hoje e na próxima meia hora), até quando o
 // link vale (o fim do dia da reunião, ou outro dia e hora) e o "Criar a reunião". Os erros vão num `alert`, junto do
 // campo deles (as três regiões ficam montadas e só trocam o texto), e o formulário fica como estava: os dois da
-// conferência (o dia que passou, a validade além dos 31 dias), os do servidor (as 100 reuniões, o 400 de um dos campos, o 429) e a falta de resposta. Enquanto o pedido está no ar,
-// o botão fica `aria-disabled` (um `disabled` com o foco o jogaria para o fundo da página) e ignora o clique: um
-// segundo clique (ou um Enter) não cria outra. Deu certo: a pessoa volta à aba, e o link já
-// foi copiado.
+// conferência (o dia que passou, a validade além dos 31 dias), os do servidor (as 100 reuniões, o 400 de um dos
+// campos, o 429) e a falta de resposta. Enquanto o pedido está no ar, o botão fica `aria-disabled` (um `disabled`
+// com o foco o jogaria para o fundo da página) e ignora o clique: um segundo clique (ou um Enter) não cria outra.
+// Deu certo: a pessoa volta à aba, e o link já foi copiado.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { BackBar } from '../../components/BackBar';
 import { ErroChat } from '../../chat/api';

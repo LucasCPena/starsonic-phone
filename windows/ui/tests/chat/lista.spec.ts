@@ -395,7 +395,8 @@ test('a message counted by the list reread and also by its event counts once', a
   corpo.conversas[0].ultima = primeira!.conversas[0].ultima;
   await presas[0].fulfill({ response: lida, json: corpo });
 
-  // A leitura presa traz a contagem com a mensagem e a `ultima` sem ela: o app confere com uma leitura nova (o 3º pedido).
+  // A leitura presa traz a contagem com a mensagem e a `ultima` sem ela: o app confere com uma leitura nova (o 3º
+  // pedido).
   await expect.poll(() => pedidos).toBe(3);
   await depoisDoQueChegou(page);
   await expect(linhas(page).first().locator('.chat-numero')).toHaveText('2');

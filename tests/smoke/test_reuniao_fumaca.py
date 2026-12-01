@@ -24,7 +24,9 @@ class ArgumentsTest(unittest.TestCase):
         base = "--remote-debugging-port=9333 --autoplay-policy=no-user-gesture-required"
         fake = base + " --use-fake-device-for-media-stream"
         self.assertEqual(reuniao_fumaca.meeting_arguments(base), fake)
-        self.assertEqual(reuniao_fumaca.meeting_arguments(base, "pedaco"), fake + " --auto-select-desktop-capture-source=Entire")
+        self.assertEqual(
+            reuniao_fumaca.meeting_arguments(base, "pedaco"), fake + " --auto-select-desktop-capture-source=Entire"
+        )
         # So a tentativa que capturou na prova no WebView2 de verdade ficou; as outras saíram.
         for gone in ("inteiro", "falsa"):
             with self.assertRaises(KeyError):
