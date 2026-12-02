@@ -705,7 +705,7 @@ O celular aparece como um desenho entre os aparelhos da pessoa. **O estado do ra
 
 **As posições ficam só na memória.** O chat guarda a última posição de cada pessoa na memória do programa, e em lugar nenhum mais: não vão para o banco, nem para a cópia de segurança, nem para os registros do passo 10, nem para as mensagens de erro, nem para a página de administração. Elas somem no fim do expediente, na pausa, quando a marca é tirada, quando a pessoa ou o celular sai do chat, quando o celular passa para outra conta, quando a empresa desliga a localização ou é apagada, e quando o serviço reinicia. Depois de um reinício (uma atualização, por exemplo), o mapa fica sem posições por até 2 minutos, e os celulares mandam de novo sozinhos.
 
-**O limite.** Cada celular manda até 10 posições por minuto (o celular manda uma a cada minuto ou dois), e cada PC pede até 1.200 imagens do mapa por minuto. Passando disso, o chat responde que há pedidos demais, e o app espera e tenta de novo.
+**O limite.** Cada celular manda até 10 posições por minuto (o celular manda uma a cada minuto ou dois), e cada PC pede até 1.200 imagens do mapa por minuto. Passando disso, o chat responde que há pedidos demais, e o app espera e tenta de novo. Para as imagens do mapa, o app do Windows tenta cada imagem que falhou uma vez mais, uns 40 segundos depois, e depois a deixa cinza até o mapa mudar de vista.
 
 **Se algo não funciona:**
 

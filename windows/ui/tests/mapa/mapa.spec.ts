@@ -273,8 +273,19 @@ test('a janela muda de tamanho', async ({ page }) => {
   expect((await area(page).boundingBox())!.width).toBeLessThan(400);
 });
 
+const RETENTATIVA_MS = 40_000;
+const BOA = (r: import('@playwright/test').Route) => r.fallback();
+
+/** Quantas vezes cada endereço foi pedido. */
+function contar(urls: string[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const u of urls) m.set(u, (m.get(u) ?? 0) + 1);
+  return m;
+}
+
 test('a imagem que falha', async ({ page }) => {
   const c = await comPinos(`${EMPRESA} falha`);
+  await page.clock.install();
   await page.route(IMAGEM, (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"erro":"mapa"}' }));
   const vistas = vigiarImagens(page);
   await abrirOMapa(page, c);
@@ -284,17 +295,77 @@ test('a imagem que falha', async ({ page }) => {
   await expect(page.locator('.mapa-leaflet img.leaflet-tile:not(.mapa-quadrado-cinza)')).toHaveCount(0);
   const cinza = await page.locator('.mapa-quadrado-cinza').first().evaluate((e) => getComputedStyle(e).backgroundColor);
   expect(cinza).toBe('rgb(217, 221, 230)');
-  // Nenhuma é pedida de novo enquanto a vista é a mesma.
-  const quantos = vistas.pedidos.length;
-  await page.waitForTimeout(1500);
-  expect(vistas.pedidos.length).toBe(quantos);
-  expect(new Set(vistas.urls()).size).toBe(vistas.urls().length);
-  // A lista responde, e a vista nova pede só imagens novas.
+  // Cada endereço é pedido uma vez, e nenhum de novo antes dos ~40 s.
+  await page.waitForTimeout(800);
+  const primeiros = [...new Set(vistas.urls())];
+  expect(primeiros.length).toBeGreaterThan(0);
+  expect(vistas.urls().length).toBe(primeiros.length);
+  // Só as imagens que ainda estão no mapa ganham a nova tentativa (as que saíram dele durante a abertura, não).
+  const cinzas = await page.locator('.mapa-quadrado-cinza').count();
+  await page.clock.fastForward(RETENTATIVA_MS - 5_000);
+  await page.waitForTimeout(800);
+  expect(vistas.urls().length).toBe(primeiros.length);
+  // As imagens voltam a ser boas; passados os ~40 s, cada quadrado cinza é pedido mais uma vez e mostra a imagem.
+  await page.unroute(IMAGEM);
+  await page.route(IMAGEM, BOA);
+  await page.clock.fastForward(6_000);
+  await expect(page.locator('.mapa-quadrado-cinza')).toHaveCount(0);
+  await expect(page.locator('.mapa-leaflet img.leaflet-tile')).not.toHaveCount(0);
+  expect(vistas.urls().length).toBe(primeiros.length + cinzas);
+  expect(contar(vistas.urls()).size).toBe(primeiros.length);
+  // Nenhum endereço é pedido uma terceira vez.
+  await page.clock.fastForward(5 * RETENTATIVA_MS);
+  await page.waitForTimeout(800);
+  expect(Math.max(...contar(vistas.urls()).values())).toBe(2);
+});
+
+test('a imagem que falha duas vezes fica cinza até a vista mudar', async ({ page }) => {
+  const c = await comPinos(`${EMPRESA} falha duas`);
+  await page.clock.install();
+  await page.route(IMAGEM, (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"erro":"mapa"}' }));
+  const vistas = vigiarImagens(page);
+  await abrirOMapa(page, c);
+  await expect.poll(() => page.locator('.mapa-quadrado-cinza').count()).toBeGreaterThan(0);
+  await page.waitForTimeout(800);
+  const primeiros = vistas.urls().length;
+  const cinzas = await page.locator('.mapa-quadrado-cinza').count();
+  await page.clock.fastForward(RETENTATIVA_MS + 1_000);
+  await expect.poll(() => vistas.urls().length).toBe(primeiros + cinzas);
+  await page.clock.fastForward(10 * RETENTATIVA_MS);
+  await page.waitForTimeout(800);
+  expect(vistas.urls().length).toBe(primeiros + cinzas);
+  expect(Math.max(...contar(vistas.urls()).values())).toBe(2);
+  await expect.poll(() => page.locator('.mapa-quadrado-cinza').count()).toBeGreaterThan(0);
+  // A vista nova pede só imagens novas, e a lista responde.
   await nome(page, 'Bruno Lima').click();
   await expect.poll(() => estaNoCentro(page, 'Bruno')).toBe(true);
+});
+
+test('a imagem que saiu do mapa antes dos 40 s não é pedida de novo', async ({ page }) => {
+  const c = await comPinos(`${EMPRESA} falha saiu`);
+  await page.clock.install();
+  await page.route(IMAGEM, (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"erro":"mapa"}' }));
+  const vistas = vigiarImagens(page);
+  await abrirOMapa(page, c);
+  await expect.poll(() => page.locator('.mapa-quadrado-cinza').count()).toBeGreaterThan(0);
   await page.waitForTimeout(800);
-  expect(new Set(vistas.urls()).size).toBe(vistas.urls().length);
-  await expect(page.locator('.mapa-leaflet img.leaflet-tile:not(.mapa-quadrado-cinza)')).toHaveCount(0);
+  const antigas = new Set(vistas.urls());
+  // O zoom 16 no Bruno: as imagens do zoom de antes saem do mapa.
+  await nome(page, 'Bruno Lima').click();
+  await expect.poll(() => estaNoCentro(page, 'Bruno')).toBe(true);
+  await page.clock.fastForward(2_000);
+  await page.waitForTimeout(800);
+  const novas = new Set(vistas.urls().filter((u) => !antigas.has(u)));
+  expect(novas.size).toBeGreaterThan(0);
+  const antes = vistas.urls().length;
+  await page.unroute(IMAGEM);
+  await page.route(IMAGEM, BOA);
+  await page.clock.fastForward(RETENTATIVA_MS);
+  await expect.poll(() => vistas.urls().length).toBeGreaterThan(antes);
+  await page.waitForTimeout(800);
+  const depois = vistas.urls().slice(antes);
+  for (const u of depois) expect(antigas.has(u), u).toBe(false);
+  expect(new Set(depois)).toEqual(novas);
 });
 
 test('o foco num motorista que saiu do mapa não muda a vista nem pinta a linha', async ({ page }) => {
