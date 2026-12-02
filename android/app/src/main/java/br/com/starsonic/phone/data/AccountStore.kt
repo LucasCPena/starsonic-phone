@@ -30,6 +30,16 @@ fun mesmaContaSip(a: Account?, b: Account?): Boolean =
     a === b || (a != null && b != null && a.address == b.address && a.transport == b.transport &&
         a.ramal == b.ramal && a.senha == b.senha)
 
+/** O tamanho máximo do nome da conta, em pontos de código. */
+internal const val NOME_MAX = 80
+
+/**
+ * Se o [nome] (já sem as pontas) serve de nome da conta: até [NOME_MAX] pontos de código e sem caracteres de controle.
+ * Vazio passa (conta sem nome); quem exige o nome confere isso antes. A tela Entrar e a ligação ao chat usam esta regra.
+ */
+internal fun nomeDaContaValido(nome: String): Boolean =
+    nome.codePointCount(0, nome.length) <= NOME_MAX && nome.none { Character.isISOControl(it) }
+
 /** Onde a conta fica gravada. Uma conta por celular. */
 interface AccountStore {
     /** A conta gravada, ou null (sem conta, ou a senha não pôde ser decifrada). */

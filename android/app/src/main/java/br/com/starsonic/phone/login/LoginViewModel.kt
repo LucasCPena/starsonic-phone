@@ -9,6 +9,7 @@ import br.com.starsonic.phone.core.LoginFlowHandle
 import br.com.starsonic.phone.core.Scheduled
 import br.com.starsonic.phone.data.Account
 import br.com.starsonic.phone.data.AccountStore
+import br.com.starsonic.phone.data.nomeDaContaValido
 import br.com.starsonic.phone.engine.SipGateway
 import br.com.starsonic.phone.engine.Transport
 import java.util.concurrent.Executor
@@ -150,7 +151,7 @@ class LoginViewModel(
         if (ramalCheck != Check.OK) return refuse(ramal)
         if (fields.senha.isEmpty()) return refuse(EMPTY_PASSWORD)
         val nome = fields.nome.trim()
-        if (nome.codePointCount(0, nome.length) > NOME_MAX || nome.any { Character.isISOControl(it) }) {
+        if (!nomeDaContaValido(nome)) {
             return refuse(NOME_LONGO)
         }
         val tried = Attempt(Account(server, fields.transport, ramal, fields.senha, nome))
@@ -247,11 +248,10 @@ class LoginViewModel(
         mutableState.update { it.copy(message = message, loading = false) }
     }
 
-    private companion object {
+    internal companion object {
         const val LOGIN_TIMEOUT_MILLIS = 15_000L
         const val NO_ANSWER = 0
         const val EMPTY_PASSWORD = "Digite a senha."
-        const val NOME_MAX = 80
         const val NOME_LONGO = "Use até 80 caracteres no nome da conta."
 
         /** A conta registrou, mas o Keystore ou o disco não a gravaram. */
