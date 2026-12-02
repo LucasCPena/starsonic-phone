@@ -33,7 +33,7 @@ interface Props {
 
 export function Lista({ motoristas, dentro, fuso, agora, pendentes, grande, foco, onFocar, onLigar, onPausa }: Props) {
   return (
-    <div class="mapa-lista-caixa">
+    <div class={dentro ? 'mapa-lista-caixa' : 'mapa-lista-caixa mapa-lista-caixa-fora'}>
       {!dentro && <p class="mapa-nota">{AVISO_FORA_DO_EXPEDIENTE}</p>}
       <ul class="mapa-lista">
         {motoristas.map((m) => {

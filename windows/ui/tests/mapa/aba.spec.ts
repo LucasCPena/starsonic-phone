@@ -192,6 +192,39 @@ test('a lista da janela grande', async ({ page }) => {
   await expect(linha(page, 'Igor Mendes').getByRole('button', { name: /^Igor Mendes · 2009/ })).toHaveCount(0);
 });
 
+test('a lista não perde espaço na janela padrão nem na mínima', async ({ page }) => {
+  const { c } = await motoristasDoQuadro(`${EMPRESA} espaco`);
+  await abrir(page, c);
+  await abrirOMapa(page);
+  // Padrão (400×720): a lista mostra pelo menos duas linhas inteiras, e o mapa cede de 262 px até 160 px.
+  const caixa = page.locator('.mapa-lista-caixa');
+  const linhas = page.locator('.mapa-linha');
+  const c1 = (await caixa.boundingBox())!;
+  const segunda = (await linhas.nth(1).boundingBox())!;
+  expect(segunda.y + segunda.height).toBeLessThanOrEqual(c1.y + c1.height + 0.5);
+  const mapa = (await page.locator('.mapa-area').boundingBox())!;
+  expect(mapa.height).toBeGreaterThanOrEqual(160);
+  expect(mapa.height).toBeLessThanOrEqual(262);
+  // Mínima (300×440): a aba rola por inteiro, e o Pausar do primeiro motorista é alcançável.
+  await page.setViewportSize({ width: 300, height: 440 });
+  const pausar = page.getByRole('button', { name: 'Pausar Bruno Lima' });
+  await pausar.scrollIntoViewIfNeeded();
+  const b = (await pausar.boundingBox())!;
+  expect(b.y).toBeGreaterThanOrEqual(0);
+  expect(b.y + b.height).toBeLessThanOrEqual(440);
+  expect(b.height).toBeGreaterThan(0);
+  await pausar.click();
+  await expect(page.getByRole('button', { name: 'Retomar Bruno Lima' })).toBeVisible();
+  // A grande continua com a lista à esquerda, de 380 px, e o mapa do tamanho do painel.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const lista = (await page.getByRole('complementary', { name: 'Motoristas' }).boundingBox())!;
+  expect(lista.x).toBe(0);
+  expect(lista.width).toBe(380);
+  const grande = (await page.getByRole('region', { name: 'O mapa' }).boundingBox())!;
+  expect(grande.x).toBe(380);
+  expect(Math.abs(grande.height - lista.height)).toBeLessThanOrEqual(1);
+});
+
 test('o Ligar disca o ramal', async ({ page }) => {
   const { c } = await motoristasDoQuadro(`${EMPRESA} ligar`);
   await abrir(page, c);
