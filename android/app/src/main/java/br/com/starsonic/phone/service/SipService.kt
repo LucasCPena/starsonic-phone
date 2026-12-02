@@ -226,12 +226,19 @@ class SipService : Service() {
     // fica em [accepted] (null: nem o specialUse, e o serviço fica como estava).
     private fun enterForeground(types: List<Int>): Int? {
         enteredLocating = types.first() and LOCATION != 0
+        // O texto vem do que o celular faz (localizando), o mesmo de [locatingText]: o início e o aviso concordam.
+        val text = if (app.location.ui.value.localizando) LOCATING_TEXT else null
+        val got = tryTypes(types, text)
+        // O controlador vê a posição falhar e manda o semLocalizacao; aqui só o motivo, uma vez, sem posição. Um
+        // microfone recusado, com a localização aceita, não entra.
+        if (locationLost(types, got)) app.note("primeiro plano: o Android não deixou o tipo da localização")
+        return got
+    }
+
+    private fun tryTypes(types: List<Int>, text: String?): Int? {
         for (type in types) {
             try {
                 val title = app.status.value.notificationTitle
-                // O texto da localização vai com o tipo dela: sem o tipo (o Android o recusou), a notificação não diz
-                // que localiza.
-                val text = if (type and LOCATION != 0) LOCATING_TEXT else null
                 val seq = notice.nextSeq()
                 ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(title, text, seq), type)
                 // A notificação do início chega à tela depois, pelo ActivityManager: até ela aparecer, os títulos
@@ -247,8 +254,6 @@ class SipService : Service() {
             } catch (e: SecurityException) {
                 // O microfone com o app em segundo plano (Android 14+), ou uma permissão que falta.
                 Log.w(TAG, "o serviço não entrou em primeiro plano (tipos $type)", e)
-                // O controlador vê a posição falhar e manda o semLocalizacao; aqui só o motivo, sem posição.
-                if (type and LOCATION != 0) app.note("primeiro plano: o Android não deixou o tipo da localização")
             }
         }
         return null

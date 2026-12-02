@@ -76,4 +76,22 @@ class ForegroundTypesTest {
             foregroundTypes(sdk = 30, call = true, microphone = true, location = true),
         )
     }
+
+    @Test
+    fun `the note is only for a location that was asked for and lost`() {
+        val asked = foregroundTypes(sdk = 34, call = false, microphone = false, location = true)
+        assertEquals(false, locationLost(asked, special or location))   // aceito
+        assertEquals(true, locationLost(asked, special))                // caiu na opção sem ele
+        assertEquals(true, locationLost(asked, null))                   // nenhuma opção entrou
+        val notAsked = foregroundTypes(sdk = 34, call = false, microphone = false, location = false)
+        assertEquals(false, locationLost(notAsked, special))
+        assertEquals(false, locationLost(notAsked, null))
+    }
+
+    @Test
+    fun `a refused microphone with the location accepted is not a lost location`() {
+        val call = foregroundTypes(sdk = 34, call = true, microphone = true, location = true)
+        // O Android recusou o microfone em segundo plano e aceitou phoneCall com a localização (o caso de Android 14).
+        assertEquals(false, locationLost(call, special or phoneCall or location))
+    }
 }
