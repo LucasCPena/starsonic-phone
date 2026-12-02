@@ -27,7 +27,13 @@ interface ChatStore {
      */
     fun save(link: ChatLink)
 
-    /** Apaga a ligação e a chave. Não espera o disco. */
+    /** A explicação da localização já foi vista (a pessoa tocou em Continuar). Lê o disco: fora da thread principal. */
+    fun explicacaoVista(): Boolean
+
+    /** Marca a explicação como vista. Grava no disco: fora da thread principal. */
+    fun marcarExplicacaoVista()
+
+    /** Apaga a ligação, a chave e a marca da explicação. Não espera o disco. */
     fun clear()
 }
 
@@ -66,6 +72,12 @@ class PreferencesChatStore(
         }
     }
 
+    override fun explicacaoVista(): Boolean = preferences.getBoolean(KEY_EXPLICACAO, false)
+
+    override fun marcarExplicacaoVista() {
+        preferences.edit().putBoolean(KEY_EXPLICACAO, true).commit()
+    }
+
     override fun clear() {
         preferences.edit().clear().apply()
     }
@@ -75,6 +87,7 @@ class PreferencesChatStore(
         private const val KEY_CHAVE = "chave-cifrada"
         private const val KEY_EMPRESA = "empresa"
         private const val KEY_ENTROU = "entrou-como"
+        private const val KEY_EXPLICACAO = "explicacao-vista"
         private val KEYS = listOf(KEY_CHAVE, KEY_EMPRESA, KEY_ENTROU)
     }
 }

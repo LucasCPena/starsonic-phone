@@ -61,6 +61,9 @@ import br.com.starsonic.phone.contacts.ContactsScreen
 import br.com.starsonic.phone.data.Account
 import br.com.starsonic.phone.data.CallSettings
 import br.com.starsonic.phone.engine.Transport
+import br.com.starsonic.phone.location.ExplainScreen
+import br.com.starsonic.phone.location.LocationUi
+import br.com.starsonic.phone.location.textoDoExpediente
 import br.com.starsonic.phone.login.LoginScreen
 import br.com.starsonic.phone.login.LoginViewModel
 import br.com.starsonic.phone.permissions.Grants
@@ -117,6 +120,10 @@ import kotlinx.coroutines.withContext
  *   incorretos." (com uma ligação em andamento, depois que ela acaba; com o Editar já aberto, o aviso aparece nele);
  *   com o app em segundo plano, a notificação fixa já mostra o aviso, e a próxima abertura vai para o Editar. Uma vez
  *   por recusa: quem sai do Editar não volta para ele até uma recusa nova.
+ * - A explicação da localização (a "divulgação em destaque" da Google Play): uma vez, na tela principal e fora de uma
+ *   ligação, quando a empresa ligou a localização e o celular manda a posição ([sends]); o Continuar grava a marca de
+ *   vista (nas preferências da ligação ao chat) e abre as Permissões, e o voltar deixa a marca sem gravar. Os avisos da
+ *   localização e a seção das Permissões leem as permissões do Android a cada volta ao app.
  * - A atualização (spec 7.6): cada abertura (onStart) confere o canal, se a última verificação tem mais de 24 h
  *   ([br.com.starsonic.phone.update.Updater]), e o aviso aparece sobre a tela principal (UpdateDialog); a confirmação
  *   do instalador do Android abre daqui, com o app na frente e sem uma ligação (com uma, quando ela acaba).
@@ -132,7 +139,7 @@ class MainActivity : ComponentActivity() {
         get() = application as App
 
     /** As telas. */
-    private enum class Screen { ENTRAR, PERMISSIONS, MAIN, EDIT, ABOUT, SETTINGS, CHAT }
+    private enum class Screen { ENTRAR, PERMISSIONS, MAIN, EDIT, ABOUT, SETTINGS, CHAT, EXPLAIN }
 
     // A tela de agora (null enquanto o app lê a conta gravada: a tela de abertura fica na frente). Só na thread
     // principal; sobrevive às recriações.
@@ -154,6 +161,10 @@ class MainActivity : ComponentActivity() {
 
     // Há conta gravada (a de quando o app abriu, ou a do Entrar). Só na thread principal.
     private var signedIn = false
+
+    // A explicação da localização já saiu da tela nesta abertura do app (o Continuar, ou o voltar, que deixa a marca de
+    // vista sem gravar e a traz de volta na próxima abertura). Só na thread principal.
+    private var explanationDismissed = false
 
     // Cada volta ao app (ON_RESUME): a faixa de avisos e a tela Permissões conferem de novo as permissões.
     private var resumes by mutableIntStateOf(0)
@@ -235,7 +246,18 @@ class MainActivity : ComponentActivity() {
                             deviceGuide(),
                             continuesAlone = permissionsReturn == Screen.MAIN,
                             onContinue = ::back,
+                            sends = sends(app.location.ui.collectAsState().value),
                         )
+                        Screen.EXPLAIN -> {
+                            val location by app.location.ui.collectAsState()
+                            // A empresa desligou a localização com a explicação na tela: nada a explicar.
+                            LaunchedEffect(sends(location)) { if (!sends(location)) screen = Screen.MAIN }
+                            ExplainScreen(
+                                empresa = location.empresa.orEmpty(),
+                                expediente = location.expediente?.let(::textoDoExpediente).orEmpty(),
+                                onContinue = ::continueExplanation,
+                            )
+                        }
                         Screen.MAIN -> MainScreen()
                         Screen.EDIT -> EditScreen()
                         Screen.ABOUT -> AboutScreen(BuildConfig.VERSION_NAME, onBack = ::back, onSendDiagnostics = ::sendDiagnostics)
@@ -390,8 +412,20 @@ class MainActivity : ComponentActivity() {
         val status by app.status.collectAsState()
         val ramal by app.connection.ramal.collectAsState()
         val settings by app.callSettings.settings.collectAsState()
-        val banner = remember(resumes) { Grants.read(this@MainActivity).banner }
+        val location by app.location.ui.collectAsState()
+        val sends = sends(location)
+        // As permissões e a localização do celular, lidas do Android a cada volta ao app (a ui do controlador só muda
+        // na volta seguinte dele).
+        val banner = remember(resumes, sends) { Grants.read(this@MainActivity, sends).banner }
         val call by app.calls.state.collectAsState()
+        val inCall = call != null
+        // A explicação abre uma vez, antes do pedido do Android, e nunca no meio de uma ligação: com uma, espera ela
+        // acabar. A marca de vista fica no disco, e é lida fora da thread principal.
+        LaunchedEffect(sends, inCall) {
+            if (!sends || inCall || explanationDismissed) return@LaunchedEffect
+            val seen = withContext(Dispatchers.IO) { app.chatStore.explicacaoVista() }
+            if (!seen && !explanationDismissed && app.calls.state.value == null) screen = Screen.EXPLAIN
+        }
         val message by app.calls.endMessage.collectAsState()
         val update by app.updater.ui.collectAsState()
         val (redial, redialName) = rememberRedial(app.recents, app.contacts)
@@ -524,10 +558,27 @@ class MainActivity : ComponentActivity() {
         screen = Screen.PERMISSIONS
     }
 
+    // O celular manda a posição: a empresa ligou, ele está ligado ao chat e manda ([LocationUi]).
+    private fun sends(ui: LocationUi): Boolean = ui.empresa != null && ui.ligada && ui.manda
+
+    // O Continuar da explicação: a marca de vista é gravada (fora da thread principal) e as Permissões abrem, e daí a
+    // tela principal. O voltar da explicação ([back]) não grava a marca.
+    private fun continueExplanation() {
+        explanationDismissed = true
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { app.chatStore.marcarExplicacaoVista() }
+            if (screen == Screen.EXPLAIN) {
+                permissionsReturn = Screen.MAIN
+                screen = Screen.PERMISSIONS
+            }
+        }
+    }
+
     // O voltar (o do Android e o da barra escura): do Editar, para onde ele abriu (sair no meio de uma tentativa a
     // desfaz); da tela Permissões (também o Continuar), para onde ela leva; das Configurações e do Sobre, a tela
     // principal.
     private fun back() {
+        if (screen == Screen.EXPLAIN) explanationDismissed = true
         screen = when (screen) {
             Screen.EDIT -> {
                 endLogin()
@@ -569,7 +620,7 @@ class MainActivity : ComponentActivity() {
             // A tela Entrar de uma conta nova não tem conta gravada para recusar.
             Screen.ENTRAR -> app.connection.refusalSeen(refusal)
             // Depois da tela Permissões, na tela principal.
-            Screen.PERMISSIONS -> Unit
+            Screen.PERMISSIONS, Screen.EXPLAIN -> Unit
         }
     }
 
@@ -644,7 +695,8 @@ class MainActivity : ComponentActivity() {
         private const val STATE_PERMISSIONS_RETURN = "volta-permissoes"
 
         // As telas em que o voltar do Android fica no app ([back]).
-        private val INNER_SCREENS = setOf(Screen.EDIT, Screen.ABOUT, Screen.SETTINGS, Screen.PERMISSIONS, Screen.CHAT)
+        private val INNER_SCREENS =
+            setOf(Screen.EDIT, Screen.ABOUT, Screen.SETTINGS, Screen.PERMISSIONS, Screen.CHAT, Screen.EXPLAIN)
 
         // As abas, na ordem da navegação de baixo (BottomNav).
         private const val TAB_KEYPAD = 0

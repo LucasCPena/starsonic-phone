@@ -41,6 +41,19 @@ class ChatStoreTest {
     }
 
     @Test
+    fun testExplicacaoVistaFicaNoArquivoEClearApaga() {
+        assertFalse(store.explicacaoVista())
+        store.marcarExplicacaoVista()
+        assertTrue(store.explicacaoVista())
+        assertTrue("a marca fica no mesmo arquivo da ligação", preferences.values.isNotEmpty())
+        store.save(link)
+        assertTrue("gravar a ligação não apaga a marca", store.explicacaoVista())
+        store.clear()
+        assertFalse("a marca sai junto com a ligação", store.explicacaoVista())
+        assertTrue(preferences.values.isEmpty())
+    }
+
+    @Test
     fun testChaveQueNaoAbreNaoLiga() {
         store.save(link)
         val outroCofre = PreferencesChatStore(preferences, object : br.com.starsonic.phone.data.PasswordSeal {

@@ -194,6 +194,17 @@ object StarsonicIcons {
         lineIcon("Speaking", path("M11 5L6 9H3v6h3l5 4V5z"), path("M15.5 8.5a5 5 0 0 1 0 7"))
     }
 
+    /** O alfinete do mapa: a localização, nas Permissões. */
+    val Location: ImageVector by lazy {
+        lineIcon("Location", path("M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"), circle(12f, 10f, 2.5f))
+    }
+
+    /** O computador: os gerentes veem a posição no PC, na explicação da localização. */
+    val Monitor: ImageVector by lazy { lineIcon("Monitor", rect(3f, 4f, 18f, 12f, 2f), path("M8 20h8M12 16v4")) }
+
+    /** O escudo: o que a Starsonic guarda, na explicação da localização. */
+    val Shield: ImageVector by lazy { lineIcon("Shield", path("M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z")) }
+
     /** O símbolo do Bluetooth, no mesmo traço (o Windows não tem: lá, o Áudio é um menu): o fone Bluetooth na ligação. */
     val Bluetooth: ImageVector by lazy { lineIcon("Bluetooth", path("M7 7l10 10-5 5V2l5 5L7 17")) }
 }

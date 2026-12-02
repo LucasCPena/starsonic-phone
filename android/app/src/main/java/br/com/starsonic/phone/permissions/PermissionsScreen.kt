@@ -64,7 +64,9 @@ import br.com.starsonic.phone.ui.StarsonicIcons
  * com "Permitir", que abre a janela do próprio Android (o pedido das notificações e do microfone, que, a partir do
  * segundo toque, o Android pode não mostrar mais: aí, a página do app; o ajuste da tela cheia; o pedido para sair da
  * otimização de bateria), e o que já está dado com o sinal de feito. Em Xiaomi e Samsung, o cartão com o passo a passo
- * dos ajustes do fabricante e "Abrir ajustes" (a página do app). No fim, "Continuar".
+ * dos ajustes do fabricante e "Abrir ajustes" (a página do app). Com [sends] (o celular manda a posição), a seção
+ * "Para a localização" vem depois: a precisa e a do tempo todo, cada uma com o pedido do Android (a do tempo todo
+ * pede antes a precisa, sem a qual o Android ignora o pedido) e o sinal de feito. No fim, "Continuar".
  *
  * Ela abre depois de um Entrar que começou sem conta gravada ([continuesAlone]: sem nada que falte nem passo a passo,
  * ela segue sozinha) e por Configurações → Permissões e bateria (fica até a pessoa sair). O Voltar, o voltar do Android
@@ -72,16 +74,26 @@ import br.com.starsonic.phone.ui.StarsonicIcons
  * novo o que falta.
  */
 @Composable
-fun PermissionsScreen(resumes: Int, guide: Guide, continuesAlone: Boolean, onContinue: () -> Unit) {
+fun PermissionsScreen(
+    resumes: Int,
+    guide: Guide,
+    continuesAlone: Boolean,
+    onContinue: () -> Unit,
+    sends: Boolean = false,
+) {
     val context = LocalContext.current
     val colors = LocalStarsonicColors.current
-    val grants = remember(resumes) { Grants.read(context) }
+    val grants = remember(resumes, sends) { Grants.read(context, sends) }
     val missing = grants.missing
     var askedNotifications by rememberSaveable { mutableStateOf(false) }
     var askedMicrophone by rememberSaveable { mutableStateOf(false) }
     // O resultado chega antes da volta ao app (ON_RESUME), que confere tudo de novo.
     val requestNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val requestMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    var askedPrecise by rememberSaveable { mutableStateOf(false) }
+    var askedAlways by rememberSaveable { mutableStateOf(false) }
+    val requestPrecise = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    val requestAlways = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     LaunchedEffect(missing, guide, continuesAlone) {
         if (continuesAlone && missing.isEmpty() && guide == Guide.GENERIC) onContinue()
@@ -98,6 +110,30 @@ fun PermissionsScreen(resumes: Int, guide: Guide, continuesAlone: Boolean, onCon
                 requestMicrophone.launch(Manifest.permission.RECORD_AUDIO)
             }
             else -> openSettings(context, settingsIntent(context, banner))
+        }
+    }
+
+    // A precisa: a janela do Android; do segundo toque em diante (ela pode não vir mais), a página do app.
+    val allowPrecise = {
+        if (!askedPrecise) {
+            askedPrecise = true
+            requestPrecise.launch(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+            )
+        } else {
+            openSettings(context, appDetailsIntent(context))
+        }
+    }
+    // O tempo todo: o Android ignora o pedido sem a precisa, e então o botão pede a precisa. Com ela, no Android 10 o
+    // pedido abre a janela do tempo todo, e no 11 ou mais novo ele leva aos ajustes do app.
+    val allowAlways = {
+        when {
+            !grants.precise -> allowPrecise()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !askedAlways -> {
+                askedAlways = true
+                requestAlways.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            }
+            else -> openSettings(context, appDetailsIntent(context))
         }
     }
 
@@ -119,10 +155,32 @@ fun PermissionsScreen(resumes: Int, guide: Guide, continuesAlone: Boolean, onCon
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Eyebrow(SECTION)
                     SettingsCard {
-                        Banner.entries.forEachIndexed { index, banner ->
-                            PermissionRow(banner, allowed = banner !in missing, last = index == Banner.entries.lastIndex) {
-                                allow(banner)
-                            }
+                        Banner.calls.forEachIndexed { index, banner ->
+                            val last = index == Banner.calls.lastIndex
+                            PermissionRow(banner, allowed = banner !in missing, last = last) { allow(banner) }
+                        }
+                    }
+                    if (sends) {
+                        Eyebrow(LOCATION_SECTION, Modifier.padding(top = 10.dp))
+                        SettingsCard {
+                            LocationRow(
+                                name = "precisa",
+                                title = PRECISE_TITLE,
+                                help = PRECISE_HELP,
+                                allowed = grants.precise,
+                                button = ALLOW,
+                                last = false,
+                                onAllow = allowPrecise,
+                            )
+                            LocationRow(
+                                name = "tempo-todo",
+                                title = ALWAYS_TITLE,
+                                help = ALWAYS_HELP,
+                                allowed = grants.always,
+                                button = OPEN_SETTINGS,
+                                last = true,
+                                onAllow = allowAlways,
+                            )
                         }
                     }
                     if (guide != Guide.GENERIC) GuideCard(guide) { openSettings(context, appDetailsIntent(context)) }
@@ -166,6 +224,40 @@ private fun PermissionRow(banner: Banner, allowed: Boolean, last: Boolean, onAll
     }
 }
 
+// Uma linha da localização (como a [PermissionRow], com o título e a ajuda do quadro; etiquetas permissao-localizacao-
+// <nome>, permitir-localizacao-<nome> e permitida-localizacao-<nome>): o botão [button] enquanto falta, e o sinal de
+// feito (que o leitor de tela lê "Permitida") quando [allowed].
+@Composable
+private fun LocationRow(
+    name: String,
+    title: String,
+    help: String,
+    allowed: Boolean,
+    button: String,
+    last: Boolean,
+    onAllow: () -> Unit,
+) {
+    SettingRow(
+        title = title,
+        help = help,
+        tag = "permissao-localizacao-$name",
+        last = last,
+        leading = { IconTile(StarsonicIcons.Location) },
+        trailing = {
+            if (allowed) {
+                Icon(
+                    StarsonicIcons.Check,
+                    contentDescription = GRANTED,
+                    tint = Starsonic.StatusOnline,
+                    modifier = Modifier.size(20.dp).testTag("permitida-localizacao-$name"),
+                )
+            } else {
+                BlueButton(button, tag = "permitir-localizacao-$name", size = ButtonSize.Compact, onClick = onAllow)
+            }
+        },
+    )
+}
+
 // O cartão do fabricante (o segundo .card do quadro): o título, os passos numerados e o Abrir ajustes ([onOpen]).
 @Composable
 private fun GuideCard(guide: Guide, onOpen: () -> Unit) {
@@ -200,6 +292,7 @@ private fun bannerIcon(banner: Banner): ImageVector = when (banner) {
     Banner.MICROPHONE -> StarsonicIcons.Microphone
     Banner.FULL_SCREEN -> StarsonicIcons.FullScreen
     Banner.BATTERY -> StarsonicIcons.Battery
+    Banner.LOCATION_PRECISE, Banner.LOCATION_ALWAYS, Banner.LOCATION_OFF -> StarsonicIcons.Location
 }
 
 /**
@@ -238,6 +331,11 @@ fun WarningBanner(banner: Banner) {
 
 private const val TITLE = "Permissões"
 private const val SECTION = "Para as ligações chegarem"
+private const val LOCATION_SECTION = "Para a localização"
+private const val PRECISE_TITLE = "Localização precisa"
+private const val PRECISE_HELP = "Para o mapa mostrar a rua em que o celular está."
+private const val ALWAYS_TITLE = "Localização o tempo todo"
+private const val ALWAYS_HELP = "Nos ajustes do Android, escolha \"Permitir o tempo todo\"."
 private const val ALLOW = "Permitir"
 private const val GRANTED = "Permitida"
 private const val CONTINUE = "Continuar"
