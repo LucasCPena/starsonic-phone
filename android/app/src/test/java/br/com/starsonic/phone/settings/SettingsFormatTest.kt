@@ -1,6 +1,8 @@
 package br.com.starsonic.phone.settings
 
 import br.com.starsonic.phone.data.AUTO_ANSWER_SECONDS
+import br.com.starsonic.phone.data.Account
+import br.com.starsonic.phone.engine.Transport
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -25,5 +27,12 @@ class SettingsFormatTest {
             listOf("Na hora", "1 s", "2 s", "3 s", "5 s", "8 s", "10 s", "15 s", "20 s", "30 s"),
             AUTO_ANSWER_SECONDS.map(::autoAnswerOption),
         )
+    }
+
+    @Test
+    fun `the account title is the ramal and the name`() {
+        val account = Account("sip.exemplo.com.br", Transport.UDP, "2003", "senha")
+        assertEquals("2003 · Bruno Lima", accountTitle(account.copy(nome = "Bruno Lima")))
+        assertEquals("sem nome, só o ramal", "2003", accountTitle(account))
     }
 }

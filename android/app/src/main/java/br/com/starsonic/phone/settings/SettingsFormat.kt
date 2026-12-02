@@ -1,5 +1,7 @@
 package br.com.starsonic.phone.settings
 
+import br.com.starsonic.phone.data.Account
+
 /**
  * A linha de baixo do "Atender automaticamente" nas Configurações (spec 8 e 10, R27), como no Windows
  * (windows/ui/src/format.ts, autoAnswerLine): "Assim que tocar" na hora (0 s), "Depois de 1 segundo tocando" e
@@ -16,3 +18,7 @@ fun autoAnswerLine(seconds: Int): String = when {
  * "<n> s" para as outras.
  */
 fun autoAnswerOption(seconds: Int): String = if (seconds == 0) "Na hora" else "$seconds s"
+
+/** O título da linha da conta nas Configurações: "2003 · Bruno Lima", ou só o ramal quando a conta não tem nome. */
+fun accountTitle(account: Account): String =
+    if (account.nome.isEmpty()) account.ramal else "${account.ramal} · ${account.nome}"

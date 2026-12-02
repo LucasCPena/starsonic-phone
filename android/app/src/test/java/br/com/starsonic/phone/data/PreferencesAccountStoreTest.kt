@@ -41,4 +41,26 @@ class PreferencesAccountStoreTest {
         store.clear()
         assertNull(store.load())
     }
+
+    @Test
+    fun `the account name is saved and read back`() {
+        val named = old.copy(nome = "Bruno Lima")
+        store.save(named)
+        assertEquals("Bruno Lima", store.load()?.nome)
+        assertEquals(named, store.load())
+    }
+
+    @Test
+    fun `an account saved before the name existed comes back with an empty name`() {
+        store.save(old)
+        preferences.edit().remove("nome").commit()   // as preferências de antes: sem a chave "nome"
+        assertEquals("", store.load()?.nome)
+    }
+
+    @Test
+    fun `toString leaves the password out`() {
+        val text = old.copy(nome = "Bruno Lima").toString()
+        assertTrue(text, !text.contains("antiga"))
+        assertTrue(text, text.contains("ramal=2001"))
+    }
 }

@@ -7,9 +7,16 @@ import java.io.IOException
 
 /**
  * A conta do celular: o endereço do servidor e o ramal já normalizados pelo núcleo, o protocolo e a senha
- * (que só fica gravada cifrada; ver [PreferencesAccountStore]).
+ * (que só fica gravada cifrada; ver [PreferencesAccountStore]) e o nome da conta, que a empresa vê no chat e no mapa
+ * (vazio: a conta não tem nome, e entra com o ramal).
  */
-data class Account(val address: String, val transport: Transport, val ramal: String, val senha: String) {
+data class Account(
+    val address: String,
+    val transport: Transport,
+    val ramal: String,
+    val senha: String,
+    val nome: String = "",
+) {
     /** Sem a senha (o texto pode ir parar num log). */
     override fun toString(): String = "Account(address=$address, transport=$transport, ramal=$ramal)"
 }
@@ -48,7 +55,8 @@ class PreferencesAccountStore(
         val transport = if (preferences.getString(KEY_TRANSPORT, null) == TCP) Transport.TCP else Transport.UDP
         val sealed = preferences.getString(KEY_SENHA, null) ?: return null
         val senha = cipher.decrypt(sealed) ?: return null
-        return Account(address, transport, ramal, senha)
+        // Uma conta gravada antes de existir o nome não tem a chave: volta sem nome.
+        return Account(address, transport, ramal, senha, preferences.getString(KEY_NOME, null).orEmpty())
     }
 
     override fun save(account: Account) {
@@ -59,6 +67,7 @@ class PreferencesAccountStore(
             .putString(KEY_TRANSPORT, if (account.transport == Transport.TCP) TCP else UDP)
             .putString(KEY_RAMAL, account.ramal)
             .putString(KEY_SENHA, sealed)
+            .putString(KEY_NOME, account.nome)
             .commit()   // no disco antes de a tela Entrar acabar
         if (!written) {
             // O commit() muda a memória antes de gravar o disco, e a falha do disco não a desfaz: sem isto, quem lê
@@ -93,8 +102,9 @@ class PreferencesAccountStore(
         private const val KEY_TRANSPORT = "protocolo"
         private const val KEY_RAMAL = "ramal"
         private const val KEY_SENHA = "senha-cifrada"
+        private const val KEY_NOME = "nome"
         private const val UDP = "udp"
         private const val TCP = "tcp"
-        private val KEYS = listOf(KEY_ADDRESS, KEY_TRANSPORT, KEY_RAMAL, KEY_SENHA)
+        private val KEYS = listOf(KEY_ADDRESS, KEY_TRANSPORT, KEY_RAMAL, KEY_SENHA, KEY_NOME)
     }
 }

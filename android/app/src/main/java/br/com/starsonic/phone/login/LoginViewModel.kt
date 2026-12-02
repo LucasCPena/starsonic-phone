@@ -23,14 +23,15 @@ data class LoginState(
     val transport: Transport = Transport.UDP,
     val ramal: String = "",
     val senha: String = "",
+    val nome: String = "",
     val message: String = "",
     val loading: Boolean = false,
     val done: Boolean = false,
 )
 
 /**
- * A tela Entrar (spec 7.1). [submit] confere o servidor, o ramal e a senha, nessa ordem (os avisos do
- * servidor e do ramal vêm do núcleo), registra a conta e espera o resultado por até 15 s com o LoginFlow do
+ * A tela Entrar (spec 7.1). [submit] confere o servidor, o ramal, a senha e o nome (opcional, até 80 pontos de código, sem caracteres de
+ * controle), nessa ordem (os avisos do servidor e do ramal vêm do núcleo), registra a conta e espera o resultado por até 15 s com o LoginFlow do
  * núcleo. Registrou: a conta é gravada, [onSaved] fica sabendo (mesmo que a tela já tenha saído, como no voltar
  * entre a resposta do servidor e o fim da gravação) e a tela acaba ([LoginState.done]). Falhou ou o tempo
  * acabou: nada é gravado, a conta anterior volta ao motor (sem ela, a tentada sai) e o aviso aparece. Se o
@@ -40,7 +41,7 @@ data class LoginState(
  * Só vale o resultado da conta tentada: o motor dá um id a cada conta, e um resultado de outra (a anterior,
  * que ainda estava na fila ou voltou depois de uma falha) é ignorado.
  *
- * Com uma conta gravada ([previous]), é a tela de Editar: servidor, protocolo e ramal preenchidos e a senha
+ * Com uma conta gravada ([previous]), é a tela de Editar: servidor, protocolo, ramal e nome preenchidos e a senha
  * vazia, com o aviso [message] (o da senha recusada pelo servidor, quando é ela que abre a tela). A conta gravada
  * vem de quem cria o modelo, já lida fora da thread principal (Keystore e disco).
  *
@@ -64,7 +65,7 @@ class LoginViewModel(
     private val onSaved: (Account) -> Unit = {},
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(
-        previous?.let { LoginState(server = it.address, transport = it.transport, ramal = it.ramal, message = message) }
+        previous?.let { LoginState(server = it.address, transport = it.transport, ramal = it.ramal, nome = it.nome, message = message) }
             ?: LoginState(transport = defaultTransport, message = message),
     )
 
@@ -93,6 +94,8 @@ class LoginViewModel(
     fun onRamalChange(value: String) = mutableState.update { it.copy(ramal = value) }
 
     fun onSenhaChange(value: String) = mutableState.update { it.copy(senha = value) }
+
+    fun onNomeChange(value: String) = mutableState.update { it.copy(nome = value) }
 
     /**
      * Um aviso de fora da tela: a senha recusada pelo servidor com o Editar já aberto. Enquanto uma tentativa espera o
@@ -142,7 +145,11 @@ class LoginViewModel(
         val (ramalCheck, ramal) = core.validateRamal(fields.ramal)
         if (ramalCheck != Check.OK) return refuse(ramal)
         if (fields.senha.isEmpty()) return refuse(EMPTY_PASSWORD)
-        val tried = Attempt(Account(server, fields.transport, ramal, fields.senha))
+        val nome = fields.nome.trim()
+        if (nome.codePointCount(0, nome.length) > NOME_MAX || nome.any { Character.isISOControl(it) }) {
+            return refuse(NOME_LONGO)
+        }
+        val tried = Attempt(Account(server, fields.transport, ramal, fields.senha, nome))
         attempt = tried
         flow.start()
         mutableState.update { it.copy(message = "", loading = true) }
@@ -240,6 +247,8 @@ class LoginViewModel(
         const val LOGIN_TIMEOUT_MILLIS = 15_000L
         const val NO_ANSWER = 0
         const val EMPTY_PASSWORD = "Digite a senha."
+        const val NOME_MAX = 80
+        const val NOME_LONGO = "Use até 80 caracteres no nome da conta."
 
         /** A conta registrou, mas o Keystore ou o disco não a gravaram. */
         const val SAVE_FAILED = "Não foi possível gravar a conta. Tente de novo."

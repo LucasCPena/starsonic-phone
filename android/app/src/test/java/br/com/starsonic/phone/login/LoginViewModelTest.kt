@@ -189,6 +189,58 @@ class LoginViewModelTest {
     }
 
     @Test
+    fun `the name goes to the account without the spaces around it`() {
+        val model = model()
+        model.fill("sip.exemplo.com.br", "2003", "senha-certa")
+        model.onNomeChange("  Bruno Lima ")
+        model.submit()
+        model.onRegistration(200, true, gateway.lastId)
+        assertEquals("Bruno Lima", store.account?.nome)
+    }
+
+    @Test
+    fun `an empty name is fine`() {
+        val model = model()
+        model.fill("sip.exemplo.com.br", "2003", "senha-certa")
+        model.onNomeChange("   ")
+        model.submit()
+        model.onRegistration(200, true, gateway.lastId)
+        assertEquals("", store.account?.nome)
+    }
+
+    @Test
+    fun `a name longer than 80 code points is refused and nothing is saved`() {
+        val model = model()
+        model.fill("sip.exemplo.com.br", "2003", "senha-certa")
+        model.onNomeChange("a".repeat(80))
+        model.onNomeChange("a".repeat(79) + "\uD83D\uDE00" + "b")   // 81 pontos de código, 82 chars
+        model.submit()
+        assertEquals("Use até 80 caracteres no nome da conta.", model.state.value.message)
+        assertFalse(model.state.value.loading)
+        assertTrue(gateway.accounts.isEmpty())
+        assertNull(store.account)
+        model.onNomeChange("a".repeat(79) + "\uD83D\uDE00")   // 80 pontos de código (81 chars): vale
+        model.submit()
+        assertTrue(model.state.value.loading)
+    }
+
+    @Test
+    fun `a name with a control character is refused`() {
+        val model = model()
+        model.fill("sip.exemplo.com.br", "2003", "senha-certa")
+        model.onNomeChange("Bruno\nLima")
+        model.submit()
+        assertEquals("Use até 80 caracteres no nome da conta.", model.state.value.message)
+        assertTrue(gateway.accounts.isEmpty())
+    }
+
+    @Test
+    fun `edit fills in the account name`() {
+        store.account = Account("sip.exemplo.com.br", Transport.TCP, "2003", "antiga", "Bruno Lima")
+        assertEquals("Bruno Lima", model().state.value.nome)
+    }
+
+    @Test
     fun `edit that fails restores the previous account`() {
         val previous = Account("sip.exemplo.com.br", Transport.TCP, "2001", "antiga")
         store.account = previous

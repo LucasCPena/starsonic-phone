@@ -96,7 +96,7 @@ fun SettingsScreen(
             Eyebrow(ACCOUNT)
             SettingsCard {
                 SettingRow(
-                    title = account?.ramal.orEmpty(),
+                    title = account?.let(::accountTitle).orEmpty(),
                     tag = "config-conta",
                     help = account?.let { "${it.address} · ${transportLabel(it.transport)}" },
                     leading = { StatusDot(status.dot) },
