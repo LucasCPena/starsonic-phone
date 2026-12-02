@@ -107,6 +107,8 @@ test('os eventos caem e voltam', async ({ page }) => {
     // Com a queda, o servidor muda sem que o PC saiba: o Igor passa a mandar e o Bruno é pausado por outro PC.
     expect((await igor.celular.enviarPosicao(-23.53, -46.6)).status).toBe(204);
     expect((await outro.api.pedir('POST', PAUSA(bruno.pessoa.id))).status).toBe(204);
+    // As duas mudanças aconteceram com os eventos ainda caídos: a página não reconectou antes e não as viu ao vivo.
+    expect(await eventosNoAr(page)).toBe(0);
     await expect(titulo(page)).toBeVisible();
     await expect(page.locator('nav.nav button.tab-on')).toHaveText('Mapa');
   } finally {
