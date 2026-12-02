@@ -20,6 +20,17 @@ class ExplainScreenTest {
     }
 
     @Test
+    fun testExplicacaoAntesDasPermissoes() {
+        // O celular manda e a pessoa ainda não viu a explicação: ela vem antes do pedido do Android (spec 3.2), também
+        // pelo Permissões e bateria das Configurações.
+        assertEquals(true, explicaAntes(manda = true, vista = false))
+        // Já vista, ou o celular não manda (a seção da localização nem aparece): direto as Permissões.
+        assertEquals(false, explicaAntes(manda = true, vista = true))
+        assertEquals(false, explicaAntes(manda = false, vista = false))
+        assertEquals(false, explicaAntes(manda = false, vista = true))
+    }
+
+    @Test
     fun testPrimeiroItemSemTextoDoExpediente() {
         assertEquals(
             "No expediente, este celular manda onde ele está a cada minuto ou dois, também com o app fechado.",

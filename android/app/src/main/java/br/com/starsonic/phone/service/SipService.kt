@@ -65,7 +65,8 @@ import kotlinx.coroutines.launch
  *   que o pjsua repete sozinho, mas até 300 s depois (408, 503 e as outras de [Connection]), a renovação vai na hora,
  *   com rede: abrir o app tenta de novo. Sem conta gravada, sai na hora.
  * - Parar ([stop], o Sair) tira a conta do motor ([Connection.release]); o motor fica de pé.
- * - O [NetworkMonitor] refaz o registro nas trocas de rede e marca "Sem internet".
+ * - O [NetworkMonitor] refaz o registro nas trocas de rede e marca "Sem internet"; com rede (no começo e na volta
+ *   dela), a localização consulta o servidor.
  * - Com a conta gravada e com rede, segura o processador acordado ([KeepAwake], wake lock parcial
  *   "starsonic:conexao"; spec 7.2, item 6): com a tela apagada, a renovação do registro e o keep-alive não
  *   param. Sem rede, ou depois de parar, solta. Solta também depois de uma recusa do registro que o pjsua não repete
@@ -121,10 +122,12 @@ class SipService : Service() {
         // um REGISTER novo a caminho (a troca de rede, outra conta), acorda antes de o motor mandá-lo.
         app.connection.claim(this, keepAwake::setRenewing)
         // Na hora, dentro do aviso do Android: na volta da rede, o processador fica acordado antes de o motor
-        // registrar de novo.
+        // registrar de novo, e a localização consulta o servidor (E38): os avisos dela só contam o tempo acordado, e
+        // uma noite sem rede atrasaria o começo do expediente (ou um Retomar) até a consulta da hora.
         monitor = NetworkMonitor(app.connection) { online ->
             keepAwake.setOnline(online)
             app.connection.setOnline(this, online)
+            if (online) app.location.consultarAgora()
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
@@ -151,12 +154,12 @@ class SipService : Service() {
                     title to text
                 }.distinctUntilChanged().collect { (title, text) -> notice.titleChanged(title, text) }
             }
-            // O tipo da localização entra e sai com ela: o serviço volta ao primeiro plano com os tipos de agora.
+            // O tipo da localização entra e sai com ela: o serviço volta ao primeiro plano com os tipos de agora, os
+            // que a ligação deixaria ([ForegroundReentry.typesNow]): a recebida que o Atender automático vai atender
+            // fica com o microfone que ele pôs.
             scope.launch {
                 app.location.ui.map { it.localizando }.distinctUntilChanged().collect { locating ->
-                    if (locating != enteredLocating) {
-                        enterForeground(typesFor(call = app.calls.state.value?.usesMicrophone == true))
-                    }
+                    if (locating != enteredLocating) enterForeground(reentry.typesNow(app.calls.state.value, accepted))
                 }
             }
             // Os tipos da ligação entram e saem com ela ([ForegroundReentry]).

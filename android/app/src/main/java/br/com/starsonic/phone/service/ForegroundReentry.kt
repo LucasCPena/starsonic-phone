@@ -1,5 +1,6 @@
 package br.com.starsonic.phone.service
 
+import android.content.pm.ServiceInfo
 import br.com.starsonic.phone.call.CallUi
 
 /**
@@ -39,6 +40,21 @@ internal class ForegroundReentry(private val callTypes: () -> List<Int>, private
             Need.RINGING -> return null
         }
         return if (accepted == wanted.first()) null else wanted
+    }
+
+    /**
+     * Os tipos de agora para uma volta ao primeiro plano por outro motivo (o celular começa ou deixa de localizar), com
+     * a ligação [call] e o tipo [accepted] da última vez: os mesmos que este controle deixaria. A ligação que usa o
+     * microfone, os dela; sem ligação, os de sempre; a recebida que toca fica com os que estão: os da ligação, se o
+     * Android aceitou o phoneCall (o Atender automático os pôs para atendê-la, ou a ligação que acabou os deixou), e os
+     * de sempre, se não. Assim a volta da localização não tira o microfone que o Atender automático preparou: com o app
+     * fechado, o Android 14+ não o deixaria voltar.
+     */
+    fun typesNow(call: CallUi?, accepted: Int?): List<Int> = when {
+        call == null -> baseTypes()
+        call.usesMicrophone -> callTypes()
+        accepted != null && accepted and ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL != 0 -> callTypes()
+        else -> baseTypes()
     }
 
     // O que a ligação pede do primeiro plano: nada (sem ligação), os que estão (a recebida que toca) ou os dela.

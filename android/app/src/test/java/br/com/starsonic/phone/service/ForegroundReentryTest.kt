@@ -98,6 +98,32 @@ class ForegroundReentryTest {
         assertNull("atendida, o phoneCall já está lá", withoutMicrophone.onCall(answered(), android.accepted))
     }
 
+    @Test
+    fun `the location keeps the call types the auto answer gave the ringing call`() {
+        startWithoutACall()
+        assertNull(changed(ringing()))
+        // O Atender automático pôs os tipos da ligação (com o microfone) para atender a recebida que ainda toca.
+        assertEquals(WITH_MICROPHONE, android.enter(CALL_TYPES))
+        // O celular começa (ou deixa) de localizar nesse meio-tempo: o serviço volta ao primeiro plano com os tipos da
+        // ligação, e não com os de sempre (sem o microfone, a ligação atendida em seguida começaria muda).
+        assertEquals(CALL_TYPES, reentry.typesNow(ringing(autoAnswerSeconds = null), android.accepted))
+    }
+
+    @Test
+    fun `the location takes the types the call would take`() {
+        startWithoutACall()
+        // Sem ligação, os de sempre; a recebida que toca sem os tipos da ligação fica com os de sempre.
+        assertEquals(BASE_TYPES, reentry.typesNow(null, android.accepted))
+        assertEquals(BASE_TYPES, reentry.typesNow(ringing(), android.accepted))
+        // A ligação que usa o microfone, os dela, mesmo com o microfone recusado da última vez.
+        android.refusesMicrophone = true
+        assertEquals(CALL_TYPES, changed(outgoing()))
+        assertEquals(PHONE_CALL, android.accepted)
+        assertEquals(CALL_TYPES, reentry.typesNow(outgoing(phase = CallPhase.ACTIVE), android.accepted))
+        // A segunda que sobrou tocando fica com os da ligação que acabou, como no onCall.
+        assertEquals(CALL_TYPES, reentry.typesNow(ringing(id = 2), android.accepted))
+    }
+
     // O serviço começa (o onStartCommand) sem ligação, com os tipos de sempre.
     private fun startWithoutACall() {
         assertEquals(BASE, android.enter(BASE_TYPES))

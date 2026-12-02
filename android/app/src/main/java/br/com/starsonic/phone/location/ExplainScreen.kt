@@ -89,6 +89,13 @@ fun ExplainScreen(empresa: String, expediente: String, onContinue: () -> Unit) {
 }
 
 /**
+ * A explicação vem antes das Permissões (o "aviso em destaque" vem antes do pedido do Android, spec 3.2): o celular
+ * manda a posição ([manda]: a empresa ligou a localização e marcou a pessoa) e a pessoa ainda não a viu ([vista]). Vale
+ * para a que abre sozinha na tela principal e para o Permissões e bateria das Configurações.
+ */
+internal fun explicaAntes(manda: Boolean, vista: Boolean): Boolean = manda && !vista
+
+/**
  * Os quatro itens da explicação, nesta ordem. Sem texto do expediente ([expediente] vazio: a semana sem dia), o
  * primeiro não diz as horas.
  */

@@ -58,9 +58,12 @@ import org.junit.runner.RunWith
  * vai ao chat de verdade nem ao mapa.
  *
  * O teste liga o celular ao chat pelas Configurações, passa pela explicação e pelas Permissões, espera a posição de
- * teste chegar ao chat falso, com a notificação fixa dizendo que localiza, e então o chat falso pausa a pessoa. A
- * posição vem de provedores de teste do Android (a localização de teste liberada para o app pelo appops) em todos os
- * que o app pode escolher (o fused, no Android 12 ou mais novo, o gps e o network), de novo a cada segundo.
+ * teste chegar ao chat falso, com a notificação fixa dizendo que localiza, e então o chat falso pausa a pessoa. No fim,
+ * sem a marca de vista, o Permissões e bateria das Configurações passa antes pela explicação. A posição vem de
+ * provedores de teste do Android (a localização de teste liberada para o app pelo appops) em todos os que o app pode
+ * escolher (o fused, no Android 12 ou mais novo, o gps e o network), de novo a cada segundo. A primeira posição depois
+ * de o celular começar a localizar pode ficar para a volta seguinte, um minuto depois: o app não manda a que o Android
+ * já tinha antes de ele começar.
  *
  * O passo que falha diz qual é e traz, antes do resto, o que o chat falso recebeu (o GET /controle) e os textos da
  * tela; a foto da tela vai para a pasta telas (localizacao-falha.png), que o android.yml publica. No fim, também depois
@@ -138,6 +141,7 @@ class LocationFlowTest {
         step("3 (a explicação não volta na abertura seguinte)") { explanationOnlyOnce() }
         step("4 (a posição chega ao chat, com a notificação)") { positionArrives() }
         step("5 (o chat pausa a pessoa)") { pause() }
+        step("6 (o Permissões e bateria passa antes pela explicação)") { permissionsThroughTheExplanation() }
     }
 
     // Passo 2: abre o app conectado e liga o celular ao chat com o código, pelas Configurações.
@@ -235,6 +239,29 @@ class LocationFlowTest {
         val answered = (0 until requests.length()).map(requests::getString)
         assertTrue("o chat falso respondeu 409 pausada a um PUT: ${answered.takeLast(10)}", PAUSED_PUT in answered)
         checkTheDiagnostics(PAUSED_NOTE)
+    }
+
+    // Passo 6, nas Configurações do passo 5: sem a marca de vista (como depois de outra pessoa entrar no celular), o
+    // Permissões e bateria mostra antes a explicação, que vem antes do pedido do Android (spec 3.2). O voltar dela
+    // volta às Configurações; o Continuar segue para as Permissões, e o Continuar delas volta às Configurações.
+    private fun permissionsThroughTheExplanation() {
+        app.chatStore.desmarcarExplicacaoVista()
+        assertTrue("as Configurações", emulator.showsTag("config-permissoes"))
+        compose.onNodeWithTag("config-permissoes").performScrollTo().performClick()
+        emulator.waitUntil("a explicação antes das Permissões") { emulator.showsTag("explicacao") }
+        device.pressBack()
+        emulator.waitUntil("as Configurações, depois do voltar da explicação") {
+            emulator.showsTag("config-permissoes")
+        }
+        compose.onNodeWithTag("config-permissoes").performScrollTo().performClick()
+        emulator.waitUntil("a explicação de novo (o voltar não grava a marca)") { emulator.showsTag("explicacao") }
+        compose.onNodeWithTag("explicacao-continuar").performScrollTo().performClick()
+        emulator.waitUntil("a tela Permissões com a seção da localização") {
+            emulator.showsTag("continuar") && emulator.showsText(LOCATION_SECTION)
+        }
+        assertTrue("a marca de vista gravada", app.chatStore.explicacaoVista())
+        compose.onNodeWithTag("continuar").performScrollTo().performClick()
+        emulator.waitUntil("as Configurações, depois do Continuar") { emulator.showsTag("config-permissoes") }
     }
 
     private fun openSettings() {

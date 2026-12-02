@@ -1,5 +1,6 @@
 package br.com.starsonic.phone.settings
 
+import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,6 +27,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -58,8 +61,9 @@ import kotlinx.coroutines.launch
  *
  * [link] liga o celular (fora da thread principal: quem chama a manda para o disco e a rede) com o código e o nome que
  * faltava ([needsName] false: null); [onLinked] roda depois de ligar (a consulta da localização). O código fica só no
- * campo: ele não é gravado, nem sobrevive à tela recriada, e sai do campo assim que o celular liga. [needsName] é null
- * enquanto a conta é lida (o campo do nome só vem depois).
+ * campo: ele não é gravado, nem sobrevive à tela recriada, nem fica no teclado (sem a correção automática e sem o
+ * aprendizado dele), e sai do campo assim que o celular liga. [needsName] é null enquanto a conta é lida (o campo do
+ * nome só vem depois).
  */
 @Composable
 fun CompanyChatScreen(
@@ -126,20 +130,25 @@ fun CompanyChatScreen(
                         Text(HOW_TO_LEAVE, style = Help, color = colors.textMuted)
                     } else {
                         Text(INTRO, style = Lead, color = colors.textStrong)
-                        Field(
-                            label = CODE_LABEL,
-                            value = code,
-                            onValueChange = { code = it },
-                            tag = "chat-codigo",
-                            enabled = !linking,
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.Characters,
-                                keyboardType = KeyboardType.Ascii,
-                                imeAction = if (needsName == true) ImeAction.Next else ImeAction.Done,
-                            ),
-                            keyboardActions = KeyboardActions(onDone = { submit() }),
-                            placeholder = CODE_PLACEHOLDER,
-                        )
+                        // O teclado não aprende o código, nem o sugere depois (a ajuda diz que ele não fica guardado
+                        // no celular): sem a correção automática e sem o aprendizado do teclado. Ele fica à vista.
+                        NoKeyboardLearning {
+                            Field(
+                                label = CODE_LABEL,
+                                value = code,
+                                onValueChange = { code = it },
+                                tag = "chat-codigo",
+                                enabled = !linking,
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Characters,
+                                    autoCorrectEnabled = false,
+                                    keyboardType = KeyboardType.Ascii,
+                                    imeAction = if (needsName == true) ImeAction.Next else ImeAction.Done,
+                                ),
+                                keyboardActions = KeyboardActions(onDone = { submit() }),
+                                placeholder = CODE_PLACEHOLDER,
+                            )
+                        }
                         Text(CODE_HELP, style = Help, color = colors.textMuted)
                         if (needsName == true) {
                             Field(
@@ -188,6 +197,25 @@ fun CompanyChatScreen(
             }
         }
     }
+}
+
+// Os campos de dentro abrem o teclado sem o aprendizado dele (IME_FLAG_NO_PERSONALIZED_LEARNING): o teclado não guarda
+// o que é digitado, nem o sugere depois. O texto continua à vista (não é uma senha).
+@Composable
+private fun NoKeyboardLearning(content: @Composable () -> Unit) {
+    InterceptPlatformTextInput(
+        interceptor = { request, nextHandler ->
+            nextHandler.startInputMethod(
+                PlatformTextInputMethodRequest { outAttributes ->
+                    request.createInputConnection(outAttributes).also {
+                        outAttributes.imeOptions =
+                            outAttributes.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                    }
+                },
+            )
+        },
+        content = content,
+    )
 }
 
 private val Base = TextStyle(
