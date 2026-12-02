@@ -13,7 +13,8 @@
 //   tira; `localizacao` relê os dois (também o do PC que acabou de perder a marca).
 // - A parada da sessão (a pessoa trocou, o chat desligou) esquece tudo e esconde a aba.
 // - A posição só existe na memória da vista: nunca vai ao console, a um registro, a uma mensagem de erro nem a um
-//   arquivo. A `imagem` também não escreve nada, e nunca o z, o x e o y.
+//   arquivo. O código do app não escreve nada no console, nem na `imagem` (o Chromium, num 503, escreve o endereço da
+//   imagem, com o z, o x e o y, no console do DevTools; o app não escreve isso, e o hospedeiro não captura esse console).
 import { ErroChat, type ApiChat } from '../chat/api';
 import { ehParado, type ChatCliente, type EventoDaSessao } from '../chat/cliente';
 import type { EventoDoMapa, Motorista, VistaMapa } from './tipos';
