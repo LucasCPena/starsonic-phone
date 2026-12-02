@@ -89,3 +89,12 @@ export function ehListaDeMotoristas(v: unknown): v is ListaDeMotoristas {
     (v.expediente === null || ehExpediente(v.expediente))
   );
 }
+
+/**
+ * Para onde o mapa olha: `id` é o motorista (null: o "Ver todos"). A `vez` sobe a cada clique, para que um segundo
+ * clique no mesmo nome centralize de novo.
+ */
+export interface Foco {
+  id: number | null;
+  vez: number;
+}

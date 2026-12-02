@@ -331,6 +331,13 @@ export const IconReunioes = svg(
     <path d="M15.5 10.5L21 7.5v9l-5.5-3" />
   </>,
 );
+/** (Mapa) A aba Mapa: o alfinete. */
+export const IconMapa = svg(
+  <>
+    <path d="M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11z" />
+    <circle cx="12" cy="10" r="2.5" />
+  </>,
+);
 /** (Task 7) O clipe do lugar de escrever ("Anexar um arquivo ou uma foto"). */
 export const IconClipe = svg(<path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9" />);
 /** (Task 7) Um arquivo do chat: a folha com o canto dobrado. */

@@ -1925,3 +1925,57 @@ html.aviso-doc, .aviso-doc body { width: 100%; height: 100%; margin: 0; overflow
 .win.reuniao[data-layout="minimo"] .cartao-ligacao { top: 10px; width: calc(100% - 20px); gap: 8px; padding: 10px; }
 .win.reuniao[data-layout="minimo"] .cartao-ligacao-linha { gap: 8px; }
 .win.reuniao[data-layout="minimo"] .cartao-ligacao-redondo { width: 40px; height: 40px; }
+
+/* A aba Mapa (mapa/Aba.tsx e mapa/Lista.tsx; os quadros MapaJanela, MapaGrande e MapaFora). A área do mapa é da Task 4
+   (a Leaflet entra nela); aqui ela é o fundo, o "Ver todos" e o cartão do fora do expediente. */
+:root, .tema-do-app { --mapa-fundo: #e9edf4; --mapa-fundo-fora: #eef1f6; --mapa-foco: rgba(0, 194, 203, 0.09); }
+@media (prefers-color-scheme: dark) { :root, .tema-do-app { --mapa-fundo: #0f1b45; --mapa-fundo-fora: #0c173b; } }
+.mapa-aba { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mapa-cab { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 16px 10px; }
+.mapa-titulo { margin: 0; font: 800 20px/1.2 var(--font-sans); letter-spacing: -0.02em; color: var(--text-strong); }
+.mapa-area { position: relative; flex: none; height: 262px; margin: 0 12px; border-radius: 18px; overflow: hidden; background: var(--mapa-fundo); }
+.mapa-area-fora { background: var(--mapa-fundo-fora); }
+.mapa-botao { font: 700 12.5px/1 var(--font-sans); border-radius: 999px; padding: 0 12px; height: 36px; border: 1.5px solid var(--border);
+  background: var(--surface); color: var(--text-strong); cursor: pointer; flex: none; }
+.mapa-botao:hover { border-color: var(--cyan); }
+.mapa-botao-ciano, .mapa-botao-ciano:hover { border: 0; background: var(--cyan); color: var(--on-cyan); }
+.mapa-botao[aria-disabled="true"], .mapa-redondo[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.mapa-ver-todos { font-size: 13px; padding: 0 14px; }
+.mapa-canto { position: absolute; top: 16px; right: 16px; z-index: 5; display: flex; gap: 8px; }
+.mapa-canto .mapa-botao { box-shadow: var(--shadow); }
+.mapa-cartao { position: absolute; left: 24px; right: 24px; top: 72px; z-index: 5; max-width: 420px; margin: 0 auto; padding: 18px;
+  border-radius: 18px; background: var(--surface); box-shadow: var(--shadow); text-align: center; }
+.mapa-cartao-titulo { font: 800 16px/1.3 var(--font-sans); letter-spacing: -0.02em; color: var(--text-strong); }
+.mapa-cartao-texto { margin-top: 6px; font-size: 13.5px; line-height: 1.5; color: var(--text-muted); }
+.mapa-lista-caixa { flex: 1; min-height: 0; overflow: auto; padding: 6px 16px 0; }
+.mapa-nota { margin: 8px 0 2px; font-size: 12.5px; line-height: 1.5; color: var(--text-muted); }
+.mapa-lista { list-style: none; margin: 0; padding: 0; }
+.mapa-linha { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.mapa-nome { display: flex; flex-direction: column; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; border-radius: 8px; }
+button.mapa-nome { cursor: pointer; }
+.mapa-nome-texto { font-size: 14.5px; font-weight: 700; line-height: 1.3; color: var(--text-strong); overflow-wrap: anywhere; }
+.mapa-nome-texto.mapa-cinza { color: var(--text-muted); }
+.mapa-sub { font-size: 12.5px; line-height: 1.35; margin-top: 2px; color: var(--text-muted); }
+.mapa-acoes { display: flex; gap: 6px; }
+.mapa-redondo { width: 36px; height: 36px; border-radius: 999px; border: 1.5px solid var(--border); background: var(--surface); color: var(--icon);
+  display: grid; place-items: center; padding: 0; cursor: pointer; }
+.mapa-redondo:hover { border-color: var(--cyan); background: var(--icon-tile); }
+.mapa-redondo .ic { width: 16px; height: 16px; }
+.mapa-aba-grande { display: grid; grid-template-columns: 380px minmax(0, 1fr); }
+.mapa-aba-grande .mapa-painel { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+.mapa-aba-grande .mapa-cab { padding: 18px 18px 8px; }
+.mapa-aba-grande .mapa-titulo { font-size: 22px; }
+.mapa-expediente { font-size: 13px; color: var(--text-muted); }
+.mapa-aba-grande .mapa-lista-caixa { padding: 4px 8px 12px; }
+.mapa-aba-grande .mapa-nota { padding: 0 14px; }
+.mapa-aba-grande .mapa-lista { display: flex; flex-direction: column; gap: 2px; }
+.mapa-aba-grande .mapa-linha { gap: 10px; padding: 12px 14px; border-radius: 14px; border-bottom: 0; }
+.mapa-aba-grande .mapa-linha-sel { background: var(--mapa-foco); }
+.mapa-aba-grande .mapa-nome-texto { font-size: 15px; }
+.mapa-aba-grande .mapa-sub { font-size: 13px; margin-top: 3px; }
+.mapa-aba-grande .mapa-botao { font-size: 13px; height: auto; padding: 9px 13px; }
+.mapa-aba-grande .mapa-area { height: auto; margin: 0; border-radius: 0; }
+/* Sete abas: a pílula de 44 px do quadro, e o rótulo que não passa da coluna. */
+.nav-sete .tab-pill { width: min(44px, 100%); height: 28px; }
+.nav-sete .tab { font-size: 11px; min-width: 0; }
+.nav-sete .tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

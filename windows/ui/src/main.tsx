@@ -26,6 +26,8 @@
 // saem para a aba Chat quando ela sai da lista (R26), e todas, quando a pessoa não está mais no chat. O toast delas é
 // o mesmo da ponte (R31), também o dos arquivos da conversa (Task 7). Um arquivo arrastado para a janela nunca navega
 // (R39).
+// (Mapa) A sétima aba (Ctrl+7) é do mapa/: o MapaCliente (mapa/cliente.ts) usa a sessão do chat; ela aparece com o PC marcado
+// "Mostra o mapa" e a localização da empresa ligada, e some (a vista volta ao Teclado) quando uma das duas acaba.
 // (Reuniões) A sexta aba (Ctrl+6) é do reunioes/: o cliente das reuniões (reunioes/cliente.ts) usa a sessão do cliente
 // do chat, e a aba só aparece depois da primeira leitura que dá certo (as reuniões liberadas para a empresa).
 // (3b) A reunião dentro do app (reunioes/vista.ts e telas/Reuniao.tsx): a vista é montada uma vez, junto da tela de
@@ -57,6 +59,9 @@ import { NovoGrupo } from './chat/telas/NovoGrupo';
 import { PorPessoas } from './chat/telas/PorPessoas';
 import type { Conversa as ConversaDaLista } from './chat/tipos';
 import { useAcao, useVistaChat } from './chat/usarChat';
+import { MapaCliente } from './mapa/cliente';
+import { Aba as AbaMapa } from './mapa/Aba';
+import { useVistaMapa } from './mapa/usarMapa';
 import { ReunioesCliente } from './reunioes/cliente';
 import { podeVoltarDaLigacao, ReuniaoNoApp } from './reunioes/vista';
 import { Aba as AbaReunioes, type LinkDoApp } from './reunioes/telas/Aba';
@@ -107,6 +112,7 @@ import { criarVideoDaPagina, VideoContexto } from './video/vistas';
 const bridge = createBridge();
 const chatCliente = new ChatCliente({ bridge, base: enderecoDoChat() });
 const reunioesCliente = new ReunioesCliente({ chat: chatCliente, bridge, base: enderecoDoChat() });
+const mapaCliente = new MapaCliente({ chat: chatCliente, base: enderecoDoChat() });
 const reuniaoNoApp = new ReuniaoNoApp({ reunioes: reunioesCliente, chat: chatCliente, bridge, base: enderecoDoChat() });
 const videoDaPagina = criarVideoDaPagina(bridge, 'principal');
 // (0.2.0, R39) Um arquivo arrastado para a janela nunca navega, em lugar nenhum dela: sem isto, o WebView2 abriria o
@@ -124,11 +130,13 @@ const TOAST_MS = 2000;
 const TOAST_DO_VIDEO_MS = 5000;
 /** As abas do Windows, na ordem da navegação: com o computador ligado ao chat, também o Chat e, com as reuniões
  *  liberadas, as Reuniões. */
-const ABAS_COM_REUNIOES = TABS.map((t) => t.tab);
-const ABAS_COM_CHAT = ABAS_COM_REUNIOES.filter((t) => t !== 'reunioes');
-const ABAS_SEM_CHAT = ABAS_COM_CHAT.filter((t) => t !== 'chat');
-/** Ctrl+1 a 6: as abas na ordem da navegação (o 5, o Chat, só com o computador ligado ao chat; o 6, as Reuniões,
- *  só com a aba à vista). */
+function abasDoWindows(chatLigado: boolean, reunioes: boolean, mapa: boolean): Tab[] {
+  const quais = (t: Tab) =>
+    t === 'chat' ? chatLigado : t === 'reunioes' ? chatLigado && reunioes : t === 'mapa' ? chatLigado && mapa : true;
+  return TABS.map((t) => t.tab).filter(quais);
+}
+/** Ctrl+1 a 7: as abas na ordem da navegação (o 5, o Chat, só com o computador ligado ao chat; o 6, as Reuniões, e o
+ *  7, o Mapa, só com a aba à vista). */
 const TECLA_ABA: Record<string, Tab> = Object.fromEntries(TABS.map((t, i) => [String(i + 1), t.tab]));
 
 /**
@@ -304,6 +312,7 @@ function App() {
   // As reuniões: a aba só existe com o chat ligado e depois de uma leitura que deu certo (vistaReunioes.aba). Com ela
   // na vista (a aba aberta, sem ligação nem tela por cima), o cliente lê a lista na hora e a cada 30 s.
   const vistaReunioes = useVistaReunioes(reunioesCliente);
+  const vistaMapa = useVistaMapa(mapaCliente);
   const vistaDaReuniao = useVistaDaReuniao(reuniaoNoApp);
   const reuniaoAberta = vistaDaReuniao.fase !== 'nenhuma';
   // (vídeo, etapa 2) O Ligar com vídeo das telas: só com o vídeo ligado (neutro no iPhone). (3b) Com a reunião aberta
@@ -367,6 +376,18 @@ function App() {
       return daAba || v.kind === 'reuniaoNova' ? { kind: 'tab', tab: 'teclado' } : v;
     });
   }, [abaDasReunioes]);
+  // (Mapa) A aba some com a pessoa nela (a marca do PC saiu, a localização foi desligada): o Teclado. Quem nunca viu a
+  // aba (o cenário do mapa da ponte falsa abre nela antes da primeira leitura) fica onde está.
+  const abaDoMapa = !ios && resumoDoChat?.ligado === true && vistaMapa.aba;
+  const mapaJaFoiVisto = useRef(false);
+  useLayoutEffect(() => {
+    if (abaDoMapa) {
+      mapaJaFoiVisto.current = true;
+      return;
+    }
+    if (!mapaJaFoiVisto.current) return;
+    setView((v) => (v.kind === 'tab' && v.tab === 'mapa' ? { kind: 'tab', tab: 'teclado' } : v));
+  }, [abaDoMapa]);
   // O link que ainda espera a aba é largado 30 s depois de chegar, com o aviso do sem chat (o chat fica em
   // `precisaConta` enquanto a conta do telefone não conecta, sem prazo). O efeito sai (e o relógio com ele) quando o
   // link é decidido.
@@ -593,8 +614,8 @@ function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Ctrl+1 a 6 trocam a aba (o 5, o Chat, só com o computador ligado ao chat; o 6, as Reuniões, só com a aba à
-  // vista); Ctrl + P abre a área do administrador.
+  // Ctrl+1 a 7 trocam a aba (o 5, o Chat, só com o computador ligado ao chat; o 6, as Reuniões, e o 7, o Mapa, só com
+  // a aba à vista); Ctrl + P abre a área do administrador.
   // (iPhone) Nenhum dos dois.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -616,6 +637,7 @@ function App() {
       if (!aba || document.querySelector('dialog[open]')) return;
       if (aba === 'chat' && !atual.current?.chat?.ligado) return;
       if (aba === 'reunioes' && !(atual.current?.chat?.ligado && reunioesCliente.vista().aba)) return;
+      if (aba === 'mapa' && !(atual.current?.chat?.ligado && mapaCliente.vista().aba)) return;
       e.preventDefault();
       setView({ kind: 'tab', tab: aba });
     };
@@ -1119,8 +1141,7 @@ function App() {
   // (iPhone) Sem a aba Atalhos: uma tela de antes que fosse ela (o cenário da ponte falsa) é o Teclado. (0.2.0) Sem o
   // computador ligado ao chat, sem a aba Chat (a tela que fosse ela é o Teclado). Uma tela do chat de uma conversa que a
   // lista ainda não tem (ou não tem mais) mostra a aba Chat.
-  const abasDoWindows = state.chat?.ligado ? (vistaReunioes.aba ? ABAS_COM_REUNIOES : ABAS_COM_CHAT) : ABAS_SEM_CHAT;
-  const abas = ios ? IPHONE_TABS : abasDoWindows;
+  const abas = ios ? IPHONE_TABS : abasDoWindows(state.chat?.ligado === true, vistaReunioes.aba, vistaMapa.aba);
   const tab = view.kind === 'tab' && abas.includes(view.tab) ? view.tab : telaDoChat(view) && abas.includes('chat') ? 'chat' : 'teclado';
   const conta = state.conta;
   return comVista(
@@ -1208,6 +1229,7 @@ function App() {
             onLinkDoApp={(vez) => setLinkDoApp((l) => (l?.vez === vez ? null : l))}
           />
         )}
+        {tab === 'mapa' && <AbaMapa vista={vistaMapa} cliente={mapaCliente} send={send} avisar={avisarNaTela} />}
       </main>
       <Nav tabs={abas} tab={tab} onSelect={(t) => setView({ kind: 'tab', tab: t })} keyShortcuts={!ios} naoLidas={vistaChat.naoLidas} />
       {avisos}

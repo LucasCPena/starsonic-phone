@@ -2,7 +2,7 @@
 // Os dados imitam as telas do canvas. As datas são relativas ao momento em que a página abre (Hoje, Ontem).
 // (iPhone) Com `&plataforma=ios`, o mesmo cenário no modo iPhone (estadoDoIphone), com a agenda de exemplo.
 // (0.2.0) Os cenários do chat (chat, chat-desligado, chat-sem-conta e chat-duas-contas) abrem na aba Chat; as conversas
-// vêm do servidor do chat (o de teste, pelo `chat=` da URL: fake.ts).
+// vêm do servidor do chat (o de teste, pelo `chat=` da URL: fake.ts). O `mapa` é o `chat` aberto na aba Mapa.
 // (0.3.0) O vídeo: o `principal` vem com o vídeo ligado, como o app de fábrica (o H.264 e o VP8), e os cenários `video`,
 // `video-voz-camera`, `video-tocando`, `video-porteiro`, `video-grande`, `sem-video` e `sem-camera`.
 // (0.4.0) A sala de vídeo (o quadro "Starsonic Phone — sala de vídeo"): a sala de id 30, com os convidados em cima ou com a
@@ -26,7 +26,7 @@ import type {
 } from './state';
 
 /** A tela em que a interface abre (só na ponte falsa; o app real sempre abre no Teclado). */
-export type FakeView = 'teclado' | 'atalhos' | 'recentes' | 'contatos' | 'chat' | 'configuracoes' | 'sobre';
+export type FakeView = 'teclado' | 'atalhos' | 'recentes' | 'contatos' | 'chat' | 'mapa' | 'configuracoes' | 'sobre';
 
 /** (0.2.0) A empresa e o nome do computador do chat, sem os parâmetros `empresa` e `computador` da URL. */
 export const EMPRESA_DO_CHAT = 'ACME Comércio Ltda';
@@ -522,6 +522,9 @@ function cenarioDoChat(nome: string): Scenario | undefined {
       return { state: comChat(true, true), view: 'chat' };
     case 'chat-desligado':
       return { state: comChat(false, true), view: 'chat' };
+    case 'mapa':
+      // (Mapa) O chat ligado, aberto na aba Mapa (ela aparece com o PC marcado "Mostra o mapa" no servidor de teste).
+      return { state: comChat(true, true), view: 'mapa' };
     case 'chat-sem-conta':
       return { state: comChat(true, false), view: 'chat' };
     case 'chat-duas-contas':
@@ -667,4 +670,5 @@ export const SCENARIO_NAMES = [
   'chat-desligado',
   'chat-sem-conta',
   'chat-duas-contas',
+  'mapa',
 ] as const;

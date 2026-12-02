@@ -23,3 +23,17 @@ export const semPosicaoHaMinutos = (n: number) => `sem posição há ${n} min`;
 export const pausadaPor = (nome: string, hora: string) => `pausada por ${nome} às ${hora}`;
 export const noExpedienteAte = (hora: string) => `no expediente até as ${hora}`;
 export const aLocalizacaoVolta = (quando: string, hora: string) => `A localização volta ${quando} às ${hora}.`;
+
+export const MAPA = 'Mapa';
+export const VER_TODOS = 'Ver todos';
+export const MOTORISTAS = 'Motoristas';
+export const O_MAPA = 'O mapa';
+export const LIGAR = 'Ligar';
+export const PAUSAR = 'Pausar';
+export const RETOMAR = 'Retomar';
+export const PAUSAR_FALHOU = 'Não deu para pausar. Tente de novo.';
+export const RETOMAR_FALHOU = 'Não deu para retomar. Tente de novo.';
+
+export const ligarPara = (nome: string) => `Ligar para ${nome}`;
+export const pausarMotorista = (nome: string) => `Pausar ${nome}`;
+export const retomarMotorista = (nome: string) => `Retomar ${nome}`;
