@@ -709,7 +709,7 @@ O celular aparece como um desenho entre os aparelhos da pessoa. **O estado do ra
 
 **Se algo não funciona:**
 
-- **O mapa abre, mas sem imagens:** quase sempre é a saída da VM para o `tile.openstreetmap.org` (item 1). Veja os registros do passo 10: uma busca que falhou aparece ali, sem nenhuma posição e sem o pedido.
+- **O mapa abre, mas sem imagens:** quase sempre é a saída da VM para o `tile.openstreetmap.org` (item 1). Veja os registros do passo 10: uma busca que falhou aparece ali, sem nenhuma posição e sem o pedido. Se a linha do registro diz motivo=bloqueado, o OpenStreetMap recusou o servidor: use outro servidor de imagens (item 3).
 - **O PC não vê o mapa:** confira na administração se a localização da empresa está `LIGADA` e se o computador tem a marca `Mostra o mapa`.
 - **O motorista não aparece:** confira se está marcado `Manda a localização`, se não está `pausada pelo gerente`, se é expediente agora (no fuso certo) e se o celular tem a permissão de localização no Android.
 

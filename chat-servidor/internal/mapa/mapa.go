@@ -441,8 +441,9 @@ func (m *Mapa) total() int64 {
 // buscarFora busca a imagem no servidor de fora. Na pausa depois de uma falha, ou passadas as maxBuscasPorMinuto do
 // minuto, nada vai para fora: o ErrIndisponivel volta na hora, e a pausa não começa (não houve falha de fora). A
 // busca espera a vez entre as maxBuscasJuntas, e essa espera conta nos 10 s dela; a pausa que começou nesse meio
-// tempo também vale para ela. Só vale um 200 com um PNG de até 2 MiB; toda falha, também a da espera que passa dos
-// 10 s, começa a pausa. O erro nunca leva o endereço (que tem o z, o x e o y); o log leva só um motivo.
+// tempo também vale para ela. Só vale um 200 sem o cabeçalho X-Blocked (o OpenStreetMap bloqueia com um 200 e um PNG
+// de verdade, a imagem "acesso negado") e com um PNG de até 2 MiB; toda falha, também a da espera que passa dos 10 s,
+// começa a pausa. O erro nunca leva o endereço (que tem o z, o x e o y); o log leva só um motivo.
 func (m *Mapa) buscarFora(k chave) (dados []byte, vence time.Time, err error) {
 	if m.pausada() {
 		return nil, time.Time{}, ErrIndisponivel
@@ -483,6 +484,9 @@ func (m *Mapa) buscarFora(k chave) (dados []byte, vence time.Time, err error) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return falhou("status", "status", resp.StatusCode)
+	}
+	if resp.Header.Get("X-Blocked") != "" { // o OpenStreetMap bloqueia com um 200 e a imagem "acesso negado"
+		return falhou("bloqueado")
 	}
 	dados, err = io.ReadAll(io.LimitReader(resp.Body, maxImagem+1))
 	if err != nil {
