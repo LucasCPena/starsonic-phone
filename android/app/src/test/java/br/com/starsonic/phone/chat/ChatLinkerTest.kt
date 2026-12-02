@@ -198,6 +198,35 @@ class ChatLinkerTest {
     }
 
     @Test
+    fun testOutroRamalTiraAMarcaDaExplicacao() {
+        contas.save(comNome)
+        store.save(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima"))
+        store.marcarExplicacaoVista()
+        // O mesmo ramal entra de novo (o nome mudou, ou o servidor esqueceu a pessoa): a marca fica.
+        contas.save(comNome.copy(nome = "Bruno L. Lima"))
+        assertEquals(Entrada.Entrou, linker.entrarSePreciso())
+        assertTrue(store.explicacaoVista())
+        assertEquals(Entrada.Entrou, linker.entrarDeNovo())
+        assertTrue(store.explicacaoVista())
+        // Uma entrada como outro ramal que falha não muda nada.
+        contas.save(comNome.copy(ramal = "2003"))
+        api.aoEntrar = SemRede
+        assertEquals(Entrada.SemRede, linker.entrarSePreciso())
+        assertTrue(store.explicacaoVista())
+        // Outro ramal entrou: o celular passou para outra pessoa, e a explicação é de novo para ela.
+        api.aoEntrar = Ok(Unit)
+        assertEquals(Entrada.Entrou, linker.entrarSePreciso())
+        assertFalse(store.explicacaoVista())
+        assertEquals("2003\nBruno Lima", store.load()?.entrouComo)
+        // Ela vê a explicação, e entrar de novo como ela não tira a marca.
+        store.marcarExplicacaoVista()
+        assertEquals(Entrada.Entrou, linker.entrarDeNovo())
+        assertTrue(store.explicacaoVista())
+        assertEquals(Entrada.JaEstava, linker.entrarSePreciso())
+        assertTrue(store.explicacaoVista())
+    }
+
+    @Test
     fun testEntrarDeNovoMesmoJaTendoEntrado() {
         contas.save(comNome)
         val entrou = ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima")

@@ -133,17 +133,21 @@ class ChatLinker(
     fun entrarDeNovo(): Entrada = synchronized(lock) {
         val conta = accounts.load() ?: return@synchronized Entrada.SemLigacao
         val ligacao = store.load() ?: return@synchronized Entrada.SemLigacao
-        entrar(ligacao.copy(entrouComo = null), conta)
+        entrar(ligacao, conta, mesmoJaTendoEntrado = true)
     }
 
-    // Com a trava: entra como a conta, se a ligação não diz que já entrou. Só a chave recusada (401 "chave") muda
-    // o que está gravado (apaga a ligação); qualquer outra falha deixa tudo como estava.
-    private fun entrar(ligacao: ChatLink, conta: Account): Entrada {
+    // Com a trava: entra como a conta, se a ligação não diz que já entrou (ou [mesmoJaTendoEntrado]). Só a chave
+    // recusada (401 "chave") muda o que está gravado (apaga a ligação); qualquer outra falha deixa tudo como estava. A
+    // entrada que deu certo como outro ramal tira a marca da explicação da localização: o celular passou para outra
+    // pessoa, e ela a vê de novo (E35). O mesmo ramal (o nome mudou, ou o servidor esqueceu a pessoa) a deixa.
+    private fun entrar(ligacao: ChatLink, conta: Account, mesmoJaTendoEntrado: Boolean = false): Entrada {
         val nome = nomeNoChat(conta)
         val como = "${conta.ramal}\n$nome"
-        if (ligacao.entrouComo == como) return Entrada.JaEstava
+        if (!mesmoJaTendoEntrado && ligacao.entrouComo == como) return Entrada.JaEstava
         return when (val resposta = api.entrar(ligacao.chave, conta.ramal, nome)) {
             is Ok -> try {
+                // A marca sai antes de gravar a entrada: nunca fica a marca de outra pessoa com a entrada desta.
+                if (ligacao.entrouComo?.substringBefore('\n') != conta.ramal) store.desmarcarExplicacaoVista()
                 store.save(ligacao.copy(entrouComo = como))
                 Entrada.Entrou
             } catch (e: Exception) {

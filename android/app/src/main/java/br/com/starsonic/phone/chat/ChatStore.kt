@@ -27,11 +27,20 @@ interface ChatStore {
      */
     fun save(link: ChatLink)
 
-    /** A explicação da localização já foi vista (a pessoa tocou em Continuar). Lê o disco: fora da thread principal. */
+    /**
+     * A explicação da localização já foi vista (a pessoa tocou em Continuar) pela pessoa com quem o celular entrou no
+     * chat. Lê o disco: fora da thread principal.
+     */
     fun explicacaoVista(): Boolean
 
     /** Marca a explicação como vista. Grava no disco: fora da thread principal. */
     fun marcarExplicacaoVista()
+
+    /**
+     * Tira a marca da explicação (o celular entrou no chat como outro ramal: a pessoa nova a vê de novo). A ligação
+     * fica. Grava no disco: fora da thread principal.
+     */
+    fun desmarcarExplicacaoVista()
 
     /** Apaga a ligação, a chave e a marca da explicação. Não espera o disco. */
     fun clear()
@@ -76,6 +85,10 @@ class PreferencesChatStore(
 
     override fun marcarExplicacaoVista() {
         preferences.edit().putBoolean(KEY_EXPLICACAO, true).commit()
+    }
+
+    override fun desmarcarExplicacaoVista() {
+        preferences.edit().remove(KEY_EXPLICACAO).commit()
     }
 
     override fun clear() {

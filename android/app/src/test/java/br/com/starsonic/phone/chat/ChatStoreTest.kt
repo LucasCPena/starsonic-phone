@@ -54,6 +54,18 @@ class ChatStoreTest {
     }
 
     @Test
+    fun testDesmarcarTiraSoAMarca() {
+        store.save(link)
+        store.marcarExplicacaoVista()
+        store.desmarcarExplicacaoVista()
+        assertFalse(store.explicacaoVista())
+        assertEquals("a ligação fica", link, store.load())
+        store.desmarcarExplicacaoVista()   // sem a marca: nada muda
+        assertFalse(store.explicacaoVista())
+        assertEquals(link, store.load())
+    }
+
+    @Test
     fun testChaveQueNaoAbreNaoLiga() {
         store.save(link)
         val outroCofre = PreferencesChatStore(preferences, object : br.com.starsonic.phone.data.PasswordSeal {
