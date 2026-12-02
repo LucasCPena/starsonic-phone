@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -91,8 +92,9 @@ import kotlinx.coroutines.launch
 /**
  * A tela Entrar (spec 3.4 e 4.1, os quadros Entrar e EntrarEscuro do canvas), também a do Editar conta: o cabeçalho
  * escuro da marca com o logo, "Ramal no celular" e "Entre com o seu ramal"; os campos de sempre no visual do Windows (o
- * servidor, o protocolo, o ramal e a senha, com o olho para mostrar); o aviso ou "Conectando…"; o botão Entrar; e, no
- * fim da tela, o telefone de suporte, que abre o discador do celular. Com o teclado do celular aberto, a tela rola.
+ * servidor, o protocolo, o ramal, a senha, com o olho para mostrar, e o nome da conta); o aviso ou "Conectando…"; o
+ * botão Entrar; e, no fim da tela, o telefone de suporte, que abre o discador do celular. Com o teclado do celular
+ * aberto, a tela rola.
  */
 @Composable
 fun LoginScreen(model: LoginViewModel) {
@@ -145,10 +147,25 @@ fun LoginScreen(model: LoginViewModel) {
                         onValueChange = model::onSenhaChange,
                         tag = "senha",
                         enabled = editable,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { submit() }),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Next,
+                        ),
                         visualTransformation = if (showSenha) VisualTransformation.None else PasswordVisualTransformation(),
                         trailing = { RevealButton(showSenha) { showSenha = !showSenha } },
+                    )
+                    Field(
+                        label = NOME_LABEL,
+                        value = state.nome,
+                        onValueChange = model::onNomeChange,
+                        tag = "nome",
+                        enabled = editable,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Words,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { submit() }),
+                        help = NOME_HELP,
                     )
                     if (state.loading) {
                         Text("Conectando…", style = NoticeText, color = colors.textMuted)
@@ -207,9 +224,10 @@ private fun Header() {
 // Um campo (o .field do canvas): o rótulo em cima e a caixa de 48 dp (o .input: o fundo dos campos, o contorno, os
 // cantos de 12 dp e o texto de 15). Com o foco, o contorno ciano, o anel ciano claro em volta e o fundo da tela (o
 // .input-focus). O rótulo fica dentro do campo para o leitor de tela (o nome dele) e para o toque (como o label do
-// HTML). O [trailing] vai na ponta direita da caixa (o olho da senha).
+// HTML). O [placeholder], se houver, aparece no campo vazio. O [trailing] vai na ponta direita da caixa (o olho da
+// senha) e a [help], se houver, vai embaixo dela.
 @Composable
-private fun Field(
+internal fun Field(
     label: String,
     value: String,
     onValueChange: (String) -> Unit,
@@ -219,6 +237,8 @@ private fun Field(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailing: (@Composable () -> Unit)? = null,
+    help: String? = null,
+    placeholder: String? = null,
 ) {
     val colors = LocalStarsonicColors.current
     val interactions = remember { MutableInteractionSource() }
@@ -249,9 +269,15 @@ private fun Field(
                         .padding(start = 15.dp, end = if (trailing != null) 5.dp else 15.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.weight(1f)) { input() }
+                    Box(Modifier.weight(1f)) {
+                        if (placeholder != null && value.isEmpty()) {
+                            Text(placeholder, style = InputText, color = colors.textMuted, maxLines = 1)
+                        }
+                        input()
+                    }
                     trailing?.invoke()
                 }
+                if (help != null) Text(help, style = NoticeText, color = colors.textMuted)
             }
         },
     )
@@ -371,6 +397,8 @@ private val SegmentText = Base.copy(fontSize = 14.sp, fontWeight = FontWeight.Bo
 private val NoticeText = Base.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 1.35.em)
 private val SupportText = Base.copy(fontSize = 14.sp, lineHeight = 1.4.em)
 
+private const val NOME_LABEL = "Nome da conta"
+private const val NOME_HELP = "É o nome que a sua empresa vê no chat e no mapa."
 private const val EYEBROW = "Ramal no celular"
 private const val HEADLINE = "Entre com o seu ramal"
 

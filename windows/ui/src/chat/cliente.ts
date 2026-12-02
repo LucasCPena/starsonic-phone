@@ -47,6 +47,7 @@ import { conectarEventos, esperaDaVez, esperaDoLimite } from './eventos';
 import { criarAvisoDoRamal, type AvisoDoRamal } from './ramal';
 import { textoDoAviso, tituloDoAviso } from './formato';
 import { CHAT, computadorNovo } from './textos';
+import type { EventoDoMapa } from '../mapa/tipos';
 import type { EventoDaReuniao } from '../reunioes/tipos';
 import type { Conversa, Evento, Membro, Mensagem, Pessoa } from './tipos';
 
@@ -132,7 +133,7 @@ export const ehParado = (e: unknown): boolean => e instanceof Parado;
 
 /** Quem assina a sessão (o cliente das reuniões): os eventos das reuniões, cada conexão dos eventos e cada parada. */
 interface AssinanteDaSessao {
-  evento(e: EventoDaReuniao): void;
+  evento(e: EventoDaSessao): void;
   conectou(): void;
   /** O servidor avisou que vai desligar (a conexão dos eventos fechou com o código 1001). */
   desligando?(): void;
@@ -141,7 +142,11 @@ interface AssinanteDaSessao {
   parou(situacao: SituacaoChat): void;
 }
 
-const ehDaReuniao = (e: Evento): e is EventoDaReuniao => e.tipo.startsWith('reuniao');
+/** Os eventos que não são da lista do chat: os das reuniões e os do mapa (cada assinante ignora os de fora). */
+export type EventoDaSessao = EventoDaReuniao | EventoDoMapa;
+
+const ehDaSessao = (e: Evento): e is EventoDaSessao =>
+  e.tipo.startsWith('reuniao') || e.tipo === 'motorista' || e.tipo === 'motoristaSaiu' || e.tipo === 'localizacao';
 
 const ehLimite = (e: unknown): e is ErroChat => e instanceof ErroChat && e.status === 429 && e.erro === 'limite';
 
@@ -661,8 +666,8 @@ export class ChatCliente {
   }
 
   private aoEvento(e: Evento, api: ApiChat): void {
-    if (ehDaReuniao(e)) {
-      // Os eventos das reuniões não mexem na lista do chat: são só de quem assinou a sessão.
+    if (ehDaSessao(e)) {
+      // Os eventos das reuniões e do mapa não mexem na lista do chat: são só de quem assinou a sessão.
       for (const a of [...this.assinantes]) a.evento(e);
       return;
     }

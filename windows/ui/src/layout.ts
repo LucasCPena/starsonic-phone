@@ -31,3 +31,18 @@ export function useLayout(): Layout {
   }, []);
   return layout;
 }
+
+/** A janela grande da aba Mapa: 720 px de largura ou mais (meio pixel abaixo, como os outros limites). */
+const GRANDE = '(min-width: 719.5px)';
+
+export function useJanelaGrande(): boolean {
+  const [grande, setGrande] = useState(() => window.matchMedia(GRANDE).matches);
+  useEffect(() => {
+    const lista = window.matchMedia(GRANDE);
+    const mudou = () => setGrande(lista.matches);
+    lista.addEventListener('change', mudou);
+    mudou();
+    return () => lista.removeEventListener('change', mudou);
+  }, []);
+  return grande;
+}

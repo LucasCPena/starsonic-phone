@@ -6,6 +6,17 @@ import org.junit.Test
 
 /** A faixa de avisos: um por vez, na ordem da prioridade (Global Constraints). */
 class BannersTest {
+    // Os avisos com [sends]: as ligações em dia ([calls]) ou todas faltando, e a localização como dada.
+    private fun missing(
+        sends: Boolean,
+        calls: Boolean = true,
+        precise: Boolean = true,
+        always: Boolean = true,
+        on: Boolean = true,
+    ) = Banners.missing(
+        calls, calls, calls, calls, sends = sends, preciseOk = precise, alwaysOk = always, locationOn = on,
+    )
+
     @Test
     fun `everything denied shows the notifications banner`() {
         val banner = Banners.first(notificationsOk = false, microphoneOk = false, fullScreenOk = false, batteryOk = false)
@@ -36,5 +47,40 @@ class BannersTest {
             listOf(Banner.NOTIFICATIONS, Banner.FULL_SCREEN, Banner.BATTERY),
             Banners.missing(notificationsOk = false, microphoneOk = true, fullScreenOk = false, batteryOk = false),
         )
+    }
+
+    @Test
+    fun testAvisosDaLocalizacaoSoParaQuemManda() {
+        // sends = false: nenhum aviso da localização, mesmo sem permissão e com a localização desligada.
+        assertEquals(emptyList<Banner>(), missing(sends = false, precise = false, always = false, on = false))
+        assertNull(
+            Banners.first(true, true, true, true, false, preciseOk = false, alwaysOk = false, locationOn = false),
+        )
+        assertEquals(listOf(Banner.LOCATION_PRECISE), missing(sends = true, precise = false))
+        assertEquals(listOf(Banner.LOCATION_ALWAYS), missing(sends = true, always = false))
+        assertEquals(listOf(Banner.LOCATION_OFF), missing(sends = true, on = false))
+    }
+
+    @Test
+    fun testOrdemDosAvisos() {
+        // Tudo faltando: os quatro das ligações e depois PRECISE, ALWAYS, OFF.
+        assertEquals(
+            listOf(
+                Banner.NOTIFICATIONS, Banner.MICROPHONE, Banner.FULL_SCREEN, Banner.BATTERY,
+                Banner.LOCATION_PRECISE, Banner.LOCATION_ALWAYS, Banner.LOCATION_OFF,
+            ),
+            missing(sends = true, calls = false, precise = false, always = false, on = false),
+        )
+        // Com as ligações em dia, o primeiro aviso da faixa é o da localização precisa.
+        assertEquals(
+            Banner.LOCATION_PRECISE,
+            Banners.first(true, true, true, true, true, preciseOk = false, alwaysOk = false, locationOn = false),
+        )
+        assertEquals("Permita a localização precisa para mandar a posição no expediente.", Banner.LOCATION_PRECISE.text)
+        assertEquals(
+            "Permita a localização o tempo todo para mandar a posição com o app fechado.",
+            Banner.LOCATION_ALWAYS.text,
+        )
+        assertEquals("Ligue a localização do celular para mandar a posição no expediente.", Banner.LOCATION_OFF.text)
     }
 }

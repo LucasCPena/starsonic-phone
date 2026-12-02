@@ -12,11 +12,12 @@ import org.junit.Test
  * aparece a tempo vai de novo.
  */
 class ConnectionNoticeTest {
-    private val posts = mutableListOf<Pair<String, Long>>()
-    private val notice = ConnectionNotice { title, seq -> posts += title to seq }
+    private val posts = mutableListOf<Triple<String, String?, Long>>()
+    private val notice = ConnectionNotice { title, text, seq -> posts += Triple(title, text, seq) }
 
-    // Um startForeground com [title]: o número da notificação dele.
-    private fun start(title: String): Long = notice.nextSeq().also { notice.started(it, title) }
+    // Um startForeground com [title] e [text]: o número da notificação dele.
+    private fun start(title: String, text: String? = null): Long =
+        notice.nextSeq().also { notice.started(it, title, text) }
 
     private fun titles() = posts.map { it.first }
 
@@ -31,9 +32,9 @@ class ConnectionNoticeTest {
         assertEquals(emptyList<String>(), titles())
         notice.shown(start)
         assertEquals(listOf(CONNECTED), titles())
-        assertTrue("o número novo vem depois do do início", posts.single().second > start)
+        assertTrue("o número novo vem depois do do início", posts.single().third > start)
         assertTrue("confere até o Conectado aparecer", notice.waiting)
-        notice.shown(posts.single().second)
+        notice.shown(posts.single().third)
         assertFalse(notice.waiting)
     }
 
@@ -52,7 +53,7 @@ class ConnectionNoticeTest {
         notice.titleChanged(CONNECTED)
         notice.titleChanged(DO_NOT_DISTURB)
         assertEquals(listOf(CONNECTED, DO_NOT_DISTURB), titles())
-        assertTrue(posts[1].second > posts[0].second)
+        assertTrue(posts[1].third > posts[0].third)
     }
 
     @Test
@@ -81,8 +82,8 @@ class ConnectionNoticeTest {
         notice.titleChanged(CONNECTED)
         notice.timedOut()   // o Android não o pôs na tela
         assertEquals(listOf(CONNECTED, CONNECTED), titles())
-        assertTrue(posts[1].second > posts[0].second)
-        notice.shown(posts[1].second)
+        assertTrue(posts[1].third > posts[0].third)
+        notice.shown(posts[1].third)
         assertFalse(notice.waiting)
     }
 
@@ -105,7 +106,38 @@ class ConnectionNoticeTest {
         assertFalse(notice.waiting)
     }
 
+    @Test
+    fun `a new text with the same title goes out in order, like a new title`() {
+        // A localização liga com o mesmo título: o par (título, texto) é um aviso só, e vai na ordem do início.
+        val start = start(CONNECTED)
+        notice.titleChanged(CONNECTED, LOCATING)
+        assertEquals("nada vai antes de o início aparecer", emptyList<String>(), titles())
+        notice.shown(start)
+        assertEquals(listOf(CONNECTED), titles())
+        assertEquals(LOCATING, posts.single().second)
+        assertTrue(posts.single().third > start)
+        assertTrue(notice.waiting)
+        notice.shown(posts.single().third)
+        assertFalse(notice.waiting)
+        // Depois do início, o texto que sai vai na hora; o mesmo par não vai de novo.
+        notice.titleChanged(CONNECTED, LOCATING)
+        assertEquals(1, posts.size)
+        notice.titleChanged(CONNECTED, null)
+        assertEquals(2, posts.size)
+        assertEquals(null, posts[1].second)
+        assertTrue(posts[1].third > posts[0].third)
+    }
+
+    @Test
+    fun `a text that never shows goes out again with the pair of now`() {
+        notice.shown(start(CONNECTED))
+        notice.titleChanged(CONNECTED, LOCATING)
+        notice.timedOut()
+        assertEquals(listOf(LOCATING, LOCATING), posts.map { it.second })
+    }
+
     private companion object {
+        const val LOCATING = "Localização ligada no expediente"
         const val CONNECTING = "Conectando…"
         const val CONNECTED = "Conectado (ramal 2001)"
         const val DO_NOT_DISTURB = "Não perturbe (ramal 2001)"

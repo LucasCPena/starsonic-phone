@@ -1,5 +1,6 @@
 // Os objetos do chat, como o servidor os manda (docs/chat-protocolo.md, seção 4) e os eventos do WebSocket (seção 7).
 // As horas são milissegundos desde 1970 (UTC).
+import type { EventoDoMapa } from '../mapa/tipos';
 import type { EventoDaReuniao } from '../reunioes/tipos';
 
 export interface Pessoa {
@@ -62,4 +63,6 @@ export type Evento =
   | { tipo: 'computadorNovo'; computador: string }
   | { tipo: 'fora' }
   /** Os eventos das reuniões (seção 11): só quem assinou a sessão (assinarSessao) os recebe. */
-  | EventoDaReuniao;
+  | EventoDaReuniao
+  /** Os eventos do mapa (seção 13): só quem assinou a sessão (assinarSessao) os recebe. */
+  | EventoDoMapa;

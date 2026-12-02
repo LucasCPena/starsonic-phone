@@ -665,6 +665,11 @@ test.describe('ponte e janela', () => {
       'http://www.w3.org/1999/xlink',
       'http://www.w3.org/1999/xhtml',
       'http://www.w3.org/1998/Math/MathML',
+      // (0.6.0) Textos que a Leaflet leva (o aviso da licença, o prefixo do crédito que o mapa desliga e o endereço de um
+      // erro conhecido do navegador num comentário do leaflet.css): nenhum é pedido.
+      'https://leafletjs.com',
+      'https://bugs.chromium.org/p/chromium/issues/detail?id=600120',
+      'https://bugzilla.mozilla.org/show_bug.cgi?id=888319',
     ]);
     const arquivos: string[] = [];
     const visitar = (pasta: string) => {

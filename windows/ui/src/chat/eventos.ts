@@ -4,6 +4,7 @@
 // servidor vai desligar) e a queda sem código reconectam depois do esperaDaVez, como o WebSocket que não abre em 20 s;
 // um 429 no bilhete espera o esperarSegundos dele. Quem chama relê o que perdeu a cada `conectou`.
 import { ErroChat, PRAZO_DA_RESPOSTA_MS, type ApiChat } from './api';
+import { ehMotorista } from '../mapa/tipos';
 import type { Evento } from './tipos';
 
 /** As esperas da reconexão, uma por tentativa; depois da última, ela vale para todas. */
@@ -68,6 +69,12 @@ function lerEvento(dados: unknown): Evento | null {
         : null;
     case 'reuniaoAcabou':
       return codigo(e.reuniao) ? (e as Evento) : null;
+    case 'motorista':
+      return ehMotorista(e.motorista) ? (e as Evento) : null;
+    case 'motoristaSaiu':
+      return numero(e.pessoa) ? (e as Evento) : null;
+    case 'localizacao':
+      return { tipo: 'localizacao' };
     default:
       return null;
   }

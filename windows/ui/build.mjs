@@ -39,13 +39,15 @@ for (const [fonte, saida] of entradas) {
 }
 
 cpSync(join(raiz, 'src', 'app.css'), join(dist, 'app.css'));
+// O estilo da Leaflet (o mapa da aba Mapa); as imagens dele (marcadores e camadas) não entram: o mapa não as usa.
+cpSync(join(raiz, 'node_modules', 'leaflet', 'dist', 'leaflet.css'), join(dist, 'leaflet.css'));
 // As páginas pedem o script e os estilos com o conteúdo deles na URL (app.js?v=<12 do SHA-256>): o cache do WebView2
 // nunca junta a página de uma versão com o app.js de outra (o executável abre a página com a versão: ?v=<versão>).
 const marca = (arquivo) => createHash('sha256').update(readFileSync(join(dist, arquivo))).digest('hex').slice(0, 12);
 for (const arquivo of ['index.html', 'aviso.html']) {
   if (!existsSync(join(raiz, arquivo))) continue;
   let html = readFileSync(join(raiz, arquivo), 'utf8');
-  for (const recurso of ['app.js', 'aviso.js', 'app.css']) {
+  for (const recurso of ['app.js', 'aviso.js', 'app.css', 'leaflet.css']) {
     if (!existsSync(join(dist, recurso))) continue;
     html = html.replace(new RegExp(`((?:src|href)=")${recurso.replace('.', '\\.')}"`, 'g'), `$1${recurso}?v=${marca(recurso)}"`);
   }

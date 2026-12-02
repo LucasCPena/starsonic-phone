@@ -3,6 +3,7 @@ package br.com.starsonic.phone.service
 import br.com.starsonic.phone.call.CallEvents
 import br.com.starsonic.phone.core.CoreRules
 import br.com.starsonic.phone.data.Account
+import br.com.starsonic.phone.data.mesmaContaSip
 import br.com.starsonic.phone.engine.EngineEvents
 import br.com.starsonic.phone.engine.SipGateway
 import br.com.starsonic.phone.engine.Transport
@@ -243,7 +244,7 @@ class Connection(
         var renew = false
         val decided = synchronized(lock) {
             if (this.owner !== owner) return@inOrder Adoption.STOPPED
-            if (owned != account) mutableRefusal.value = null   // a recusa era da senha antiga
+            if (!mesmaContaSip(owned, account)) mutableRefusal.value = null   // a recusa era da senha antiga
             owned = account
             val id = currentIdOf(account)
             // A conta já está no motor, e a última renovação falhou numa falha que o pjsua só repete mais tarde: com
@@ -431,7 +432,7 @@ class Connection(
     // antes de qualquer outra troca.
     private fun register(owner: Any, account: Account): Adoption {
         val id = setInEngine(account, Setter.SERVICE)
-        val stopped = synchronized(lock) { this.owner !== owner || owned != account }
+        val stopped = synchronized(lock) { this.owner !== owner || !mesmaContaSip(owned, account) }
         if (id > 0 && stopped) removeFromEngine()
         return when {
             stopped -> Adoption.STOPPED
@@ -487,7 +488,7 @@ class Connection(
 
     // Com a trava: o id da [account] no motor, ou 0 se o motor não está com ela.
     private fun currentIdOf(account: Account): Int =
-        if (engineAccountId > removedUpTo && engineAccount == account) engineAccountId else 0
+        if (engineAccountId > removedUpTo && mesmaContaSip(engineAccount, account)) engineAccountId else 0
 
     // Com a trava: o ramal e o status da conta do serviço (só os resultados do id dela no motor) e, se mudou, se ela
     // tem um registro a manter (o ouvinte do serviço): sem resposta ainda, registrada ou numa falha que o pjsua repete.

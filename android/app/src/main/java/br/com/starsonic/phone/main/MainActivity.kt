@@ -61,6 +61,10 @@ import br.com.starsonic.phone.contacts.ContactsScreen
 import br.com.starsonic.phone.data.Account
 import br.com.starsonic.phone.data.CallSettings
 import br.com.starsonic.phone.engine.Transport
+import br.com.starsonic.phone.location.ExplainScreen
+import br.com.starsonic.phone.location.LocationUi
+import br.com.starsonic.phone.location.explicaAntes
+import br.com.starsonic.phone.location.textoDoExpediente
 import br.com.starsonic.phone.login.LoginScreen
 import br.com.starsonic.phone.login.LoginViewModel
 import br.com.starsonic.phone.permissions.Grants
@@ -70,6 +74,7 @@ import br.com.starsonic.phone.permissions.WarningBanner
 import br.com.starsonic.phone.permissions.deviceGuide
 import br.com.starsonic.phone.service.Refusal
 import br.com.starsonic.phone.service.SipService
+import br.com.starsonic.phone.settings.CompanyChatScreen
 import br.com.starsonic.phone.settings.SettingsScreen
 import br.com.starsonic.phone.ui.AccountCard
 import br.com.starsonic.phone.ui.BottomNav
@@ -116,6 +121,13 @@ import kotlinx.coroutines.withContext
  *   incorretos." (com uma ligação em andamento, depois que ela acaba; com o Editar já aberto, o aviso aparece nele);
  *   com o app em segundo plano, a notificação fixa já mostra o aviso, e a próxima abertura vai para o Editar. Uma vez
  *   por recusa: quem sai do Editar não volta para ele até uma recusa nova.
+ * - A explicação da localização (a "divulgação em destaque" da Google Play): uma vez por pessoa (a marca de vista sai
+ *   quando o celular entra no chat como outro ramal), na tela principal e fora de uma ligação, quando a empresa ligou a
+ *   localização e o celular manda a posição ([sends]). Enquanto ela não foi vista, o Permissões e bateria das
+ *   Configurações também passa antes por ela ([explicaAntes]): ela vem sempre antes do pedido do Android. O Continuar
+ *   grava a marca de vista (nas preferências da ligação ao chat) e abre as Permissões, que levam para onde a explicação
+ *   abriu; o voltar deixa a marca sem gravar, e ela volta na próxima abertura do app ou depois do Sair e do Editar. Os
+ *   avisos da localização e a seção das Permissões leem as permissões do Android a cada volta ao app.
  * - A atualização (spec 7.6): cada abertura (onStart) confere o canal, se a última verificação tem mais de 24 h
  *   ([br.com.starsonic.phone.update.Updater]), e o aviso aparece sobre a tela principal (UpdateDialog); a confirmação
  *   do instalador do Android abre daqui, com o app na frente e sem uma ligação (com uma, quando ela acaba).
@@ -131,7 +143,7 @@ class MainActivity : ComponentActivity() {
         get() = application as App
 
     /** As telas. */
-    private enum class Screen { ENTRAR, PERMISSIONS, MAIN, EDIT, ABOUT, SETTINGS }
+    private enum class Screen { ENTRAR, PERMISSIONS, MAIN, EDIT, ABOUT, SETTINGS, CHAT, EXPLAIN }
 
     // A tela de agora (null enquanto o app lê a conta gravada: a tela de abertura fica na frente). Só na thread
     // principal; sobrevive às recriações.
@@ -151,8 +163,16 @@ class MainActivity : ComponentActivity() {
     // Configurações, de onde ela abriu.
     private var permissionsReturn = Screen.MAIN
 
+    // Para onde a explicação da localização leva (o voltar dela, e as Permissões do Continuar): a principal, quando ela
+    // abriu sozinha; as Configurações, quando abriu pelo Permissões e bateria. Ela não volta numa recriação.
+    private var explainReturn = Screen.MAIN
+
     // Há conta gravada (a de quando o app abriu, ou a do Entrar). Só na thread principal.
     private var signedIn = false
+
+    // A explicação da localização já saiu da tela nesta abertura do app (o Continuar, ou o voltar, que deixa a marca de
+    // vista sem gravar e a traz de volta na próxima abertura). Só na thread principal.
+    private var explanationDismissed = false
 
     // Cada volta ao app (ON_RESUME): a faixa de avisos e a tela Permissões conferem de novo as permissões.
     private var resumes by mutableIntStateOf(0)
@@ -185,7 +205,7 @@ class MainActivity : ComponentActivity() {
                 signedIn = true
                 SipService.start(this@MainActivity)
                 screen = when (restored) {
-                    Screen.PERMISSIONS, Screen.EDIT, Screen.ABOUT, Screen.SETTINGS -> restored
+                    Screen.PERMISSIONS, Screen.EDIT, Screen.ABOUT, Screen.SETTINGS, Screen.CHAT -> restored
                     Screen.ENTRAR -> {
                         // A recriação chegou entre a gravação da conta e o fim da tela Entrar: o fim vale aqui.
                         app.calls.onLogin()
@@ -234,7 +254,18 @@ class MainActivity : ComponentActivity() {
                             deviceGuide(),
                             continuesAlone = permissionsReturn == Screen.MAIN,
                             onContinue = ::back,
+                            sends = sends(app.location.ui.collectAsState().value),
                         )
+                        Screen.EXPLAIN -> {
+                            val location by app.location.ui.collectAsState()
+                            // A empresa desligou a localização com a explicação na tela: nada a explicar.
+                            LaunchedEffect(sends(location)) { if (!sends(location)) screen = explainReturn }
+                            ExplainScreen(
+                                empresa = location.empresa.orEmpty(),
+                                expediente = location.expediente?.let(::textoDoExpediente).orEmpty(),
+                                onContinue = ::continueExplanation,
+                            )
+                        }
                         Screen.MAIN -> MainScreen()
                         Screen.EDIT -> EditScreen()
                         Screen.ABOUT -> AboutScreen(BuildConfig.VERSION_NAME, onBack = ::back, onSendDiagnostics = ::sendDiagnostics)
@@ -251,6 +282,23 @@ class MainActivity : ComponentActivity() {
                                 onSignOut = ::signOut,
                                 onPermissions = ::openPermissions,
                                 note = app::note,
+                                chat = app.location.ui.collectAsState().value,
+                                onChat = { screen = Screen.CHAT },
+                            )
+                        }
+                        Screen.CHAT -> {
+                            // Se a conta precisa de nome: lido fora da thread principal (disco); null até lá.
+                            val needsName by produceState<Boolean?>(null) {
+                                value = withContext(Dispatchers.IO) { app.store.load()?.nome.orEmpty().isBlank() }
+                            }
+                            CompanyChatScreen(
+                                ui = app.location.ui.collectAsState().value,
+                                needsName = needsName,
+                                link = { code, name ->
+                                    withContext(Dispatchers.IO) { app.chatLinker.ligar(code, name) }
+                                },
+                                onLinked = { app.location.consultarAgora() },
+                                onBack = ::back,
                             )
                         }
                     }
@@ -278,6 +326,8 @@ class MainActivity : ComponentActivity() {
         // A cada volta ao app com a conta gravada: se o Android fechou o serviço, ele volta; e um registro que falhou
         // numa falha que o motor só repetiria mais tarde (até 300 s) é renovado na hora (Connection.adopt).
         if (signedIn) SipService.start(this)
+        // A localização do motorista consulta o servidor também ao abrir (spec 4.2): o serviço a começa e a para.
+        app.location.consultarAgora()
         // Ao abrir: o canal de atualização, se a última verificação tem mais de 24 h (fora da thread principal).
         app.updater.onScreen(true)
         app.updater.checkSoon()
@@ -308,7 +358,15 @@ class MainActivity : ComponentActivity() {
             return
         }
         val model = remember {
-            loginModel { LoginViewModel(app.core, app.gateway, app.store, app.clock, previous = null, defaultTransport = transport, log = app::warn) }
+            loginModel {
+                val process = app   // o modelo sobrevive à activity: ele guarda o App, nunca a activity
+                LoginViewModel(
+                    process.core, process.gateway, process.store, process.clock, previous = null,
+                    defaultTransport = transport,
+                    log = process::warn,
+                    onSaved = { process.location.consultarAgora() },
+                )
+            }
         }
         Login(model) {
             signedIn = true
@@ -343,9 +401,11 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
-        // O serviço já começou quando a conta nova foi gravada (onSaved, em editModel).
+        // O serviço já começou quando a conta nova foi gravada (onSaved, em editModel). A conta pode ser de outra
+        // pessoa: a explicação que a de antes deixou para depois pode vir de novo.
         Login(shown) {
             endLogin()
+            explanationDismissed = false
             screen = Screen.MAIN
         }
     }
@@ -365,8 +425,23 @@ class MainActivity : ComponentActivity() {
         val status by app.status.collectAsState()
         val ramal by app.connection.ramal.collectAsState()
         val settings by app.callSettings.settings.collectAsState()
-        val banner = remember(resumes) { Grants.read(this@MainActivity).banner }
+        val location by app.location.ui.collectAsState()
+        val sends = sends(location)
+        // As permissões e a localização do celular, lidas do Android a cada volta ao app (a ui do controlador só muda
+        // na volta seguinte dele).
+        val banner = remember(resumes, sends) { Grants.read(this@MainActivity, sends).banner }
         val call by app.calls.state.collectAsState()
+        val inCall = call != null
+        // A explicação abre uma vez, antes do pedido do Android, e nunca no meio de uma ligação: com uma, espera ela
+        // acabar. A marca de vista fica no disco, e é lida fora da thread principal.
+        LaunchedEffect(sends, inCall) {
+            if (!sends || inCall || explanationDismissed) return@LaunchedEffect
+            val seen = withContext(Dispatchers.IO) { app.chatStore.explicacaoVista() }
+            if (explicaAntes(sends, seen) && !explanationDismissed && app.calls.state.value == null) {
+                explainReturn = Screen.MAIN
+                screen = Screen.EXPLAIN
+            }
+        }
         val message by app.calls.endMessage.collectAsState()
         val update by app.updater.ui.collectAsState()
         val (redial, redialName) = rememberRedial(app.recents, app.contacts)
@@ -493,22 +568,50 @@ class MainActivity : ComponentActivity() {
     }
 
     // A tela Permissões das Configurações (Permissões e bateria): ela não segue sozinha, e sair dela volta às
-    // Configurações.
+    // Configurações. Enquanto o celular manda e a explicação não foi vista, ela vem antes ([explicaAntes]: o pedido do
+    // Android nunca vem antes dela, spec 3.2), e o Continuar dela segue para as Permissões. A marca é lida fora da
+    // thread principal; sem o celular mandar, nem é lida, e as Permissões abrem na hora.
     private fun openPermissions() {
-        permissionsReturn = Screen.SETTINGS
-        screen = Screen.PERMISSIONS
+        val sends = sends(app.location.ui.value)
+        lifecycleScope.launch {
+            val seen = sends && withContext(Dispatchers.IO) { app.chatStore.explicacaoVista() }
+            if (screen != Screen.SETTINGS) return@launch   // a pessoa saiu das Configurações enquanto a marca era lida
+            permissionsReturn = Screen.SETTINGS
+            explainReturn = Screen.SETTINGS
+            screen = if (explicaAntes(sends, seen)) Screen.EXPLAIN else Screen.PERMISSIONS
+        }
+    }
+
+    // O celular manda a posição: a empresa ligou, ele está ligado ao chat e manda ([LocationUi]).
+    private fun sends(ui: LocationUi): Boolean = ui.empresa != null && ui.ligada && ui.manda
+
+    // O Continuar da explicação: a marca de vista é gravada (fora da thread principal) e as Permissões abrem, e daí
+    // para onde a explicação abriu (a tela principal ou as Configurações). O voltar da explicação ([back]) não grava a
+    // marca.
+    private fun continueExplanation() {
+        explanationDismissed = true
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { app.chatStore.marcarExplicacaoVista() }
+            if (screen == Screen.EXPLAIN) {
+                permissionsReturn = explainReturn
+                screen = Screen.PERMISSIONS
+            }
+        }
     }
 
     // O voltar (o do Android e o da barra escura): do Editar, para onde ele abriu (sair no meio de uma tentativa a
-    // desfaz); da tela Permissões (também o Continuar), para onde ela leva; das Configurações e do Sobre, a tela
-    // principal.
+    // desfaz); da tela Permissões (também o Continuar) e da explicação, para onde elas levam; das Configurações e do
+    // Sobre, a tela principal.
     private fun back() {
+        if (screen == Screen.EXPLAIN) explanationDismissed = true
         screen = when (screen) {
             Screen.EDIT -> {
                 endLogin()
                 editReturn
             }
             Screen.PERMISSIONS -> permissionsReturn
+            Screen.EXPLAIN -> explainReturn
+            Screen.CHAT -> Screen.SETTINGS
             else -> Screen.MAIN
         }
     }
@@ -521,6 +624,7 @@ class MainActivity : ComponentActivity() {
         SipService.stop(this)         // a conta sai do motor (o release do serviço); o motor fica de pé
         app.store.clear()             // a conta e a senha (o disco, logo depois, fora da thread principal)
         signedIn = false
+        explanationDismissed = false  // a próxima conta pode ser de outra pessoa, que vê a explicação
         endLogin()
         screen = Screen.ENTRAR        // os Recentes ficam; a tela Permissões vem depois do próximo Entrar
     }
@@ -528,7 +632,7 @@ class MainActivity : ComponentActivity() {
     // A senha recusada pelo servidor (com o app na frente): o Editar com o aviso, uma vez por recusa.
     private fun onRefusal(refusal: Refusal, shown: Screen, inCall: Boolean) {
         when (shown) {
-            Screen.MAIN, Screen.ABOUT, Screen.SETTINGS -> {
+            Screen.MAIN, Screen.ABOUT, Screen.SETTINGS, Screen.CHAT -> {
                 if (inCall) return   // com uma ligação em andamento, o Editar espera ela acabar
                 app.connection.refusalSeen(refusal)
                 app.note("o servidor recusou a senha: a tela Entrar (Editar)")
@@ -543,7 +647,7 @@ class MainActivity : ComponentActivity() {
             // A tela Entrar de uma conta nova não tem conta gravada para recusar.
             Screen.ENTRAR -> app.connection.refusalSeen(refusal)
             // Depois da tela Permissões, na tela principal.
-            Screen.PERMISSIONS -> Unit
+            Screen.PERMISSIONS, Screen.EXPLAIN -> Unit
         }
     }
 
@@ -586,6 +690,9 @@ class MainActivity : ComponentActivity() {
             onSaved = {
                 process.note("Editar conta: a conta nova foi gravada")
                 SipService.start(process)
+                // O serviço continua de pé depois do Editar: sem isto, a consulta esperaria até uma hora pela pessoa
+                // nova.
+                process.location.consultarAgora()
             },
         )
     }
@@ -615,7 +722,8 @@ class MainActivity : ComponentActivity() {
         private const val STATE_PERMISSIONS_RETURN = "volta-permissoes"
 
         // As telas em que o voltar do Android fica no app ([back]).
-        private val INNER_SCREENS = setOf(Screen.EDIT, Screen.ABOUT, Screen.SETTINGS, Screen.PERMISSIONS)
+        private val INNER_SCREENS =
+            setOf(Screen.EDIT, Screen.ABOUT, Screen.SETTINGS, Screen.PERMISSIONS, Screen.CHAT, Screen.EXPLAIN)
 
         // As abas, na ordem da navegação de baixo (BottomNav).
         private const val TAB_KEYPAD = 0

@@ -14,11 +14,17 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- As ligações pelo Telecom do Android (modo self-managed) e a tela cheia com o celular bloqueado. -->
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- O serviço volta depois de ligar o celular. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- A localização do motorista no expediente (spec 4.2): a precisa, e a do tempo todo para
+         continuar com o app fechado. O serviço do ramal a pede em primeiro plano (tipo location). -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- O sensor de proximidade durante a ligação. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- O pedido para ficar fora da otimização de bateria (a tela Permissões e a faixa de avisos). -->
@@ -89,7 +95,7 @@
         <service
             android:name=".service.SipService"
             android:exported="false"
-            android:foregroundServiceType="specialUse|phoneCall|microphone">
+            android:foregroundServiceType="specialUse|phoneCall|microphone|location">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Manter o ramal SIP registrado para receber ligações" />

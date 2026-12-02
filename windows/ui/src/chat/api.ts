@@ -7,6 +7,7 @@
 // numa rede lenta leva mais que isso, mas nunca 20 s parado).
 import type { EstadoDoRamal } from './ramal';
 import type { Reuniao, Participante, Pedido } from '../reunioes/tipos';
+import { ehListaDeMotoristas, type ListaDeMotoristas, type Localizacao } from '../mapa/tipos';
 import type { Arquivo, Conversa, Membro, Mensagem, Pessoa } from './tipos';
 
 /** As mensagens vêm em páginas de 50 (o máximo do protocolo). */
@@ -81,6 +82,16 @@ export interface ApiChat {
   pausarReuniao(codigo: string, pausada: boolean, vez: string): Promise<void>;
   /** GET /reunioes/{codigo}/participantes: quem está na reunião e quem pede para entrar. */
   participantesDaReuniao(codigo: string): Promise<{ participantes: Participante[]; pedidos: Pedido[] }>;
+  /** GET /localizacao: as escolhas da empresa e o estado deste aparelho (seção 13). */
+  localizacao(): Promise<Localizacao>;
+  /** GET /localizacao/motoristas: a lista do mapa (403 `semMapa` sem a marca "Mostra o mapa"). */
+  motoristas(): Promise<ListaDeMotoristas>;
+  /** POST /localizacao/motoristas/{id}/pausa. */
+  pausarMotorista(id: number): Promise<void>;
+  /** DELETE /localizacao/motoristas/{id}/pausa. */
+  retomarMotorista(id: number): Promise<void>;
+  /** GET /mapa/{z}/{x}/{y}.png: a imagem do mapa (um PNG); o `sinal` desiste do pedido (vira o ErroChat `rede`). */
+  imagemDoMapa(z: number, x: number, y: number, sinal: AbortSignal): Promise<Blob>;
 }
 
 /** O ErroChat de uma resposta fora dos 2xx, com o `erro` do corpo (`servidor` sem ele: o corpo de um proxy). */
@@ -214,9 +225,19 @@ function enviarComProgresso(
  * com o tipo que veio, ou o ErroChat. O prazo recomeça a cada pedaço que chega: o arquivo de uma foto grande, numa
  * rede lenta, pode levar mais de 20 s.
  */
-async function pedirBytes(base: string, chave: string, metodo: 'GET' | 'PUT', caminho: string, corpo?: Blob): Promise<Blob> {
+async function pedirBytes(
+  base: string,
+  chave: string,
+  metodo: 'GET' | 'PUT',
+  caminho: string,
+  corpo?: Blob,
+  sinal?: AbortSignal,
+): Promise<Blob> {
   const cancelar = new AbortController();
   const prazo = prazoQueRecomeca(() => cancelar.abort());
+  const desistir = () => cancelar.abort();
+  if (sinal?.aborted) cancelar.abort();
+  sinal?.addEventListener('abort', desistir);
   try {
     let resposta: Response;
     try {
@@ -256,6 +277,7 @@ async function pedirBytes(base: string, chave: string, metodo: 'GET' | 'PUT', ca
     throw erroDaResposta(resposta.status, json);
   } finally {
     prazo.parar();
+    sinal?.removeEventListener('abort', desistir);
   }
 }
 
@@ -370,6 +392,27 @@ export function criarApi(base: string, chave: string): ApiChat {
         r.pedidos.every((x) => objeto(x) && texto(x.id) && texto(x.nome));
       if (!certo) throw new ErroChat(500, 'servidor');
       return { participantes: r.participantes as Participante[], pedidos: r.pedidos as Pedido[] };
+    },
+    async localizacao() {
+      const r = (await p('GET', '/localizacao')) as Partial<Record<keyof Localizacao, unknown>> | null;
+      if (typeof r?.ligada !== 'boolean' || typeof r.mostraMapa !== 'boolean' || typeof r.creditoMapa !== 'string') {
+        throw new ErroChat(500, 'servidor');
+      }
+      return { ligada: r.ligada, mostraMapa: r.mostraMapa, creditoMapa: r.creditoMapa };
+    },
+    async motoristas() {
+      const r = await p('GET', '/localizacao/motoristas');
+      if (!ehListaDeMotoristas(r)) throw new ErroChat(500, 'servidor');
+      return { motoristas: r.motoristas, dentro: r.dentro, muda: r.muda, expediente: r.expediente };
+    },
+    async pausarMotorista(id) {
+      await p('POST', `/localizacao/motoristas/${id}/pausa`);
+    },
+    async retomarMotorista(id) {
+      await p('DELETE', `/localizacao/motoristas/${id}/pausa`);
+    },
+    imagemDoMapa(z, x, y, sinal) {
+      return pedirBytes(base, chave, 'GET', `/mapa/${z}/${x}/${y}.png`, undefined, sinal);
     },
   };
 }

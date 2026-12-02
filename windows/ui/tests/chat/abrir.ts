@@ -45,7 +45,7 @@ export async function abrirNoChat(
     ramal: string;
     nome: string;
     empresa?: string;
-    cenario?: 'chat' | 'chat-desligado' | 'chat-sem-conta' | 'chat-duas-contas';
+    cenario?: 'chat' | 'chat-desligado' | 'chat-sem-conta' | 'chat-duas-contas' | 'mapa';
     extra?: Record<string, string>;
   },
 ): Promise<void> {

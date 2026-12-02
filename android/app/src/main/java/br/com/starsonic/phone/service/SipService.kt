@@ -34,6 +34,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -63,7 +65,8 @@ import kotlinx.coroutines.launch
  *   que o pjsua repete sozinho, mas até 300 s depois (408, 503 e as outras de [Connection]), a renovação vai na hora,
  *   com rede: abrir o app tenta de novo. Sem conta gravada, sai na hora.
  * - Parar ([stop], o Sair) tira a conta do motor ([Connection.release]); o motor fica de pé.
- * - O [NetworkMonitor] refaz o registro nas trocas de rede e marca "Sem internet".
+ * - O [NetworkMonitor] refaz o registro nas trocas de rede e marca "Sem internet"; com rede (no começo e na volta
+ *   dela), a localização consulta o servidor.
  * - Com a conta gravada e com rede, segura o processador acordado ([KeepAwake], wake lock parcial
  *   "starsonic:conexao"; spec 7.2, item 6): com a tela apagada, a renovação do registro e o keep-alive não
  *   param. Sem rede, ou depois de parar, solta. Solta também depois de uma recusa do registro que o pjsua não repete
@@ -86,15 +89,19 @@ class SipService : Service() {
     private var monitoring = false           // só na thread do serviço
 
     // A volta ao primeiro plano quando a ligação muda (só na thread principal).
-    private val reentry = ForegroundReentry({ foregroundTypes(call = true) }, { foregroundTypes(call = false) })
+    private val reentry = ForegroundReentry({ typesFor(call = true) }, { typesFor(call = false) })
+
+    // Se o último primeiro plano pediu o tipo da localização (só na thread principal): a volta ao primeiro plano
+    // quando o celular começa ou deixa de localizar compara com ele.
+    private var enteredLocating = false
 
     // O título da notificação fixa, na ordem (R23): o notify de cada título novo, e a conferência da tela até a
     // notificação mandada aparecer. Só na thread principal.
     private var noticeWatch: Job? = null
     private var noticeSentAt = 0L   // quando foi a última mandada (início ou notify)
-    private val notice = ConnectionNotice { title, seq ->
+    private val notice = ConnectionNotice { title, text, seq ->
         noticeSentAt = SystemClock.uptimeMillis()
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(title, seq))
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(title, text, seq))
         watchNotice()
     }
 
@@ -107,14 +114,20 @@ class SipService : Service() {
         instance = this   // na thread principal, como o prepareCallMicrophone
         worker = Executors.newSingleThreadExecutor { task -> Thread(task, "starsonic-servico") }
         keepAwake = KeepAwake(cpuLock())
+        // A localização do motorista vive com o serviço (spec 4.2): o Sair para o serviço, e a conta gravada o inicia.
+        // O processador fica acordado enquanto o celular localiza (o ciclo de cada minuto), com ou sem registro.
+        app.location.start()
+        scope.launch { app.location.ui.map { it.localizando }.distinctUntilChanged().collect(keepAwake::setLocating) }
         // Na hora, na thread que mudou o estado: depois de uma recusa que o pjsua não repete, o processador dorme; com
         // um REGISTER novo a caminho (a troca de rede, outra conta), acorda antes de o motor mandá-lo.
         app.connection.claim(this, keepAwake::setRenewing)
         // Na hora, dentro do aviso do Android: na volta da rede, o processador fica acordado antes de o motor
-        // registrar de novo.
+        // registrar de novo, e a localização consulta o servidor (E38): os avisos dela só contam o tempo acordado, e
+        // uma noite sem rede atrasaria o começo do expediente (ou um Retomar) até a consulta da hora.
         monitor = NetworkMonitor(app.connection) { online ->
             keepAwake.setOnline(online)
             app.connection.setOnline(this, online)
+            if (online) app.location.consultarAgora()
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
@@ -126,7 +139,7 @@ class SipService : Service() {
         // ACTION_START. Quem começa com startForegroundService precisa entrar em primeiro plano já, mesmo que
         // saia em seguida (sem conta gravada).
         startCommands++
-        val foreground = enterForeground(foregroundTypes(call = app.calls.state.value?.usesMicrophone == true)) != null
+        val foreground = enterForeground(typesFor(call = app.calls.state.value?.usesMicrophone == true)) != null
         // Este pedido chegou (e o serviço entrou em primeiro plano, ou o Android não deixou): um stop() que esperava
         // por ele já pode parar o serviço.
         if (intent?.action == ACTION_START) pendingStarts.decrementAndGet()
@@ -135,8 +148,19 @@ class SipService : Service() {
             return START_NOT_STICKY
         }
         if (notifications == null) {
+            // O título (o status) e o texto (a localização ligada) são um aviso só: o par vai na ordem (R23).
             notifications = scope.launch {
-                app.status.map { it.notificationTitle }.distinctUntilChanged().collect(notice::titleChanged)
+                combine(app.status.map { it.notificationTitle }.distinctUntilChanged(), locatingText()) { title, text ->
+                    title to text
+                }.distinctUntilChanged().collect { (title, text) -> notice.titleChanged(title, text) }
+            }
+            // O tipo da localização entra e sai com ela: o serviço volta ao primeiro plano com os tipos de agora, os
+            // que a ligação deixaria ([ForegroundReentry.typesNow]): a recebida que o Atender automático vai atender
+            // fica com o microfone que ele pôs.
+            scope.launch {
+                app.location.ui.map { it.localizando }.distinctUntilChanged().collect { locating ->
+                    if (locating != enteredLocating) enterForeground(reentry.typesNow(app.calls.state.value, accepted))
+                }
             }
             // Os tipos da ligação entram e saem com ela ([ForegroundReentry]).
             scope.launch {
@@ -151,6 +175,7 @@ class SipService : Service() {
         scope.cancel()   // nenhuma notificação depois daqui
         keepAwake.close()   // o processador volta a dormir (de vez para este serviço)
         app.connection.release(this)
+        app.location.stop()   // as consultas e o GPS param com o serviço
         worker.execute { monitor.stop() }   // na mesma thread que o ligou, depois dele
         worker.shutdown()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -203,14 +228,25 @@ class SipService : Service() {
     // uma ligação, do mais completo ao só specialUse, ou só os de sempre) que o Android aceitar; devolve o aceito, que
     // fica em [accepted] (null: nem o specialUse, e o serviço fica como estava).
     private fun enterForeground(types: List<Int>): Int? {
+        enteredLocating = types.first() and LOCATION != 0
+        // O texto vem do que o celular faz (localizando), o mesmo de [locatingText]: o início e o aviso concordam.
+        val text = if (app.location.ui.value.localizando) LOCATING_TEXT else null
+        val got = tryTypes(types, text)
+        // O controlador vê a posição falhar e manda o semLocalizacao; aqui só o motivo, uma vez, sem posição. Um
+        // microfone recusado, com a localização aceita, não entra.
+        if (locationLost(types, got)) app.note("primeiro plano: o Android não deixou o tipo da localização")
+        return got
+    }
+
+    private fun tryTypes(types: List<Int>, text: String?): Int? {
         for (type in types) {
             try {
                 val title = app.status.value.notificationTitle
                 val seq = notice.nextSeq()
-                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(title, seq), type)
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(title, text, seq), type)
                 // A notificação do início chega à tela depois, pelo ActivityManager: até ela aparecer, os títulos
                 // novos esperam (R23).
-                notice.started(seq, title)
+                notice.started(seq, title, text)
                 noticeSentAt = SystemClock.uptimeMillis()
                 watchNotice()
                 accepted = type
@@ -230,29 +266,26 @@ class SipService : Service() {
     // se o Android deixou o microfone, ou se ele nem estava entre os tipos (sem a permissão do microfone, ou antes do
     // Android 11: a ligação fica como a atendida à mão).
     private fun enterForCall(): Boolean {
-        val types = foregroundTypes(call = true)
+        val types = typesFor(call = true)
         val got = enterForeground(types)
         return types.first() and MICROPHONE == 0 || got != null && got and MICROPHONE != 0
     }
 
-    // Os tipos a tentar, em ordem: com a ligação, phoneCall e microphone (só com a permissão do microfone), depois
-    // só phoneCall; por último, os de sempre (specialUse no Android 14+; nenhum antes).
-    private fun foregroundTypes(call: Boolean): List<Int> {
-        val base = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-        } else {
-            0
-        }
-        if (!call || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return listOf(base)
-        val phoneCall = base or ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
-        val microphone = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        return if (microphone) {
-            listOf(phoneCall or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE, phoneCall, base)
-        } else {
-            listOf(phoneCall, base)
-        }
+    // Os tipos a tentar, em ordem ([foregroundTypes]): com a ligação, phoneCall e microphone (só com a permissão do
+    // microfone), depois só phoneCall; por último, os de sempre. Enquanto o celular localiza, cada opção vem antes com
+    // o tipo da localização. Só na thread principal.
+    private fun typesFor(call: Boolean): List<Int> {
+        return foregroundTypes(
+            sdk = Build.VERSION.SDK_INT,
+            call = call,
+            microphone = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+            location = app.location.ui.value.localizando,
+        )
     }
+
+    // O texto da notificação fixa: o aviso de que localiza, enquanto o celular localiza (null: sem texto).
+    private fun locatingText(): Flow<String?> =
+        app.location.ui.map { if (it.localizando) LOCATING_TEXT else null }.distinctUntilChanged()
 
     // Confere a tela até a notificação mandada aparecer (R23): a de um início chega pelo ActivityManager, depois do que
     // foi direto; a que não aparece em NOTICE_WAIT_MILLIS vai de novo, até NOTICE_RETRIES vezes (e o log de diagnóstico
@@ -281,8 +314,8 @@ class SipService : Service() {
         manager.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID && it.notification.channelId == CHANNEL_ID }
             ?.notification?.extras?.takeIf { it.containsKey(EXTRA_SEQ) }?.getLong(EXTRA_SEQ)
 
-    // A notificação fixa com o [title] e o número de ordem [seq] (R23), nos extras.
-    private fun notification(title: String, seq: Long): Notification {
+    // A notificação fixa com o [title], o [text] (null: sem texto) e o número de ordem [seq] (R23), nos extras.
+    private fun notification(title: String, text: String?, seq: Long): Notification {
         val open = PendingIntent.getActivity(
             this,
             0,
@@ -295,6 +328,7 @@ class SipService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_starsonic)
             .setContentTitle(title)
+            .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -336,6 +370,13 @@ class SipService : Service() {
 
         // O serviço de pé (de onCreate a onDestroy), para o prepareCallMicrophone(). Só na thread principal.
         private var instance: SipService? = null
+
+        /** O texto da notificação fixa enquanto o celular localiza. */
+        const val LOCATING_TEXT = "Localização ligada no expediente"
+
+        // O tipo da localização (Android 10+; os tipos de antes não o têm, e o número só é comparado).
+        @SuppressLint("InlinedApi")
+        private const val LOCATION = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
 
         // O tipo do microfone (Android 11+; os tipos de antes não o têm, e o número só é comparado).
         @SuppressLint("InlinedApi")

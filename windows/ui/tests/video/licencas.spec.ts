@@ -9,7 +9,8 @@ import { abrir, semViolacoesSerias } from '../helpers';
 
 /** Os avisos de licença do Windows, como o build os põe no pacote. */
 const LICENCAS = fileURLToPath(new URL('../../dist/assets/licencas-windows.txt', import.meta.url));
-const PECAS = ['OpenH264 2.6.0', 'libvpx 1.16.0', 'libyuv 1678'];
+const LEAFLET = JSON.parse(readFileSync(fileURLToPath(new URL('../../package.json', import.meta.url)), 'utf8')).dependencies.leaflet;
+const PECAS = ['OpenH264 2.6.0', 'libvpx 1.16.0', 'libyuv 1678', `Leaflet ${LEAFLET}`];
 
 /** Um arquivo do repositório, com o fim de linha do Windows trocado. */
 function doRepositorio(caminho: string): string {
@@ -53,6 +54,8 @@ test('the Windows notices file carries each license byte for byte', () => {
     },
     // A versão da libyuv é a do version.h do pjproject do deps.lock (LIBYUV_VERSION 1678), como diz o README dela.
     { peca: 'libyuv 1678', licenca: doRepositorio('starsonic/third_party/libyuv/LICENSE').replace(/\n+$/, '\n') + '\n' + doRepositorio('starsonic/third_party/libyuv/PATENTS') },
+    // (0.6.0) A Leaflet (o mapa da aba Mapa): a licença BSD-2 que vem no pacote dela, na versão do package.json.
+    { peca: `Leaflet ${LEAFLET}`, licenca: readFileSync(fileURLToPath(new URL('../../node_modules/leaflet/LICENSE', import.meta.url)), 'utf8').replace(/\r\n/g, '\n') },
   ];
   expect(esperadas.map((e) => e.peca)).toEqual(PECAS);
   // Cada parte: o nome e a versão, sublinhados com "=", uma linha em branco e a licença; duas linhas em branco entre as partes.
@@ -61,9 +64,12 @@ test('the Windows notices file carries each license byte for byte', () => {
   expect(titulos[0].index, 'o arquivo começa na primeira peça').toBe(0);
   for (const [i, titulo] of titulos.entries()) {
     const inicio = titulo.index! + titulo[0].length;
-    const fim = i + 1 < titulos.length ? titulos[i + 1].index! - 2 : texto.length;
-    if (i + 1 < titulos.length) expect(texto.slice(fim - 1, fim + 2), `${titulo[1]}: o fim`).toBe('\n\n\n');
-    expect(texto.slice(inicio, fim), esperadas[i].peca).toBe(esperadas[i].licenca);
+    const fim = i + 1 < titulos.length ? titulos[i + 1].index! : texto.length;
+    // O fim de cada licença (as quebras de linha de depois dela) varia nos arquivos de origem; o texto é o mesmo, e as
+    // partes ficam separadas por duas linhas em branco.
+    const trecho = texto.slice(inicio, fim);
+    if (i + 1 < titulos.length) expect(trecho, `${titulo[1]}: o fim`).toMatch(/[^\n]\n\n\n$/);
+    expect(trecho.replace(/\n+$/, ''), esperadas[i].peca).toBe(esperadas[i].licenca.replace(/\n+$/, ''));
   }
 });
 

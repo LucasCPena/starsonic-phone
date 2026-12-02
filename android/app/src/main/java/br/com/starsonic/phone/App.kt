@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import br.com.starsonic.phone.about.DiagnosticsLog
 import br.com.starsonic.phone.call.AndroidTelecom
@@ -12,6 +13,13 @@ import br.com.starsonic.phone.call.CallLog
 import br.com.starsonic.phone.call.CallManager
 import br.com.starsonic.phone.call.CallUi
 import br.com.starsonic.phone.call.IncomingCallNotifier
+import br.com.starsonic.phone.chat.ChatApi
+import br.com.starsonic.phone.chat.ChatLinker
+import br.com.starsonic.phone.chat.ChatStore
+import br.com.starsonic.phone.chat.ENDERECO_DO_CHAT
+import br.com.starsonic.phone.chat.HttpChatApi
+import br.com.starsonic.phone.chat.PreferencesChatStore
+import br.com.starsonic.phone.chat.nomeDoAparelho
 import br.com.starsonic.phone.contacts.AndroidContactsSource
 import br.com.starsonic.phone.contacts.ContactsSource
 import br.com.starsonic.phone.core.Clock
@@ -28,6 +36,9 @@ import br.com.starsonic.phone.data.RecentsStore
 import br.com.starsonic.phone.engine.NativeSipGateway
 import br.com.starsonic.phone.engine.SipGateway
 import br.com.starsonic.phone.engine.Transport
+import br.com.starsonic.phone.location.AndroidLocationAccess
+import br.com.starsonic.phone.location.AndroidPositionSource
+import br.com.starsonic.phone.location.LocationController
 import br.com.starsonic.phone.service.Connection
 import br.com.starsonic.phone.service.SipService
 import br.com.starsonic.phone.service.Status
@@ -53,8 +64,9 @@ import kotlinx.coroutines.launch
  * nada: com conta gravada, quem registra é o SipService (Android 12+ não deixa iniciar o serviço em primeiro
  * plano daqui, com o app em segundo plano). Ao começar, liga o caminho das ligações ao log de diagnóstico, anota
  * no log a versão e o aparelho, registra a conta self-managed "Starsonic Phone" no Telecom do Android, agenda a
- * verificação de atualização de 24 h (a que já está agendada fica) e lê as configurações de ligação, fora da thread
- * principal. O resto nasce sob demanda, e o que lê o disco ou o Keystore nunca na thread principal.
+ * verificação de atualização de 24 h (a que já está agendada fica), lê as configurações de ligação e abre o arquivo da
+ * ligação ao chat, fora da thread principal. O resto nasce sob demanda, e o que lê o disco ou o Keystore nunca na
+ * thread principal.
  */
 class App : Application() {
     // O que vive com o processo e roda fora da thread principal: o [status] e a leitura das configurações de ligação.
@@ -72,6 +84,9 @@ class App : Application() {
         // As configurações de ligação: o status as usa na hora em que o serviço começa, na thread principal (a
         // notificação fixa); o arquivo delas é lido antes, aqui, fora dela.
         scope.launch(Dispatchers.IO) { callSettings.settings }
+        // A ligação ao chat: o serviço começa a localização na thread principal, e o arquivo dela é aberto antes, aqui,
+        // fora dela.
+        scope.launch(Dispatchers.IO) { chatStore }
     }
 
     val core: CoreRules
@@ -206,6 +221,58 @@ class App : Application() {
     /** O protocolo da tela Entrar numa conta nova: o padrão do perfil. Lê o disco e o núcleo (JNI). */
     val defaultTransport: Transport by lazy {
         if (Native.profileTransport(profileText) == "tcp") Transport.TCP else Transport.UDP
+    }
+
+    // O endereço do chat da empresa: o de verdade, ou o do teste no emulador ([useTestChat]). O cliente o lê a cada
+    // pedido.
+    @Volatile
+    private var chatBase = ENDERECO_DO_CHAT
+
+    /** O cliente do servidor do chat da empresa: a ligação do celular e a localização. */
+    val chatApi: ChatApi by lazy { HttpChatApi({ chatBase }, "$USER_AGENT/${BuildConfig.VERSION_NAME}") }
+
+    /**
+     * A ligação ao chat da empresa, no arquivo "chat" do app (só dela: o Sair da conta não o apaga), com a chave
+     * cifrada pelo Keystore. O arquivo é aberto ao criar ([onCreate], fora da thread principal), e quem lê ou grava a
+     * ligação (o controlador da localização e a ligação ao chat) faz isso fora dela.
+     */
+    val chatStore: ChatStore by lazy { PreferencesChatStore(this) }
+
+    /**
+     * Liga o celular ao chat e entra nele como a conta. O nome do aparelho é o do Android, ou o fabricante e o
+     * modelo.
+     */
+    val chatLinker: ChatLinker by lazy {
+        ChatLinker(chatApi, chatStore, store) {
+            nomeDoAparelho(
+                Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME),
+                Build.MANUFACTURER,
+                Build.MODEL,
+            )
+        }
+    }
+
+    /**
+     * A localização do motorista: consulta o chat, liga e desliga o GPS e manda a posição; o serviço do ramal a começa
+     * e a para. Ela tem um relógio só dela (uma thread própria): um pedido ao chat, que pode esperar a rede por
+     * segundos, não segura os avisos das ligações, que vão no [clock].
+     */
+    val location: LocationController by lazy {
+        LocationController(
+            chatApi,
+            chatLinker,
+            chatStore,
+            AndroidPositionSource(this),
+            AndroidLocationAccess(this),
+            DeviceClock(),
+            ::note,
+        )
+    }
+
+    /** O chat de teste dos testes do emulador (um servidor no computador do CI), só no build de debug. */
+    fun useTestChat(url: String) {
+        check(BuildConfig.DEBUG) { "o chat de teste só vale no build de debug" }
+        chatBase = url
     }
 
     /** Um passo do app no log de diagnóstico (no logcat, só no build de debug). Qualquer thread; não espera o disco. */

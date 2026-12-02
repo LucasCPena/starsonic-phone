@@ -119,4 +119,39 @@ class KeepAwakeTest {
         keepAwake.close()   // parar de novo não solta o que já está solto
         assertEquals(1, lock.releases)
     }
+
+    @Test
+    fun `while locating the processor stays awake even without account, network or registration`() {
+        keepAwake.setOnline(false)
+        keepAwake.setRenewing(false)
+        assertFalse(lock.held)
+        keepAwake.setLocating(true)
+        assertTrue(lock.held)
+        assertTrue(keepAwake.isHeld)
+        keepAwake.setLocating(true)   // o mesmo estado de novo: o mesmo wake lock
+        assertEquals(1, lock.acquires)
+        keepAwake.setLocating(false)
+        assertFalse(lock.held)
+        assertEquals(1, lock.releases)
+    }
+
+    @Test
+    fun `the end of the locating keeps the processor when the registration still needs it`() {
+        keepAwake.setAccount(true)
+        keepAwake.setLocating(true)
+        keepAwake.setLocating(false)
+        assertTrue(lock.held)
+        assertEquals(1, lock.acquires)
+        assertEquals(0, lock.releases)
+    }
+
+    @Test
+    fun `a stopped service does not hold the processor to locate`() {
+        keepAwake.setLocating(true)
+        keepAwake.close()
+        assertFalse(lock.held)
+        keepAwake.setLocating(true)   // um aviso atrasado da localização
+        assertFalse(lock.held)
+        assertEquals(1, lock.acquires)
+    }
 }

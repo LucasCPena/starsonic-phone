@@ -999,3 +999,99 @@ func TestMapa_SeiscentasBuscasPorMinuto(t *testing.T) {
 		t.Fatalf("um minuto depois: %v, %d pedidos novos; queria buscar de fora", err, f.pedidos.Load()-antes)
 	}
 }
+
+const textoBloqueio = "Access denied. See https://operations.osmfoundation.org/policies/tiles/"
+
+// bloqueada é a resposta do OpenStreetMap a um servidor que ele bloqueia: 200 com um PNG de verdade e o X-Blocked.
+func bloqueada(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Blocked", textoBloqueio)
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Content-Type", "image/png")
+	w.Write(pngDe(100, 9))
+}
+
+func TestMapa_ImagemBloqueadaNaoViraCopia(t *testing.T) {
+	rel := relogio()
+	livre := atomic.Bool{}
+	f := novoFora(t, func(w http.ResponseWriter, r *http.Request) {
+		if livre.Load() {
+			umPNG("")(w, r)
+			return
+		}
+		bloqueada(w, r)
+	})
+	m := novoMapa(t, f, rel, "", 0)
+	ctx := t.Context()
+	if _, err := m.Imagem(ctx, 1, 4, 1, 1); !errors.Is(err, ErrIndisponivel) {
+		t.Fatalf("bloqueada: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(m.pasta, "1", "4", "1", "1.png")); err == nil {
+		t.Fatal("guardou a imagem bloqueada")
+	}
+	if m.total() != 0 {
+		t.Fatalf("total = %d; queria 0", m.total())
+	}
+	// Dentro dos 30 s a pausa vale: o servidor de fora não é procurado.
+	rel.Avancar(29 * time.Second)
+	if _, err := m.Imagem(ctx, 1, 4, 1, 1); !errors.Is(err, ErrIndisponivel) || f.pedidos.Load() != 1 {
+		t.Fatalf("na pausa: %v, %d pedidos", err, f.pedidos.Load())
+	}
+	// Passada a pausa, com o bloqueio fora, a imagem vem e vira cópia.
+	livre.Store(true)
+	rel.Avancar(2 * time.Second)
+	b, err := m.Imagem(ctx, 1, 4, 1, 1)
+	if err != nil || !bytes.Equal(b, pngDe(100, 7)) || f.pedidos.Load() != 2 {
+		t.Fatalf("depois da pausa: %v, %d pedidos", err, f.pedidos.Load())
+	}
+	if m.total() != int64(len(pngDe(100, 7))) {
+		t.Fatalf("total = %d", m.total())
+	}
+}
+
+func TestMapa_ImagemBloqueadaEntregaACopiaVencida(t *testing.T) {
+	rel := relogio()
+	bloqueio := atomic.Bool{}
+	f := novoFora(t, func(w http.ResponseWriter, r *http.Request) {
+		if bloqueio.Load() {
+			bloqueada(w, r)
+			return
+		}
+		umPNG("")(w, r)
+	})
+	m := novoMapa(t, f, rel, "", 0)
+	ctx := t.Context()
+	if _, err := m.Imagem(ctx, 1, 4, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	rel.Avancar(8 * 24 * time.Hour)
+	bloqueio.Store(true)
+	b, err := m.Imagem(ctx, 1, 4, 1, 1)
+	if err != nil || !bytes.Equal(b, pngDe(100, 7)) || f.pedidos.Load() != 2 {
+		t.Fatalf("vencida com o bloqueio: %v, %d pedidos", err, f.pedidos.Load())
+	}
+	arq := filepath.Join(m.pasta, "1", "4", "1", "1.png")
+	if dados, _ := os.ReadFile(arq); !bytes.Equal(dados, pngDe(100, 7)) {
+		t.Fatal("a cópia vencida foi trocada pela imagem bloqueada")
+	}
+	if m.total() != int64(len(pngDe(100, 7))) {
+		t.Fatalf("total = %d", m.total())
+	}
+}
+
+func TestMapa_BloqueadaVaiAoLogSemCoordenada(t *testing.T) {
+	log := capturarLog(t)
+	f := novoFora(t, bloqueada)
+	m := novoMapa(t, f, relogio(), "", 0)
+	if _, err := m.Imagem(t.Context(), 1, 17, 12345, 54321); !errors.Is(err, ErrIndisponivel) {
+		t.Fatal(err)
+	}
+	linhas := log.todas()
+	if len(linhas) != 1 || !strings.Contains(linhas[0], "motivo=bloqueado") {
+		t.Fatalf("linhas = %q", linhas)
+	}
+	for _, s := range []string{"17", "12345", "54321", "127.0.0.1", "Access denied", "osmfoundation", "X-Blocked"} {
+		if strings.Contains(linhas[0], s) {
+			t.Fatalf("a linha do log %q leva %q", linhas[0], s)
+		}
+	}
+}
