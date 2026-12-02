@@ -16,6 +16,9 @@ interface CpuLock {
  * serviço adotar outra conta ou o próximo Entrar. Depois de [close] (o serviço parou), nada o prende de novo: um aviso
  * atrasado da rede, de um resultado do registro ou de uma conta lida antes da parada não conta.
  *
+ * Enquanto o celular localiza ([setLocating]), o processador também fica preso, com ou sem conta, rede ou registro: o
+ * ciclo de cada minuto da localização precisa dele acordado. Solta quando a localização para ou o serviço para.
+ *
  * Qualquer thread; o wake lock é pego e solto na hora, dentro da chamada (na volta da rede, ou com um REGISTER novo a
  * caminho, antes de o motor mandá-lo).
  */
@@ -24,6 +27,7 @@ class KeepAwake(private val lock: CpuLock) {
     private var account = false
     private var online = true   // até o NetworkMonitor dizer o contrário (como a Connection)
     private var renewing = true   // até a Connection dizer o contrário
+    private var locating = false
     private var closed = false
     private var held = false
 
@@ -52,13 +56,16 @@ class KeepAwake(private val lock: CpuLock) {
      */
     fun setRenewing(renewing: Boolean) = update { this.renewing = renewing }
 
+    /** O celular localiza agora (ou não): o ciclo da posição precisa do processador acordado, mesmo sem registro. */
+    fun setLocating(on: Boolean) = update { locating = on }
+
     /** O serviço parou: o processador volta a dormir, de vez. */
     fun close() = update { closed = true }
 
     private fun update(change: () -> Unit) {
         synchronized(guard) {
             change()
-            val wanted = account && online && renewing && !closed
+            val wanted = (account && online && renewing || locating) && !closed
             if (wanted && !held) {
                 lock.acquire()
                 held = true

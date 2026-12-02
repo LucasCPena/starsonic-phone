@@ -278,6 +278,8 @@ class MainActivity : ComponentActivity() {
         // A cada volta ao app com a conta gravada: se o Android fechou o serviço, ele volta; e um registro que falhou
         // numa falha que o motor só repetiria mais tarde (até 300 s) é renovado na hora (Connection.adopt).
         if (signedIn) SipService.start(this)
+        // A localização do motorista consulta o servidor também ao abrir (spec 4.2): o serviço a começa e a para.
+        app.location.consultarAgora()
         // Ao abrir: o canal de atualização, se a última verificação tem mais de 24 h (fora da thread principal).
         app.updater.onScreen(true)
         app.updater.checkSoon()
@@ -308,7 +310,12 @@ class MainActivity : ComponentActivity() {
             return
         }
         val model = remember {
-            loginModel { LoginViewModel(app.core, app.gateway, app.store, app.clock, previous = null, defaultTransport = transport, log = app::warn) }
+            loginModel {
+                LoginViewModel(
+                    app.core, app.gateway, app.store, app.clock, previous = null, defaultTransport = transport,
+                    log = app::warn, onSaved = { app.location.consultarAgora() },
+                )
+            }
         }
         Login(model) {
             signedIn = true
@@ -586,6 +593,9 @@ class MainActivity : ComponentActivity() {
             onSaved = {
                 process.note("Editar conta: a conta nova foi gravada")
                 SipService.start(process)
+                // O serviço continua de pé depois do Editar: sem isto, a consulta esperaria até uma hora pela pessoa
+                // nova.
+                process.location.consultarAgora()
             },
         )
     }
