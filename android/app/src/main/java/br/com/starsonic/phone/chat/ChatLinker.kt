@@ -58,8 +58,9 @@ enum class Entrada {
 
 /**
  * Liga o celular ao chat da empresa e o faz entrar nele como a conta do celular. Tudo fora da thread principal.
- * [ligar] e [entrarSePreciso] andam sob uma trava só: duas entradas no chat nunca se sobrepõem. A chave e o código
- * não vão a log, a mensagem ou tela, e o texto de erro do servidor só é comparado com os códigos conhecidos.
+ * [ligar], [entrarSePreciso] e [entrarDeNovo] andam sob uma trava só: duas entradas no chat nunca se sobrepõem. A
+ * chave e o código não vão a log, a mensagem ou tela, e o texto de erro do servidor só é comparado com os códigos
+ * conhecidos.
  */
 class ChatLinker(
     private val api: ChatApi,
@@ -122,6 +123,17 @@ class ChatLinker(
         val conta = accounts.load() ?: return@synchronized Entrada.SemLigacao
         val ligacao = store.load() ?: return@synchronized Entrada.SemLigacao
         entrar(ligacao, conta)
+    }
+
+    /**
+     * Entra de novo como a conta gravada, mesmo que a ligação diga que já entrou como ela: o servidor esqueceu quem
+     * está neste aparelho (409 "pessoa"). A ligação gravada só muda como no [entrarSePreciso]: com a entrada que deu
+     * certo, ou com a chave recusada.
+     */
+    fun entrarDeNovo(): Entrada = synchronized(lock) {
+        val conta = accounts.load() ?: return@synchronized Entrada.SemLigacao
+        val ligacao = store.load() ?: return@synchronized Entrada.SemLigacao
+        entrar(ligacao.copy(entrouComo = null), conta)
     }
 
     // Com a trava: entra como a conta, se a ligação não diz que já entrou. Só a chave recusada (401 "chave") muda

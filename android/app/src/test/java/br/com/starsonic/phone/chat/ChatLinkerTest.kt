@@ -198,6 +198,28 @@ class ChatLinkerTest {
     }
 
     @Test
+    fun testEntrarDeNovoMesmoJaTendoEntrado() {
+        contas.save(comNome)
+        val entrou = ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima")
+        store.save(entrou)
+        assertEquals(Entrada.JaEstava, linker.entrarSePreciso())
+        assertTrue(api.chamadas.isEmpty())
+        // O servidor esqueceu a pessoa (409 pessoa): entra de novo, mesmo com a ligação dizendo que já entrou.
+        assertEquals(Entrada.Entrou, linker.entrarDeNovo())
+        assertEquals(listOf("entrar:2001:Bruno Lima"), api.chamadas)
+        assertEquals(entrou, store.load())
+        // Uma falha deixa a ligação como estava; só a chave recusada a esquece.
+        api.aoEntrar = SemRede
+        assertEquals(Entrada.SemRede, linker.entrarDeNovo())
+        assertEquals(entrou, store.load())
+        api.aoEntrar = Recusa(401, "chave")
+        assertEquals(Entrada.Tirado, linker.entrarDeNovo())
+        assertNull(store.load())
+        assertEquals(Entrada.SemLigacao, linker.entrarDeNovo())
+        assertEquals(3, api.chamadas.size)
+    }
+
+    @Test
     fun testCelularTiradoEsqueceALigacao() {
         contas.save(comNome)
         store.save(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", null))
