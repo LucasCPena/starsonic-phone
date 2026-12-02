@@ -14,7 +14,7 @@ const AGORA = sp(2026, 11, 27, 12, 0); // uma sexta-feira
 
 function motorista(extra: Partial<Motorista> = {}): Motorista {
   return {
-    pessoa: { id: 7, ramal: '201', nome: 'Bia Lima', saiu: false },
+    pessoa: { id: 7, ramal: '2003', nome: 'Bruno Lima', saiu: false },
     posicao: { lat: -23.5, lon: -46.6, precisao: 10, em: AGORA },
     semLocalizacao: false,
     pausa: null,
