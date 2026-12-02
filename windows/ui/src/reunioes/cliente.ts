@@ -38,7 +38,7 @@
 // Nada de uma reunião vai ao console.
 import type { Bridge } from '../bridge';
 import { ehChave, ErroChat } from '../chat/api';
-import { ehParado, type ChatCliente, type SituacaoChat } from '../chat/cliente';
+import { ehParado, type ChatCliente, type EventoDaSessao, type SituacaoChat } from '../chat/cliente';
 import { limitCharacters } from '../format';
 import { haPausa, novaVez } from './pausa';
 import type { CallState, Command, RespostaDoAviso } from '../state';
@@ -50,7 +50,7 @@ import {
   SERVIDOR_NAO_RESPONDEU,
   SERVIDOR_PRECISA_ATUALIZAR,
 } from './textos';
-import type { EventoDaReuniao, Pedido, Reuniao } from './tipos';
+import type { Pedido, Reuniao } from './tipos';
 
 export interface VistaReunioes {
   /** A aba aparece: false até a primeira leitura dar certo, e de novo depois de um 403 semReunioes. */
@@ -532,7 +532,7 @@ export class ReunioesCliente {
     return this.chat.vista().eu?.id ?? null;
   }
 
-  private evento(e: EventoDaReuniao): void {
+  private evento(e: EventoDaSessao): void {
     switch (e.tipo) {
       case 'reuniaoParticipantes':
         if (!this.daReuniao(e.reuniao)) return;

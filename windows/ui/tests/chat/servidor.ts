@@ -122,11 +122,15 @@ export async function estadoNaAdministracao(empresaId: number, nome: string): Pr
 // --- A API do chat -------------------------------------------------------------------------------------------------
 
 /** Liga um computador à empresa pelo código. Só com códigos certos: os errados contam para o limite de 10 por hora. */
-export async function ligarComputador(codigo: string, computador: string): Promise<{ chave: string; empresa: string }> {
+export async function ligarComputador(
+  codigo: string,
+  computador: string,
+  tipo?: 'computador' | 'celular',
+): Promise<{ chave: string; empresa: string }> {
   const r = await fetch(`${baseDoChat()}/api/v1/computadores`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ codigo, computador }),
+    body: JSON.stringify({ codigo, computador, ...(tipo ? { tipo } : {}) }),
   });
   if (r.status !== 201) throw new Error(`ligar o computador respondeu ${r.status}`);
   const j = await r.json();
@@ -272,6 +276,23 @@ export class ApiDeTeste {
     await this.certo('DELETE', '/api/v1/computadores/eu', undefined, [204]);
   }
 
+  /** (Mapa) O celular manda a posição (PUT /localizacao/posicao). Devolve o status e o `erro` (o 409 `pausada`...). */
+  async enviarPosicao(
+    lat: number,
+    lon: number,
+    precisao = 10,
+    idadeMs = 0,
+  ): Promise<{ status: number; erro: string | null }> {
+    const r = await this.pedir('PUT', '/api/v1/localizacao/posicao', { lat, lon, precisao, idadeMs });
+    return { status: r.status, erro: r.json?.erro ?? null };
+  }
+
+  /** (Mapa) O celular diz que está sem localização. */
+  async semLocalizacao(): Promise<{ status: number; erro: string | null }> {
+    const r = await this.pedir('PUT', '/api/v1/localizacao/posicao', { semLocalizacao: true });
+    return { status: r.status, erro: r.json?.erro ?? null };
+  }
+
   /**
    * Abre o canal dos eventos deste computador (o bilhete e o WebSocket) e espera abrir. O chat tem um canal por
    * computador: o que já estava aberto com a mesma chave (o de uma página, por exemplo) é fechado por ele, com 4000.
@@ -319,4 +340,92 @@ export async function empresaComReunioes(
   const r = await empresaComPessoas(nome, pessoas);
   await liberarReunioes(r.empresaId);
   return r;
+}
+
+// --- (Mapa) A localização na administração e o celular --------------------------------------------------------------
+
+/** Um POST de formulário da página da empresa (com o csrf da própria página): o 303 é o que vale. */
+async function postDaEmpresa(
+  empresaId: number,
+  caminho: string,
+  form: Record<string, string>,
+  o: string,
+): Promise<void> {
+  await entrarNaAdministracao();
+  const csrf = await csrfDe(await admin('GET', `/admin/empresas/${empresaId}`));
+  const r = await admin('POST', `/admin/empresas/${empresaId}${caminho}`, { csrf, ...form });
+  if (r.status !== 303) throw new Error(`${o} respondeu ${r.status}`);
+}
+
+/** Liga, ou desliga, a localização da empresa (POST /admin/empresas/{id}/localizacao, ligar=1|0). */
+export async function ligarLocalizacao(empresaId: number, ligar = true): Promise<void> {
+  await postDaEmpresa(empresaId, '/localizacao', { ligar: ligar ? '1' : '0' }, 'ligar a localização');
+}
+
+/** O expediente como o servidor o guarda: o índice de `dias` é o dia da semana (0 é o domingo); null: sem ele. */
+export interface ExpedienteDeTeste {
+  fuso: string;
+  dias: ({ inicio: string; fim: string } | null)[];
+}
+
+/** Guarda o expediente da empresa (POST /admin/empresas/{id}/expediente: dia_<d>=on, inicio_<d>, fim_<d> e fuso). */
+export async function guardarExpediente(empresaId: number, e: ExpedienteDeTeste): Promise<void> {
+  const form: Record<string, string> = { fuso: e.fuso };
+  e.dias.forEach((d, i) => {
+    form[`inicio_${i}`] = d?.inicio ?? '08:00';
+    form[`fim_${i}`] = d?.fim ?? '18:00';
+    if (d) form[`dia_${i}`] = 'on';
+  });
+  await postDaEmpresa(empresaId, '/expediente', form, 'guardar o expediente');
+}
+
+/** A hora de agora, no fuso, mais `minutos`, como HH:MM. */
+function horaNoFuso(fuso: string, minutos: number): string {
+  const p = new Intl.DateTimeFormat('en-GB', { timeZone: fuso, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .format(Date.now() + minutos * 60_000);
+  return p;
+}
+
+/**
+ * Um expediente que vale o dia todo, todos os dias, sem depender da hora em que o teste roda: o turno de cada dia
+ * começa 12 horas depois de agora e acaba 1 minuto antes (passa da meia-noite), e o único minuto de fora da semana
+ * fica 12 horas longe daqui.
+ */
+export function expedienteSempre(fuso = 'America/Sao_Paulo'): ExpedienteDeTeste {
+  const turno = { inicio: horaNoFuso(fuso, 12 * 60), fim: horaNoFuso(fuso, 12 * 60 - 1) };
+  return { fuso, dias: Array.from({ length: 7 }, () => ({ ...turno })) };
+}
+
+/** Um expediente sem nenhum dia: nunca é expediente (`dentro` falso, `muda` null). */
+export function expedienteNunca(fuso = 'America/Sao_Paulo'): ExpedienteDeTeste {
+  return { fuso, dias: Array.from({ length: 7 }, () => null) };
+}
+
+/** Marca, ou desmarca, a pessoa como quem manda a localização (POST .../pessoas/{pid}/localizacao, manda=1|0). */
+export async function marcarManda(empresaId: number, pessoaId: number, manda = true): Promise<void> {
+  await postDaEmpresa(empresaId, `/pessoas/${pessoaId}/localizacao`, { manda: manda ? '1' : '0' }, 'a marca da pessoa');
+}
+
+/** O id de um computador (ou celular) da empresa pelo nome, como a página da empresa o mostra. */
+export async function idDoComputador(empresaId: number, nome: string): Promise<number> {
+  await entrarNaAdministracao();
+  const r = await admin('GET', `/admin/empresas/${empresaId}`);
+  if (r.status !== 200) throw new Error(`a página da empresa ${empresaId} respondeu ${r.status}`);
+  // Cada chip é um formulário de tirar o aparelho, com o nome numa célula `<span>` própria.
+  const escapado = nome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const chip = new RegExp(`/computadores/(\\d+)/tirar"[^>]*>(?:(?!</form>)[\\s\\S])*?<span>${escapado}</span>`);
+  const m = chip.exec(await r.text());
+  if (!m) throw new Error(`a página da empresa ${empresaId} não mostra o aparelho ${nome}`);
+  return Number(m[1]);
+}
+
+/** Marca, ou desmarca, o computador para mostrar o mapa (POST .../computadores/{cid}/mapa, mostra=1|0). */
+export async function marcarMapa(empresaId: number, computadorId: number, mostra = true): Promise<void> {
+  const form = { mostra: mostra ? '1' : '0' };
+  await postDaEmpresa(empresaId, `/computadores/${computadorId}/mapa`, form, 'a marca do mapa');
+}
+
+/** Liga um celular à empresa pelo código (o POST /computadores com `"tipo": "celular"`). */
+export async function ligarCelular(codigo: string, nome: string): Promise<{ chave: string; empresa: string }> {
+  return ligarComputador(codigo, nome, 'celular');
 }
