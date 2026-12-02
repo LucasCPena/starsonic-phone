@@ -18,6 +18,7 @@ import br.com.starsonic.phone.core.Scheduled
 import br.com.starsonic.phone.data.Account
 import br.com.starsonic.phone.data.FakePreferences
 import br.com.starsonic.phone.data.FakeSeal
+import br.com.starsonic.phone.data.PasswordSeal
 import br.com.starsonic.phone.data.PreferencesAccountStore
 import br.com.starsonic.phone.engine.Transport
 import org.junit.Assert.assertEquals
@@ -34,8 +35,21 @@ import org.junit.Test
 class LocationControllerTest {
     private val clock = FakeClock(INICIO)
     private val api = FakeApi()
-    private val chatStore = PreferencesChatStore(FakePreferences(), FakeSeal())
-    private val contas = PreferencesAccountStore(FakePreferences(), FakeSeal())
+
+    // Quanto tempo a cifra leva cada vez que abre a chave ou a senha (o Keystore de verdade leva alguns ms).
+    private var demoraDaCifra = 0L
+    private val cifra = object : PasswordSeal {
+        private val falsa = FakeSeal()
+
+        override fun encrypt(senha: String): String = falsa.encrypt(senha)
+
+        override fun decrypt(text: String): String? {
+            clock.passar(demoraDaCifra)
+            return falsa.decrypt(text)
+        }
+    }
+    private val chatStore = PreferencesChatStore(FakePreferences(), cifra)
+    private val contas = PreferencesAccountStore(FakePreferences(), cifra)
     private val linker = ChatLinker(api, chatStore, contas) { "Pixel de teste" }
     private val source = FakeSource()
     private val access = FakeAccess()
@@ -127,6 +141,26 @@ class LocationControllerTest {
     }
 
     @Test
+    fun testParadoMandaEmDoisMinutosComOGpsLento() {
+        ligar()
+        source.segurar = true
+        comecar()                          // 0 min: o pedido sai
+        clock.advance(5_000)
+        source.esperando[0](parado())      // a resposta vem 5 s depois, e vai
+        clock.advance()
+        assertEquals(1, posicoes.size)
+        clock.advance(MINUTO - 5_000)      // 1 min
+        source.esperando[1](parado())      // na hora; parado há 1 min: não vai
+        clock.advance()
+        assertEquals(1, posicoes.size)
+        clock.advance(MINUTO)              // 2 min
+        clock.advance(1_000)
+        source.esperando[2](parado())      // 1 s depois: os 2 min contam das voltas, e não das respostas do GPS
+        clock.advance()
+        assertEquals(2, posicoes.size)
+    }
+
+    @Test
     fun testNaoLocalizaSemAMarca() {
         ligar()
         api.estado = Ok(DENTRO.copy(manda = false))
@@ -190,6 +224,39 @@ class LocationControllerTest {
         minutos(60)
         assertEquals(11, source.pedidos)
         assertTrue(notas.contains("localização: parada (fora do expediente)"))
+    }
+
+    @Test
+    fun testParaNoMudaMesmoDormindo() {
+        ligar()
+        source.proxima = ::andando
+        api.estado = Ok(DENTRO.copy(muda = INICIO + 10 * MINUTO + 30_000))
+        comecar()
+        semRede()            // sem rede, nada segura o processador: com a tela apagada, o celular dorme
+        minutos(5)
+        assertTrue(ui.localizando)
+        assertEquals(6, source.pedidos)
+        clock.dormir(HORA)   // a hora da parede passa do muda, e o aviso dele, que só conta o tempo acordado, não vem
+        minutos(1)           // acordado, a volta seguinte vê que o muda passou: para, sem pedir a posição
+        assertEquals(6, source.pedidos)
+        assertFalse(ui.localizando)
+        assertTrue(notas.contains("localização: parada (fora do expediente)"))
+    }
+
+    @Test
+    fun testPosicaoQueChegaDepoisDoMudaNaoVai() {
+        ligar()
+        source.proxima = ::andando
+        api.estado = Ok(DENTRO.copy(muda = INICIO + 10 * MINUTO + 30_000))
+        comecar()
+        minutos(9)                       // 0 a 9 min: as posições vão
+        source.segurar = true
+        minutos(1)                       // 10 min: o pedido sai, e o GPS demora
+        clock.dormir(MINUTO)             // o celular dorme e passa do muda (10 min 30 s) sem o aviso dele
+        source.esperando[0](andando())   // a posição chega depois do muda: não vai
+        clock.advance()
+        assertEquals(10, posicoes.size)
+        assertFalse(ui.localizando)
     }
 
     @Test
@@ -375,6 +442,17 @@ class LocationControllerTest {
         assertFalse(ui.localizando)
         assertEquals(1, source.pedidos)
         assertEquals(7, api.envios.count { it == Envio.SemLocalizacao })
+    }
+
+    @Test
+    fun testSemLocalizacaoACadaDoisMinutosComOKeystoreLento() {
+        ligar()
+        access.tempoTodo = false
+        demoraDaCifra = 2   // antes de cada envio, a conta e a chave abrem três vezes: 6 ms
+        comecar()
+        clock.advance(10 * MINUTO + 1_000)
+        // 0, 2, 4, 6, 8 e 10 min: os 2 min contam das voltas, e não da hora em que o Keystore respondeu.
+        assertEquals(6, api.envios.count { it == Envio.SemLocalizacao })
     }
 
     @Test
@@ -589,7 +667,7 @@ private val PERMITIDAS = Regex(
 
 /** O relógio falso: só anda com [advance], e cada aviso roda na hora dele, na ordem (os marcados no caminho também). */
 private class FakeClock(private var now: Long) : Clock {
-    private class Task(val at: Long, val order: Long, val action: () -> Unit)
+    private class Task(var at: Long, val order: Long, val action: () -> Unit)
 
     private val tasks = mutableListOf<Task>()
     private var count = 0L
@@ -600,6 +678,20 @@ private class FakeClock(private var now: Long) : Clock {
         val task = Task(now + delayMillis, count++, action)
         tasks += task
         return Scheduled { tasks.remove(task) }
+    }
+
+    /**
+     * O celular dorme [millis] ms: a hora da parede anda, e cada aviso marcado atrasa o mesmo tanto (o DeviceClock só
+     * conta o tempo acordado).
+     */
+    fun dormir(millis: Long) {
+        now += millis
+        for (task in tasks) task.at += millis
+    }
+
+    /** O tempo de um trabalho no meio de um aviso (o Keystore, por exemplo): a hora anda, e nenhum aviso roda. */
+    fun passar(millis: Long) {
+        now += millis
     }
 
     fun advance(millis: Long = 0) {
