@@ -22,6 +22,8 @@ import (
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/armazem"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/eventos"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/localizacao"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/mapa"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/reunioes"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/tempo"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/video/videotest"
@@ -41,7 +43,26 @@ type Ambiente struct {
 	Video    *videotest.Falso  // o agente de vídeo falso, ligado ao Gerente e no ar; usa o Relogio
 	Gerente  *reunioes.Gerente // o gerente das reuniões, o mesmo da API
 	Base     string            // o começo do link das reuniões: o endereço do Servidor, em http
+	// Localizacao é o serviço da localização, o mesmo da API; usa o Relogio.
+	Localizacao *localizacao.Servico
+	// Mapa são as imagens do mapa, as mesmas da API: por padrão, o do modo de teste, que entrega só a imagem de
+	// teste e nunca busca fora. Nil com SemMapa.
+	Mapa *mapa.Mapa
 }
+
+// Opcao muda o ambiente que o Novo monta.
+type Opcao func(*opcoes)
+
+type opcoes struct {
+	mapa    *mapa.Mapa
+	semMapa bool
+}
+
+// ComMapa põe m no lugar do mapa de teste.
+func ComMapa(m *mapa.Mapa) Opcao { return func(o *opcoes) { o.mapa = m } }
+
+// SemMapa monta a API sem o mapa (Deps.Mapa nil): a rota das imagens não existe.
+func SemMapa() Opcao { return func(o *opcoes) { o.semMapa = true } }
 
 // chaveVideo é a chave do agente falso: os bytes 0 a 31, a do vetor do docs/video-agente.md.
 func chaveVideo() []byte {
@@ -72,8 +93,12 @@ type Arquivo struct {
 }
 
 // Novo monta o ambiente; o t.Cleanup desmonta.
-func Novo(t *testing.T) *Ambiente {
+func Novo(t *testing.T, opcoesDoTeste ...Opcao) *Ambiente {
 	t.Helper()
+	var op opcoes
+	for _, o := range opcoesDoTeste {
+		o(&op)
+	}
 	slog.SetDefault(slog.New(slog.DiscardHandler)) // os testes não imprimem o log de pedidos
 	dir := t.TempDir()
 	rel := tempo.NovoTeste(time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC))
@@ -94,7 +119,15 @@ func Novo(t *testing.T) *Ambiente {
 	falso := videotest.NovoFalso(chaveVideo(), rel.Agora)
 	g := reunioes.Novo(reunioes.Deps{Banco: b, Avisos: hub, Relogio: rel})
 	g.Ligar(falso)
-	srv.Config.Handler = api.Novo(api.Deps{Banco: b, Hub: hub, Armazem: arm, Gerente: g, Base: base})
+	loc := localizacao.Novo(b, hub, rel)
+	mp := op.mapa
+	if mp == nil && !op.semMapa {
+		if mp, err = mapa.Novo(mapa.Config{Teste: true, Relogio: rel}); err != nil {
+			t.Fatalf("apitest: criar o mapa: %v", err)
+		}
+	}
+	srv.Config.Handler = api.Novo(api.Deps{Banco: b, Hub: hub, Armazem: arm, Gerente: g, Base: base, Localizacao: loc,
+		Mapa: mp})
 	srv.Start()
 	t.Cleanup(func() {
 		srv.Close()
@@ -102,7 +135,8 @@ func Novo(t *testing.T) *Ambiente {
 		b.Fechar()
 	})
 	return &Ambiente{T: t, Dir: dir, Caminho: caminho, Banco: b, Relogio: rel, Hub: hub,
-		Armazem: arm, Arquivos: pastaArquivos, Servidor: srv, Video: falso, Gerente: g, Base: base}
+		Armazem: arm, Arquivos: pastaArquivos, Servidor: srv, Video: falso, Gerente: g, Base: base,
+		Localizacao: loc, Mapa: mp}
 }
 
 // LigarComPessoa liga um computador na empresa e faz ele agir como a pessoa do ramal. Devolve a chave do

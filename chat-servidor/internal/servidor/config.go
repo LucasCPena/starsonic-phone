@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/api"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/mapa"
 )
 
 // Config é a configuração do servidor, lida de um JSON (veja LerConfig).
@@ -28,6 +29,17 @@ type Config struct {
 	// CertificadoDoVideo, quando existe, faz o chat repassar à VM do vídeo a verificação do Let's Encrypt
 	// do nome do vídeo, que chega na porta 80 do chat (o chat e o vídeo dividem um IP público só).
 	CertificadoDoVideo *CertificadoDoVideo
+	// Mapa é de onde vêm as imagens do mapa e o crédito que ele mostra. O LerConfig sempre o preenche, com os padrões
+	// do OpenStreetMap quando o config.json não diz; fora dele, o vazio vale os padrões.
+	Mapa MapaConfig
+	// Versao é a versão do servidor (o -ldflags do main), que vai no User-Agent das buscas do mapa.
+	Versao string
+}
+
+// MapaConfig é o "mapa" do config.json.
+type MapaConfig struct {
+	Endereco string // https://, com {z}, {x} e {y}
+	Credito  string // o texto que o mapa mostra sempre; nunca vazio
 }
 
 // CertificadoDoVideo é o "certificadoDoVideo" do config.json.
@@ -48,10 +60,14 @@ type arquivoConfig struct {
 	// O certificadoDoVideo fica cru para o null não passar por "ausente" e para uma chave a mais dentro dele
 	// também ser erro.
 	CertificadoDoVideo json.RawMessage `json:"certificadoDoVideo"`
+	// O mapa fica cru pelo mesmo motivo: um null ou uma chave a mais dentro dele também é erro.
+	Mapa json.RawMessage `json:"mapa"`
 }
 
 // LerConfig lê o JSON em caminho, com "endereco", "dados" e, se quiser, "origens", "porta" e
-// "certificadoDoVideo" (o "endereco" do vídeo e o "ip" da VM dele, que tem de ser da rede interna).
+// "certificadoDoVideo" (o "endereco" do vídeo e o "ip" da VM dele, que tem de ser da rede interna) e "mapa" (o
+// "endereco" das imagens, https:// com {z}, {x} e {y}, e o "credito", que nunca é vazio; o que faltar vale o do
+// OpenStreetMap).
 // O endereço é obrigatório, e a pasta de dados tem de ser um caminho inteiro (o serviço roda em
 // outra pasta que a de quem o instalou). Sem "origens", vale ["https://app.starsonic.local"];
 // sem "porta", vale 443. A porta vai de 1 a 65535 e não pode ser a 80, que é a do desafio do
@@ -95,6 +111,9 @@ func LerConfig(caminho string) (Config, error) {
 		}
 		c.CertificadoDoVideo = cv
 	}
+	if c.Mapa, err = lerMapa(a.Mapa); err != nil {
+		return Config{}, err
+	}
 	for _, o := range c.Origens {
 		if strings.TrimSpace(o) == "" {
 			return Config{}, errors.New(`configuração: uma das "origens" está vazia`)
@@ -104,6 +123,39 @@ func LerConfig(caminho string) (Config, error) {
 		c.Origens = []string{api.OrigemPadrao}
 	}
 	return c, nil
+}
+
+// lerMapa lê e confere o "mapa". Ausente, ou sem uma das duas chaves, vale o padrão dela.
+func lerMapa(cru json.RawMessage) (MapaConfig, error) {
+	m := MapaConfig{Endereco: mapa.EnderecoPadrao, Credito: mapa.CreditoPadrao}
+	if cru == nil {
+		return m, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(cru))
+	dec.DisallowUnknownFields()
+	var a *struct {
+		Endereco *string `json:"endereco"`
+		Credito  *string `json:"credito"`
+	}
+	if err := dec.Decode(&a); err != nil {
+		return MapaConfig{}, fmt.Errorf(`configuração: o "mapa" não vale: %w`, err)
+	}
+	if a == nil {
+		return MapaConfig{}, errors.New(`configuração: o "mapa" é um objeto, com o "endereco" e o "credito" (opcionais)`)
+	}
+	if a.Endereco != nil {
+		m.Endereco = strings.TrimSpace(*a.Endereco)
+		if err := mapa.ValidarEndereco(m.Endereco); err != nil {
+			return MapaConfig{}, fmt.Errorf(`configuração: o "endereco" do "mapa" não vale: %w`, err)
+		}
+	}
+	if a.Credito != nil {
+		m.Credito = strings.TrimSpace(*a.Credito)
+		if m.Credito == "" {
+			return MapaConfig{}, errors.New(`configuração: o "credito" do "mapa" não pode ser vazio (o mapa sempre mostra o crédito)`)
+		}
+	}
+	return m, nil
 }
 
 // nomeDNS são as partes de um nome no DNS separadas por pontos, pelo menos duas (a regra do conferir_endereco do

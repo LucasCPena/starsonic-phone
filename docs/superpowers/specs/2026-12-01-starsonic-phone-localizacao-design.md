@@ -1,7 +1,7 @@
 # A localização do motorista — especificação de design
 
 - **Data:** 01/12/2026
-- **Status:** pedido pelo responsável em 01/12/2026, às 09:52. O desenho foi combinado no chat, em cinco respostas (09:56, 10:05, 10:06, 10:10 e 11:42). Esta spec escrita espera a aprovação dele.
+- **Status:** pedido pelo responsável em 01/12/2026, às 09:52. O desenho foi combinado no chat, em cinco respostas (09:56, 10:05, 10:06, 10:10 e 11:42). A spec escrita foi aprovada por ele em 01/12/2026, às 14:15 ("segue o resto"). As telas passam por um quadro, que ele aprova antes de elas serem construídas (seção 9).
 - **Versões alvo:**
   - o servidor do chat 0.3.0 (tag `chat-v0.3.0`);
   - a próxima versão do app do Android. O número fica para o plano: o mapa das versões reservou a 0.3 para o QR code e a Google Play;

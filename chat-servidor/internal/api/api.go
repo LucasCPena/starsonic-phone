@@ -14,6 +14,8 @@ import (
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/eventos"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/limites"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/localizacao"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/mapa"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/reunioes"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/segredo"
 )
@@ -37,6 +39,10 @@ type Deps struct {
 	// Canais guarda os canais abertos da página, para o desligamento os fechar com 1001 (o servidor chama o
 	// Encerrar). Sem ele, a API usa um só dela, que ninguém encerra.
 	Canais *Canais
+	// Localizacao é o serviço da localização dos motoristas, o mesmo da página de administração.
+	Localizacao *localizacao.Servico
+	// Mapa serve as imagens do mapa. Sem ele, a rota das imagens não existe e o crédito do mapa é o padrão.
+	Mapa *mapa.Mapa
 }
 
 type servidor struct {
@@ -69,11 +75,15 @@ type servidor struct {
 	passes         *passes
 	passesDoMinuto *limites.Janela
 
-	mensagensLimite *limites.Janela // as mensagens novas, por computador
-	arquivosLimite  *limites.Janela // os bytes de arquivos enviados, por computador
-	geralLimite     *limites.Janela // todo pedido com chave, por computador (R43)
-	pessoasEuLimite *limites.Janela // o POST /pessoas/eu, por computador, além do geral (R43)
-	ramalLimite     *limites.Janela // o PUT /computadores/eu/ramal, por computador, além do geral
+	mensagensLimite *limites.Janela      // as mensagens novas, por computador
+	arquivosLimite  *limites.Janela      // os bytes de arquivos enviados, por computador
+	geralLimite     *limites.Janela      // todo pedido com chave, por computador (R43)
+	pessoasEuLimite *limites.Janela      // o POST /pessoas/eu, por computador, além do geral (R43)
+	ramalLimite     *limites.Janela      // o PUT /computadores/eu/ramal, por computador, além do geral
+	posicaoLimite   *limites.Janela      // o PUT /localizacao/posicao, por computador, além do geral
+	localizacao     *localizacao.Servico // nil: as rotas da localização não existem
+	mapa            *mapa.Mapa           // nil: a rota das imagens do mapa não existe
+	mapaLimite      *limites.Janela      // o GET /mapa/..., por computador, no lugar do geral
 	// travasConversa segura uma conversa (pelo id, em 64 faixas) enquanto uma mensagem é
 	// gravada e o evento sai: assim os eventos saem na ordem dos ids.
 	travasConversa [64]sync.Mutex
@@ -121,6 +131,10 @@ func Novo(d Deps) http.Handler {
 		geralLimite:     limites.Nova(maxPedidos, periodoPedidos, d.Banco.Relogio()),
 		pessoasEuLimite: limites.Nova(maxPessoasEu, periodoPedidos, d.Banco.Relogio()),
 		ramalLimite:     limites.Nova(maxRamal, periodoPedidos, d.Banco.Relogio()),
+		posicaoLimite:   limites.Nova(maxPosicao, periodoPedidos, d.Banco.Relogio()),
+		localizacao:     d.Localizacao,
+		mapa:            d.Mapa,
+		mapaLimite:      limites.Nova(maxMapa, periodoPedidos, d.Banco.Relogio()),
 	}
 	if s.canais == nil {
 		s.canais = NovosCanais()
@@ -162,6 +176,17 @@ func Novo(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/v1/arquivos/{id}/miniatura", s.autenticar(precisaPessoa(s.baixarMiniatura)))
 	mux.HandleFunc("POST /api/v1/eventos/bilhete", s.autenticar(s.novoBilhete))
 	mux.HandleFunc("GET /api/v1/eventos", s.eventos) // sem a chave: vale o bilhete
+	if s.localizacao != nil {
+		mux.HandleFunc("GET /api/v1/localizacao", s.autenticar(s.lerLocalizacao))
+		mux.HandleFunc("PUT /api/v1/localizacao/posicao",
+			s.proteger(precisaPessoa(s.mandarPosicao), s.banco.ComputadorPorChave, s.posicaoLimite))
+		mux.HandleFunc("GET /api/v1/localizacao/motoristas", s.autenticar(s.listarMotoristas))
+		mux.HandleFunc("POST /api/v1/localizacao/motoristas/{id}/pausa", s.autenticar(s.pausarMotorista))
+		mux.HandleFunc("DELETE /api/v1/localizacao/motoristas/{id}/pausa", s.autenticar(s.retomarMotorista))
+		if s.mapa != nil {
+			mux.HandleFunc("GET /api/v1/mapa/{z}/{x}/{arquivo}", s.protegerForaDoGeral(s.imagemDoMapa, s.mapaLimite))
+		}
+	}
 	if s.gerente != nil {
 		s.rotasDasReunioes(mux)
 		s.rotasDaPagina(mux)

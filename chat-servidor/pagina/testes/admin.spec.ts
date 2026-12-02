@@ -307,6 +307,28 @@ test('o ponteiro em cima de um botão de formulário segura a troca', async ({ p
   await expect(aviso(page)).toBeHidden();
 });
 
+test('o ponteiro em cima de uma marca da localização segura a troca', async ({ page }) => {
+  const empresa = await criarEmpresa(page, 'ACME Comércio');
+  const pc = await Computador.ligar(empresa.codigo, 'NOTE-ANA', '2003', 'Ana Souza');
+  await pc.abrirCanal();
+  expect(await pc.dizerRamal('conectado', 60)).toBe(204);
+  await abrir(page, empresa.caminho);
+  await esperarEstado(page, 'Ana Souza', 'Online', 'há 1 min');
+
+  // A marca manda o formulário ao mudar: enquanto o ponteiro está nela, ou no texto dela, as linhas não mudam de lugar.
+  await linha(page, 'Ana Souza').getByText('Manda a localização').hover();
+  expect(await pc.dizerRamal('erro', 720)).toBe(204);
+  await rodadaSemVolta(page);
+  await esperarEstado(page, 'Ana Souza', 'Online', 'há 1 min');
+  await linha(page, 'Ana Souza').getByText('Mostra o mapa').hover();
+  await rodadaSemVolta(page);
+  await esperarEstado(page, 'Ana Souza', 'Online', 'há 1 min');
+
+  await page.mouse.move(0, 0);
+  await rodada(page);
+  await esperarEstado(page, 'Ana Souza', 'Sem registro', 'há 12 min · o app diz “Erro no cadastro”');
+});
+
 test('a rolagem para o lado fica onde estava', async ({ page }) => {
   const empresa = await criarEmpresa(page, 'ACME Comércio');
   const pc = await Computador.ligar(empresa.codigo, 'NOTE-ANA', '2003', 'Ana Souza');
@@ -497,6 +519,203 @@ test('a barra do alto e a tela estreita', async ({ page }) => {
   }
 });
 
+const DIAS = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
+
+/** Põe o mesmo expediente em todos os dias do cartão e guarda. */
+async function guardarExpedienteDeAgora(page: Page, cartao: Locator): Promise<void> {
+  const { inicio, fim } = expedienteDeAgora();
+  for (const dia of DIAS) {
+    const caixa = cartao.getByLabel(dia, { exact: true });
+    if (!(await caixa.isChecked())) await caixa.check();
+    await cartao.getByLabel(`Início, ${dia.toLowerCase()}`).fill(inicio);
+    await cartao.getByLabel(`Fim, ${dia.toLowerCase()}`).fill(fim);
+  }
+  await cartao.getByRole('button', { name: 'Guardar o expediente' }).click();
+  await expect(page).toHaveURL(/\/admin\/empresas\/\d+$/);
+}
+
+/** O cartão LOCALIZAÇÃO da página da empresa. */
+const cartaoLocalizacao = (page: Page) => page.locator('section.localizacao-cartao');
+
+/** A linha de uma pessoa na tabela das pessoas, dentro de um aparelho: o chip e a marca dele. */
+const aparelho = (page: Page, pessoa: string, nome: string) =>
+  linha(page, pessoa).locator('.aparelho').filter({ hasText: nome });
+
+/** Marca ou desmarca uma caixa de marcar e espera a página voltar do servidor (o POST e o redirecionamento). */
+async function marcar(page: Page, caixa: Locator, valor: boolean): Promise<void> {
+  const volta = page.waitForResponse((r) => r.request().method() === 'POST' && r.status() === 303);
+  await caixa.setChecked(valor);
+  await volta;
+  await page.waitForLoadState('load');
+}
+
+/** O expediente de agora: das 1 h antes às 1 h depois, no horário de Brasília, em todos os dias (o chat usa o relógio de verdade). */
+function expedienteDeAgora(): { inicio: string; fim: string } {
+  const hm = (ms: number) =>
+    new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ms));
+  const agora = Date.now();
+  return { inicio: hm(agora - 3_600_000), fim: hm(agora + 3_600_000) };
+}
+
+test('com a localização ligada e o expediente à mostra, a página não rola para o lado no celular', async ({ page }) => {
+  const empresa = await criarEmpresa(page, 'ACME Comércio');
+  await Computador.ligar(empresa.codigo, 'NOTE-ANA', '2003', 'Ana Souza');
+  await page.goto(empresa.caminho);
+  await cartaoLocalizacao(page).getByRole('button', { name: 'Ligar a localização' }).click();
+  await expect(cartaoLocalizacao(page).getByLabel('Início, segunda-feira')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(cartaoLocalizacao(page).getByLabel('Fim, sexta-feira')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+});
+
+test('liga a localização, guarda o expediente e mostra os erros', async ({ page }) => {
+  // Os dois horários que não valem voltam com o 400 da página de erro, e o console do Chromium o anota.
+  erroEsperado = /status of 400/;
+  const empresa = await criarEmpresa(page, 'ACME Comércio');
+  const cartao = cartaoLocalizacao(page);
+
+  // Desligada, e sem nunca ter ligado: o texto do quadro e nenhum expediente.
+  await expect(cartao.locator('.rotulo')).toHaveText('LOCALIZAÇÃO');
+  await expect(cartao.locator('.selo')).toHaveText('DESLIGADA');
+  await expect(cartao).toContainText('Ligue para os celulares das pessoas marcadas mandarem a posição no expediente, e os PCs marcados mostrarem o mapa.');
+  await expect(cartao.getByRole('heading', { name: 'Expediente' })).toHaveCount(0);
+
+  await cartao.getByRole('button', { name: 'Ligar a localização' }).click();
+  await expect(cartao.locator('.selo')).toHaveText('LIGADA');
+  await expect(cartao).toContainText(
+    'No expediente, os celulares das pessoas marcadas mandam a posição a cada minuto ou dois, e os PCs marcados mostram o mapa. Fora do expediente, nenhum celular manda nada.',
+  );
+  await expect(cartao.getByRole('button', { name: 'Desligar a localização' })).toBeVisible();
+
+  // O expediente padrão: de segunda a sexta, das 08:00 às 18:00, no horário de Brasília.
+  await expect(cartao.getByRole('heading', { name: 'Expediente' })).toBeVisible();
+  await expect(cartao.getByLabel('Segunda-feira', { exact: true })).toBeChecked();
+  await expect(cartao.getByLabel('Início, segunda-feira')).toHaveValue('08:00');
+  await expect(cartao.getByLabel('Fim, sexta-feira')).toHaveValue('18:00');
+  await expect(cartao.getByLabel('Domingo', { exact: true })).not.toBeChecked();
+  await expect(cartao.getByLabel('Início, domingo')).toBeHidden();
+  await expect(cartao.locator('.sem-expediente:visible')).toHaveCount(2); // o domingo e o sábado
+  await expect(cartao).toContainText('Um horário que termina antes de começar vai até o dia seguinte, como "22:00 às 06:00", para o turno da noite.');
+  await expect(cartao.getByLabel('Fuso')).toHaveValue('America/Sao_Paulo');
+  await expect(cartao.getByLabel('Fuso').locator('option')).toHaveText([
+    'Brasília (UTC−3)',
+    'Fernando de Noronha (UTC−2)',
+    'Manaus (UTC−4)',
+    'Rio Branco (UTC−5)',
+  ]);
+
+  // Um horário que não vale: a página de erro de sempre, e nada muda.
+  await cartao.getByLabel('Início, segunda-feira').fill('8h');
+  await cartao.getByRole('button', { name: 'Guardar o expediente' }).click();
+  await expect(page.getByRole('heading', { name: 'Expediente inválido' })).toBeVisible();
+  await expect(page.getByText('Confira os horários do expediente: use horas e minutos, como 08:00, e um início diferente do fim.')).toBeVisible();
+  await page.goto(empresa.caminho);
+  await expect(cartao.getByLabel('Início, segunda-feira')).toHaveValue('08:00');
+
+  // Início igual ao fim também não vale.
+  await cartao.getByLabel('Fim, segunda-feira').fill('08:00');
+  await cartao.getByRole('button', { name: 'Guardar o expediente' }).click();
+  await expect(page.getByRole('heading', { name: 'Expediente inválido' })).toBeVisible();
+  await page.goto(empresa.caminho);
+
+  // O domingo à noite, em Manaus: guarda, e a página mostra o que ficou.
+  await cartao.getByLabel('Domingo', { exact: true }).check();
+  await expect(cartao.getByLabel('Início, domingo')).toBeVisible();
+  await cartao.getByLabel('Início, domingo').fill('22:00');
+  await cartao.getByLabel('Fim, domingo').fill('06:00');
+  await cartao.getByLabel('Sexta-feira', { exact: true }).uncheck();
+  await cartao.getByLabel('Fuso').selectOption({ label: 'Manaus (UTC−4)' });
+  await cartao.getByRole('button', { name: 'Guardar o expediente' }).click();
+  await expect(page).toHaveURL(new RegExp(`${empresa.caminho}$`));
+  await expect(cartao.getByLabel('Domingo', { exact: true })).toBeChecked();
+  await expect(cartao.getByLabel('Início, domingo')).toHaveValue('22:00');
+  await expect(cartao.getByLabel('Fim, domingo')).toHaveValue('06:00');
+  await expect(cartao.getByLabel('Sexta-feira', { exact: true })).not.toBeChecked();
+  await expect(cartao.getByLabel('Fuso')).toHaveValue('America/Manaus');
+
+  // Desligada de novo: o expediente guardado continua na página.
+  await cartao.getByRole('button', { name: 'Desligar a localização' }).click();
+  await expect(cartao.locator('.selo')).toHaveText('DESLIGADA');
+  await expect(cartao.getByRole('button', { name: 'Ligar a localização' })).toBeVisible();
+  await expect(cartao.getByLabel('Início, domingo')).toHaveValue('22:00');
+  await expect(cartao.getByLabel('Fuso')).toHaveValue('America/Manaus');
+});
+
+test('marca a pessoa e o PC, e mostra o estado da localização', async ({ page }) => {
+  const empresa = await criarEmpresa(page, 'ACME Comércio');
+  const ana = await Computador.ligar(empresa.codigo, 'CELULAR-ANA', '2001', 'Ana Souza', 'celular');
+  await Computador.ligar(empresa.codigo, 'RECEPCAO-01', '2001', 'Ana Souza');
+  await Computador.ligar(empresa.codigo, 'EXPEDICAO-02', '2002', 'Bruno Lima');
+  // A página mostra o cartão e as marcas, e as marcas nascem sem a marca.
+  await page.goto(empresa.caminho);
+  await expect(page.getByText('A página nunca mostra onde uma pessoa está: só há quanto tempo chegou a posição do celular dela.')).toBeVisible();
+  await expect(page.locator('[data-ao-vivo="pessoas"] thead th')).toHaveText(['NOME', 'RAMAL', 'ESTADO', 'LOCALIZAÇÃO', 'APARELHOS', 'Tirar']);
+
+  // O celular: o chip com o desenho, o × com o nome para o leitor de tela, e nenhuma marca do mapa.
+  const celular = aparelho(page, 'Ana Souza', 'CELULAR-ANA');
+  await expect(celular.locator('svg.icone-celular')).toBeVisible();
+  await expect(celular.getByRole('button', { name: 'Tirar o celular CELULAR-ANA do chat' })).toBeVisible();
+  await expect(celular.getByLabel('Mostra o mapa')).toHaveCount(0);
+  // O computador: o chip de sempre e a marca do mapa embaixo dele.
+  const pc = aparelho(page, 'Ana Souza', 'RECEPCAO-01');
+  await expect(pc.getByRole('button', { name: 'Tirar o computador RECEPCAO-01 do chat' })).toBeVisible();
+  await expect(pc.getByLabel('Mostra o mapa')).not.toBeChecked();
+
+  // Com o script, a caixa manda o formulário sozinha, e o Guardar fica escondido.
+  await expect(linha(page, 'Ana Souza').locator('.guardar-marca')).toHaveCount(2); // o da pessoa e o do PC
+  await expect(linha(page, 'Ana Souza').locator('.guardar-marca').first()).toBeHidden();
+  await expect(linha(page, 'Ana Souza').locator('.guardar-marca').last()).toBeHidden();
+  // Sem a localização ligada da empresa, a marca vale mas a linha de estado não aparece.
+  await marcar(page, linha(page, 'Ana Souza').getByLabel('Manda a localização'), true);
+  await expect(linha(page, 'Ana Souza').getByLabel('Manda a localização')).toBeChecked();
+  await expect(linha(page, 'Ana Souza').locator('.linha-estado')).toHaveCount(0);
+  await marcar(page, aparelho(page, 'Ana Souza', 'RECEPCAO-01').getByLabel('Mostra o mapa'), true);
+  await expect(aparelho(page, 'Ana Souza', 'RECEPCAO-01').getByLabel('Mostra o mapa')).toBeChecked();
+  await expect(linha(page, 'Bruno Lima').getByLabel('Manda a localização')).not.toBeChecked();
+  await expect(aparelho(page, 'Bruno Lima', 'EXPEDICAO-02').getByLabel('Mostra o mapa')).not.toBeChecked();
+
+  // Liga a localização, com o expediente de agora, para o celular poder mandar a posição.
+  const cartao = cartaoLocalizacao(page);
+  await cartao.getByRole('button', { name: 'Ligar a localização' }).click();
+  await guardarExpedienteDeAgora(page, cartao);
+
+  // A Ana é marcada e o celular dela ainda não mandou nada: sem posição. O Bruno não tem a marca: sem linha.
+  await expect(linha(page, 'Ana Souza').locator('.linha-estado')).toHaveText('sem posição');
+  await expect(linha(page, 'Bruno Lima').locator('.linha-estado')).toHaveCount(0);
+
+  // O celular manda a posição, e a página diz há quanto tempo (a atualização sozinha de 30 s), nunca o lugar.
+  expect(await ana.mandarPosicao()).toBe(204);
+  await abrir(page, empresa.caminho);
+  await expect(linha(page, 'Ana Souza').locator('.linha-estado')).toHaveText(/^posição há (menos de 1|\d+) min$/);
+  expect(await page.content()).not.toMatch(/-23[.,]5|-46[.,]6/);
+
+  // Tirar a marca: a linha de estado some, e a posição também (o celular manda de novo e o servidor recusa).
+  await marcar(page, linha(page, 'Ana Souza').getByLabel('Manda a localização'), false);
+  await expect(linha(page, 'Ana Souza').getByLabel('Manda a localização')).not.toBeChecked();
+  await expect(linha(page, 'Ana Souza').locator('.linha-estado')).toHaveCount(0);
+  expect(await ana.mandarPosicao()).not.toBe(204);
+
+  // Desmarcar o mapa.
+  await marcar(page, aparelho(page, 'Ana Souza', 'RECEPCAO-01').getByLabel('Mostra o mapa'), false);
+  await expect(aparelho(page, 'Ana Souza', 'RECEPCAO-01').getByLabel('Mostra o mapa')).not.toBeChecked();
+});
+
+test('a linha de estado da localização se atualiza sozinha', async ({ page }) => {
+  const empresa = await criarEmpresa(page, 'ACME Comércio');
+  const ana = await Computador.ligar(empresa.codigo, 'CELULAR-ANA', '2001', 'Ana Souza', 'celular');
+  await page.goto(empresa.caminho);
+  const cartao = cartaoLocalizacao(page);
+  await cartao.getByRole('button', { name: 'Ligar a localização' }).click();
+  await guardarExpedienteDeAgora(page, cartao);
+  await marcar(page, linha(page, 'Ana Souza').getByLabel('Manda a localização'), true);
+  await expect(linha(page, 'Ana Souza').locator('.linha-estado')).toHaveText('sem posição');
+
+  await abrir(page, empresa.caminho);
+  expect(await ana.mandarPosicao()).toBe(204);
+  await rodada(page);
+  await expect(linha(page, 'Ana Souza').locator('.linha-estado')).toHaveText(/^posição há (menos de 1|\d+) min$/);
+});
+
 test.describe('sem o JavaScript', () => {
   test.use({ javaScriptEnabled: false });
 
@@ -522,5 +741,25 @@ test.describe('sem o JavaScript', () => {
     await expect(page.getByText(FRASE_DA_ATUALIZACAO)).toBeHidden();
     await expect(page.getByText('Só aparecem os computadores com o app do Windows ligado ao chat')).toBeVisible();
     await expect(aviso(page)).toBeHidden();
+  });
+  test('as marcas da localização valem com o botão Guardar', async ({ page }) => {
+    const empresa = await criarEmpresa(page, 'ACME Comércio');
+    await Computador.ligar(empresa.codigo, 'RECEPCAO-01', '2001', 'Ana Souza');
+    await page.goto(empresa.caminho);
+
+    // Sem o script, o Guardar de cada marca aparece, e o clique na caixa não manda nada sozinho.
+    const manda = linha(page, 'Ana Souza').getByLabel('Manda a localização');
+    await manda.check();
+    await linha(page, 'Ana Souza').locator('form.marca-form').filter({ hasText: 'Manda a localização' }).getByRole('button', { name: 'Guardar' }).click();
+    await expect(page).toHaveURL(new RegExp(`${empresa.caminho}$`));
+    await expect(linha(page, 'Ana Souza').getByLabel('Manda a localização')).toBeChecked();
+    const mapa = linha(page, 'Ana Souza').getByLabel('Mostra o mapa');
+    await mapa.check();
+    await linha(page, 'Ana Souza').locator('form.marca-form').filter({ hasText: 'Mostra o mapa' }).getByRole('button', { name: 'Guardar' }).click();
+    await expect(linha(page, 'Ana Souza').getByLabel('Mostra o mapa')).toBeChecked();
+    // Desmarcar também vale: o "0" escondido do formulário.
+    await linha(page, 'Ana Souza').getByLabel('Manda a localização').uncheck();
+    await linha(page, 'Ana Souza').locator('form.marca-form').filter({ hasText: 'Manda a localização' }).getByRole('button', { name: 'Guardar' }).click();
+    await expect(linha(page, 'Ana Souza').getByLabel('Manda a localização')).not.toBeChecked();
   });
 });

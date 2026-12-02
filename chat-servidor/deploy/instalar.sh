@@ -304,9 +304,10 @@ mudar_porta() {
   local versao
   versao=$("$BINARIO" versao)
   versao_ao_menos "$versao" 0.1.1 || falhar "o chat desta VM está na versão $versao, que ainda não conhece a porta. Nada mudou. Atualize primeiro (sudo bash instalar.sh atualizar) e rode este comando de novo."
-  # O comando grava o arquivo de novo só com o endereço, os dados, a porta e o certificadoDoVideo: um "origens" posto
-  # à mão se perderia.
+  # O comando grava o arquivo de novo só com o endereço, os dados, a porta e o certificadoDoVideo: um "origens" ou um "mapa"
+  # posto à mão se perderia.
   ! grep -q '"origens"' "$CONFIG_DIR/config.json" || falhar "o $CONFIG_DIR/config.json tem \"origens\", que este comando não mantém. Nada mudou. Troque a porta à mão nesse arquivo."
+  ! grep -q '"mapa"' "$CONFIG_DIR/config.json" || falhar "o $CONFIG_DIR/config.json tem \"mapa\", que este comando não mantém. Nada mudou. Troque a porta à mão nesse arquivo."
   conferir_config_simples
   local endereco video video_ip
   endereco=$(ler_endereco)
@@ -334,8 +335,8 @@ mudar_porta() {
 
 # mudar_video <nome do vídeo> <IP interno da VM de vídeo>: liga o repasse da verificação do certificado do vídeo, numa
 # instalação que já existe, sem baixar nada, e reinicia o serviço. Como o mudar_porta: um programa de antes da 0.2.0
-# não conhece o "certificadoDoVideo" e nada muda; um "origens" no config.json faz o comando recusar; e se o serviço não
-# ficar de pé, ou se o comando parar no meio, a configuração de antes volta. A porta fica como está.
+# não conhece o "certificadoDoVideo" e nada muda; um "origens" ou um "mapa" no config.json faz o comando recusar; e se
+# o serviço não ficar de pé, ou se o comando parar no meio, a configuração de antes volta. A porta fica como está.
 mudar_video() {
   local video=$1 video_ip=$2
   conferir_nome_do_video "$video"
@@ -347,6 +348,7 @@ mudar_video() {
   versao=$("$BINARIO" versao)
   versao_ao_menos "$versao" 0.2.0 || falhar "o chat desta VM está na versão $versao, que ainda não repassa o certificado do vídeo. Nada mudou. Atualize primeiro (sudo bash instalar.sh atualizar) e rode este comando de novo."
   ! grep -q '"origens"' "$CONFIG_DIR/config.json" || falhar "o $CONFIG_DIR/config.json tem \"origens\", que este comando não mantém. Nada mudou. Ponha o \"certificadoDoVideo\" à mão nesse arquivo."
+  ! grep -q '"mapa"' "$CONFIG_DIR/config.json" || falhar "o $CONFIG_DIR/config.json tem \"mapa\", que este comando não mantém. Nada mudou. Ponha o \"certificadoDoVideo\" à mão nesse arquivo."
   conferir_config_simples
   local endereco porta
   endereco=$(ler_endereco)

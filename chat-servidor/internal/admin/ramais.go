@@ -27,14 +27,22 @@ type pessoaVista struct {
 
 // verPessoas calcula o estado de cada pessoa. Um computador só conta para a pessoa quando o hub
 // o tem ligado como ela: na linha de quem já usou aquele PC e não é a pessoa da vez, ele está
-// fora.
+// fora. O celular não conta: o estado do ramal vem só dos PCs, e a última vez da pessoa é a deles
+// (quem só tem celular é "sem computador no chat"). O celular fica na lista, com o estado de fora,
+// para o PCs ficar na ordem dos Computadores.
 func verPessoas(pessoas []banco.PessoaComComputadores, ligados map[int64]eventos.Ligado, agora time.Time) []pessoaVista {
 	vistas := make([]pessoaVista, 0, len(pessoas))
 	for _, p := range pessoas {
 		v := pessoaVista{PessoaComComputadores: p, PCs: make([]ramais.DoComputador, 0, len(p.Computadores))}
+		v.UltimaVez = 0
 		vistos := make([]ramais.Visto, 0, len(p.Computadores))
 		for _, c := range p.Computadores {
 			var visto ramais.Visto
+			if c.Tipo == banco.TipoCelular { // o celular nunca tem canal, e não entra na conta
+				v.PCs = append(v.PCs, ramais.PCFora)
+				continue
+			}
+			v.UltimaVez = max(v.UltimaVez, c.UltimaVez)
 			if l, ok := ligados[c.ID]; ok && l.Pessoa == p.ID {
 				visto = ramais.Visto{Ligado: true, Dito: l.Ramal}
 			}

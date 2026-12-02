@@ -14,8 +14,9 @@ import (
 // POST /api/v1/computadores: liga um computador a uma empresa pelo código.
 func (s *servidor) ligarComputador(w http.ResponseWriter, r *http.Request) {
 	var corpo struct {
-		Codigo     string `json:"codigo"`
-		Computador string `json:"computador"`
+		Codigo     string  `json:"codigo"`
+		Computador string  `json:"computador"`
+		Tipo       *string `json:"tipo"` // sem ele (ou null), é um computador
 	}
 	if !lerJSON(w, r, &corpo) {
 		return
@@ -29,6 +30,15 @@ func (s *servidor) ligarComputador(w http.ResponseWriter, r *http.Request) {
 			erroCampo(w, "computador")
 		}
 		return
+	}
+
+	tipo := banco.TipoComputador
+	if corpo.Tipo != nil {
+		tipo = *corpo.Tipo
+		if tipo != banco.TipoComputador && tipo != banco.TipoCelular {
+			erroCampo(w, "tipo")
+			return
+		}
 	}
 
 	// Cada tentativa reserva um lugar na janela do endereço (assim, tentativas juntas
@@ -57,7 +67,7 @@ func (s *servidor) ligarComputador(w http.ResponseWriter, r *http.Request) {
 	s.erradas.Devolver(end, 1)
 
 	chave, hash := segredo.NovaChave()
-	if _, err := s.banco.LigarComputador(r.Context(), emp.ID, nome, hash); err != nil {
+	if _, err := s.banco.LigarComputador(r.Context(), emp.ID, nome, hash, tipo); err != nil {
 		erroServidor(w, err)
 		return
 	}
@@ -77,6 +87,12 @@ func (s *servidor) desligarComputador(w http.ResponseWriter, r *http.Request) {
 	}
 	// Depois do banco: quem conectar daqui em diante já é recusado por ele.
 	s.hub.Fora([]int64{c.ID})
+	if s.localizacao != nil {
+		// O celular que sai leva a posição que mandou (spec 4.3); os mapas ficam sabendo de cada pessoa apagada.
+		for _, pessoa := range s.localizacao.Memoria().ApagarDoComputador(c.EmpresaID, c.ID) {
+			s.localizacao.AvisarMotorista(r.Context(), c.EmpresaID, pessoa)
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

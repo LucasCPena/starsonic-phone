@@ -1106,3 +1106,19 @@ func TestServidor_ProducaoSoDaAOrigemDoApp(t *testing.T) {
 		t.Errorf("o meta leva mais que a origem do app")
 	}
 }
+
+// A rota das imagens do mapa existe no servidor montado (sem a marca, 403 semMapa: não é um 404 de rota que falta), e o
+// crédito da API é o do mapa.
+func TestServidor_RotaDoMapa(t *testing.T) {
+	dados, codigo := preparar(t)
+	s := iniciar(t, dados)
+	chave := s.ligar(t, codigo)
+	resp := pedir(t, "GET", s.url+"/api/v1/mapa/3/2/5.png", chave, nil)
+	if resp.StatusCode != http.StatusForbidden || lerCampo(t, resp, "erro") != "semMapa" {
+		t.Fatalf("GET do mapa: %d", resp.StatusCode)
+	}
+	resp = pedir(t, "GET", s.url+"/api/v1/localizacao", chave, nil)
+	if resp.StatusCode != http.StatusOK || lerCampo(t, resp, "creditoMapa") != "© OpenStreetMap" {
+		t.Fatalf("GET /localizacao: %d", resp.StatusCode)
+	}
+}

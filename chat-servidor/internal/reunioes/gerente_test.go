@@ -400,7 +400,7 @@ func novaCena(t *testing.T) *cena {
 
 func (c *cena) colega(ramal, nome string) colega {
 	c.t.Helper()
-	pc, err := c.b.LigarComputador(c.ctx, c.acme.ID, "PC-"+ramal, segredo.Hash("a chave do "+ramal))
+	pc, err := c.b.LigarComputador(c.ctx, c.acme.ID, "PC-"+ramal, segredo.Hash("a chave do "+ramal), "computador")
 	if err != nil {
 		c.t.Fatal(err)
 	}

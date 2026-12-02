@@ -62,6 +62,12 @@ func (s *servidor) entrarComoPessoa(w http.ResponseWriter, r *http.Request) {
 		erroServidor(w, err)
 		return
 	}
+	if c.Tipo == banco.TipoCelular && s.localizacao != nil && c.PessoaID != 0 && c.PessoaID != p.ID {
+		// O celular passou para outra pessoa: o que ele mandou da pessoa de antes não vale mais.
+		for _, id := range s.localizacao.Memoria().ApagarDoComputador(c.EmpresaID, c.ID) {
+			s.localizacao.AvisarMotorista(r.Context(), c.EmpresaID, id)
+		}
+	}
 	if len(outros) > 0 {
 		s.hub.ParaComputadores(outros, eventoComputadorNovo{Tipo: "computadorNovo", Computador: c.Nome})
 	}

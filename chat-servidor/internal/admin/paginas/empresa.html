@@ -1,7 +1,7 @@
 {{/* Uma empresa (a tela PainelEmpresa do quadro, com o estado de cada ramal): o código, as pessoas,
      o estado e os computadores de cada uma, e apagar. A página nunca mostra as conversas. A seção
      das pessoas é a parte que se atualiza sozinha (data-ao-vivo). */}}
-{{define "scripts"}}<script src="{{estatico "copiar.js"}}" defer></script><script src="{{estatico "atualizar.js"}}" defer></script>{{end}}
+{{define "scripts"}}<script src="{{estatico "copiar.js"}}" defer></script><script src="{{estatico "atualizar.js"}}" defer></script><script src="{{estatico "marcas.js"}}" defer></script>{{end}}
 
 {{define "conteudo"}}{{with .Pagina -}}
 <p class="aviso-parado" id="sem-atualizar" role="status" hidden></p>
@@ -25,18 +25,69 @@
     <span class="ajuda copiado" id="copiado" role="status"></span>
   </div>
 </section>
+{{with .Localizacao -}}
+<section class="cartao localizacao-cartao" aria-labelledby="localizacao-titulo">
+  <div class="localizacao-cabeca">
+    <h2 class="rotulo" id="localizacao-titulo">LOCALIZAÇÃO</h2>
+    <span class="selo{{if .Ligada}} selo-ligada{{end}}">{{if .Ligada}}LIGADA{{else}}DESLIGADA{{end}}</span>
+  </div>
+  {{- if .Ligada}}
+  <p class="ajuda ajuda-forte">No expediente, os celulares das pessoas marcadas mandam a posição a cada minuto ou dois, e os PCs marcados mostram o mapa. Fora do expediente, nenhum celular manda nada.</p>
+  <form method="post" action="{{$.Pagina.Endereco}}/localizacao">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="ligar" value="0">
+    <button type="submit" class="botao botao-secundario">Desligar a localização</button>
+  </form>
+  {{- else}}
+  <p class="ajuda ajuda-forte">Ligue para os celulares das pessoas marcadas mandarem a posição no expediente, e os PCs marcados mostrarem o mapa.</p>
+  <form method="post" action="{{$.Pagina.Endereco}}/localizacao">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="ligar" value="1">
+    <button type="submit" class="botao botao-primario">Ligar a localização</button>
+  </form>
+  {{- end}}
+  {{- with .Expediente}}
+  <form class="expediente" method="post" action="{{$.Pagina.Endereco}}/expediente" aria-labelledby="expediente-titulo">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <h3 class="subtitulo" id="expediente-titulo">Expediente</h3>
+    {{- range .Dias}}
+    <div class="dia">
+      <label class="caixa-marca"><input type="checkbox" name="dia_{{.Indice}}" value="on"{{if .Marcado}} checked{{end}}><span>{{.Nome}}</span></label>
+      <span class="horas">das <input class="campo" type="text" name="inicio_{{.Indice}}" value="{{.Inicio}}" maxlength="5" inputmode="numeric" autocomplete="off" aria-label="Início, {{.Minusculo}}"> às <input class="campo" type="text" name="fim_{{.Indice}}" value="{{.Fim}}" maxlength="5" inputmode="numeric" autocomplete="off" aria-label="Fim, {{.Minusculo}}"></span>
+      <span class="ajuda sem-expediente">Sem expediente</span>
+    </div>
+    {{- end}}
+    <p class="ajuda">Um horário que termina antes de começar vai até o dia seguinte, como "22:00 às 06:00", para o turno da noite.</p>
+    <label class="campo-fuso">Fuso
+      <select class="campo campo-largo" name="fuso">
+        {{- range .Fusos}}
+        <option value="{{.Valor}}"{{if .Escolhido}} selected{{end}}>{{.Nome}}</option>
+        {{- end}}
+      </select>
+    </label>
+    <div><button type="submit" class="botao botao-primario">Guardar o expediente</button></div>
+  </form>
+  {{- end}}
+</section>
+{{- end}}
 <section class="cartao cartao-tabela" aria-labelledby="pessoas-titulo" data-ao-vivo="pessoas">
   <div class="cabeca-tabela">
     <h2 class="rotulo" id="pessoas-titulo">PESSOAS NO CHAT</h2>
     {{template "contas" .Contas}}
   </div>
+  {{- if .Localizacao}}
+  <p class="ajuda ajuda-tabela">A página nunca mostra onde uma pessoa está: só há quanto tempo chegou a posição do celular dela.</p>
+  {{- end}}
   <table class="tabela tabela-pessoas">
     <thead>
       <tr>
         <th scope="col">NOME</th>
         <th scope="col">RAMAL</th>
         <th scope="col">ESTADO</th>
-        <th scope="col">COMPUTADORES</th>
+        {{- if .Localizacao}}
+        <th scope="col">LOCALIZAÇÃO</th>
+        {{- end}}
+        <th scope="col">APARELHOS</th>
         <th scope="col"><span class="so-leitor">Tirar</span></th>
       </tr>
     </thead>
@@ -54,16 +105,48 @@
             </div>
           </div>
         </td>
+        {{- with .Localizacao}}
+        <td class="localizacao-pessoa">
+          <form class="marca-form" method="post" action="{{.Acao}}">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="manda" value="0">
+            <label class="caixa-marca"><input type="checkbox" name="manda" value="1"{{if .Manda}} checked{{end}} data-envia-ao-mudar><span>Manda a localização</span></label>
+            <button type="submit" class="botao botao-pequeno guardar-marca">Guardar</button>
+          </form>
+          {{- if .Estado}}
+          <span class="linha-estado">{{.Estado}}</span>
+          {{- end}}
+        </td>
+        {{- end}}
         <td class="computadores">
           <div class="chips">
             {{- range .Computadores}}
-            <form class="chip" method="post" action="{{.Tirar}}" title="Última vez: {{.UltimaVez}}">
-              <input type="hidden" name="csrf" value="{{$.CSRF}}">
-              <span class="pc pc-{{.Classe}}" aria-hidden="true"></span>
-              <span>{{.Nome}}</span>
-              <span class="so-leitor">, {{.Estado}}</span>
-              <button type="submit" class="chip-tirar" aria-label="Tirar o computador {{.Nome}} do chat">{{template "icone-x"}}</button>
-            </form>
+            <div class="aparelho">
+              {{- if .Celular}}
+              <form class="chip chip-celular" method="post" action="{{.Tirar}}" title="Última vez: {{.UltimaVez}}">
+                <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                {{template "icone-celular"}}
+                <span>{{.Nome}}</span>
+                <button type="submit" class="chip-tirar" aria-label="Tirar o celular {{.Nome}} do chat">{{template "icone-x"}}</button>
+              </form>
+              {{- else}}
+              <form class="chip" method="post" action="{{.Tirar}}" title="Última vez: {{.UltimaVez}}">
+                <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                <span class="pc pc-{{.Classe}}" aria-hidden="true"></span>
+                <span>{{.Nome}}</span>
+                <span class="so-leitor">, {{.Estado}}</span>
+                <button type="submit" class="chip-tirar" aria-label="Tirar o computador {{.Nome}} do chat">{{template "icone-x"}}</button>
+              </form>
+              {{- end}}
+              {{- with .Mapa}}
+              <form class="marca-form" method="post" action="{{.Acao}}">
+                <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                <input type="hidden" name="mostra" value="0">
+                <label class="caixa-marca caixa-marca-pequena"><input type="checkbox" name="mostra" value="1"{{if .Mostra}} checked{{end}} data-envia-ao-mudar><span>Mostra o mapa</span></label>
+                <button type="submit" class="botao botao-pequeno guardar-marca">Guardar</button>
+              </form>
+              {{- end}}
+            </div>
             {{- end}}
           </div>
         </td>
@@ -75,7 +158,7 @@
         </td>
       </tr>
       {{- else}}
-      <tr><td colspan="5" class="vazio">Ninguém entrou no chat ainda. Cada pessoa aparece aqui quando o app entra com a conta dela.</td></tr>
+      <tr><td colspan="{{.Colunas}}" class="vazio">Ninguém entrou no chat ainda. Cada pessoa aparece aqui quando o app entra com a conta dela.</td></tr>
       {{- end}}
     </tbody>
   </table>
@@ -86,7 +169,7 @@
     <span><strong>No chat:</strong> o app acabou de abrir e está registrando o ramal, ou é um app antigo, que ainda não diz como está o ramal.</span>
   </div>
 </section>
-<p class="nota"><span data-so-com-script hidden>Esta página se atualiza sozinha a cada 30 segundos. </span>Um PC que perde a rede pode levar até 2 minutos para aparecer offline. O celular e os aparelhos de mesa não aparecem aqui.</p>
+<p class="nota"><span data-so-com-script hidden>Esta página se atualiza sozinha a cada 30 segundos. </span>Um PC que perde a rede pode levar até 2 minutos para aparecer offline. O estado do ramal vem só dos PCs: o celular e os aparelhos de mesa não entram nele.</p>
 <section class="cartao perigo-cartao" aria-labelledby="apagar-titulo">
   <div class="perigo-texto">
     <h2 class="perigo-titulo" id="apagar-titulo">Apagar a empresa</h2>
