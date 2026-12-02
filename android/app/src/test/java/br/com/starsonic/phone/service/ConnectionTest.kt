@@ -100,6 +100,18 @@ class ConnectionTest {
     }
 
     @Test
+    fun `a saved account with a name is the account the login put in the engine`() {
+        // O motor não sabe o nome (setAccount não o leva): a conta gravada, com nome, é a mesma para o SIP.
+        val named = account.copy(nome = "Bruno Lima")
+        val id = login(account)
+        engine.registration(200, true, id)
+        connection.claim(service)
+        assertEquals(Adoption.KEPT, connection.adopt(service, named))
+        assertEquals("nenhum setAccount a mais", 1, engine.accounts.size)
+        assertEquals(connected, connection.status.value)
+    }
+
+    @Test
     fun `the service registers the saved account when the engine does not have it`() {
         connection.claim(service)
         assertEquals(Adoption.REGISTERED, connection.adopt(service, account))

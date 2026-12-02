@@ -93,7 +93,8 @@ import kotlinx.coroutines.launch
  * A tela Entrar (spec 3.4 e 4.1, os quadros Entrar e EntrarEscuro do canvas), também a do Editar conta: o cabeçalho
  * escuro da marca com o logo, "Ramal no celular" e "Entre com o seu ramal"; os campos de sempre no visual do Windows (o
  * servidor, o protocolo, o ramal, a senha, com o olho para mostrar, e o nome da conta); o aviso ou "Conectando…"; o
- * botão Entrar; e, no fim da tela, o telefone de suporte, que abre o discador do celular. Com o teclado do celular aberto, a tela rola.
+ * botão Entrar; e, no fim da tela, o telefone de suporte, que abre o discador do celular. Com o teclado do celular
+ * aberto, a tela rola.
  */
 @Composable
 fun LoginScreen(model: LoginViewModel) {

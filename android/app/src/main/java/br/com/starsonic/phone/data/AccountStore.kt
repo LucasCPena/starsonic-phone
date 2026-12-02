@@ -21,6 +21,15 @@ data class Account(
     override fun toString(): String = "Account(address=$address, transport=$transport, ramal=$ramal)"
 }
 
+/**
+ * Se [a] e [b] são a mesma conta para o SIP: endereço, transporte, ramal e senha. O nome não conta, porque o motor não
+ * o recebe: a conta que a tela Entrar põe no motor não tem nome, e a gravada tem. Para saber se a conta mudou (e
+ * precisa ser gravada), compare as contas com `==`.
+ */
+fun mesmaContaSip(a: Account?, b: Account?): Boolean =
+    a === b || (a != null && b != null && a.address == b.address && a.transport == b.transport &&
+        a.ramal == b.ramal && a.senha == b.senha)
+
 /** Onde a conta fica gravada. Uma conta por celular. */
 interface AccountStore {
     /** A conta gravada, ou null (sem conta, ou a senha não pôde ser decifrada). */
