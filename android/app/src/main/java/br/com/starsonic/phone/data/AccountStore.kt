@@ -35,7 +35,8 @@ internal const val NOME_MAX = 80
 
 /**
  * Se o [nome] (já sem as pontas) serve de nome da conta: até [NOME_MAX] pontos de código e sem caracteres de controle.
- * Vazio passa (conta sem nome); quem exige o nome confere isso antes. A tela Entrar e a ligação ao chat usam esta regra.
+ * Vazio passa (conta sem nome); quem exige o nome confere isso antes. A tela Entrar e a ligação ao chat usam esta
+ * regra.
  */
 internal fun nomeDaContaValido(nome: String): Boolean =
     nome.codePointCount(0, nome.length) <= NOME_MAX && nome.none { Character.isISOControl(it) }
