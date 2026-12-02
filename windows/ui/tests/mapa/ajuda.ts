@@ -96,7 +96,13 @@ function ponteFalsa(chave: string, empresa: string): Bridge {
 }
 
 /** Liga o PC (com a pessoa da conta em uso) e espera o chat pronto com os eventos no ar. */
-export async function abrirPc(o: { chave: string; empresa: string; ramal: string; nome: string }): Promise<PcDeTeste> {
+export async function abrirPc(o: {
+  chave: string;
+  empresa: string;
+  ramal: string;
+  nome: string;
+  perguntaMs?: number;
+}): Promise<PcDeTeste> {
   vigiar();
   const pedidos: PedidoVisto[] = [];
   const ver = (p: PedidoVisto) => {
@@ -104,7 +110,7 @@ export async function abrirPc(o: { chave: string; empresa: string; ramal: string
   };
   vigias.add(ver);
   const chat = new ChatCliente({ bridge: ponteFalsa(o.chave, o.empresa), base: baseDoChat() });
-  const mapa = new MapaCliente({ chat, base: baseDoChat() });
+  const mapa = new MapaCliente({ chat, base: baseDoChat(), perguntaMs: o.perguntaMs });
   chat.atualizar({
     chat: { ligado: true, empresa: o.empresa, computador: `PC-${o.ramal}`, contaConectada: true },
     conta: { id: o.ramal, ramal: o.ramal, nome: o.nome, estado: 'conectado' },

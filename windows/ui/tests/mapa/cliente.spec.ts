@@ -7,11 +7,11 @@ import { abrirPc, cenario, esperarAVista, falharAsImagens, imagensNormais, OPERA
 
 const EMPRESA = 'ACME Comércio Ltda';
 const BRUNO = { ramal: '3001', nome: 'Bruno Lima' };
-const CARLOS = { ramal: '3002', nome: 'Carlos Prado' };
+const DIEGO = { ramal: '3002', nome: 'Diego Rocha' };
 
 const abertos: PcDeTeste[] = [];
-async function abrir(c: { chave: string; empresa: string }): Promise<PcDeTeste> {
-  const pc = await abrirPc({ chave: c.chave, empresa: c.empresa, ...OPERADORA });
+async function abrir(c: { chave: string; empresa: string }, perguntaMs?: number): Promise<PcDeTeste> {
+  const pc = await abrirPc({ chave: c.chave, empresa: c.empresa, perguntaMs, ...OPERADORA });
   abertos.push(pc);
   return pc;
 }
@@ -44,7 +44,7 @@ test('a aba só no PC marcado', async () => {
 });
 
 test('a lista vem na conexão', async () => {
-  const c = await cenario(`${EMPRESA} lista`, [BRUNO, CARLOS]);
+  const c = await cenario(`${EMPRESA} lista`, [BRUNO, DIEGO]);
   expect((await c.motoristas[0].celular.enviarPosicao(-23.55, -46.63, 12, 3000)).status).toBe(204);
   expect((await c.motoristas[1].celular.semLocalizacao()).status).toBe(204);
   const doServidor = (await c.operador.api.pedir('GET', '/api/v1/localizacao/motoristas')).json;
@@ -56,8 +56,8 @@ test('a lista vem na conexão', async () => {
   const bruno = v.motoristas.find((m) => m.pessoa.nome === BRUNO.nome)!;
   expect(bruno.posicao).toMatchObject({ lat: -23.55, lon: -46.63, precisao: 12 });
   expect(typeof bruno.posicao!.em).toBe('number');
-  const carlos = v.motoristas.find((m) => m.pessoa.nome === CARLOS.nome);
-  expect(carlos).toMatchObject({ posicao: null, semLocalizacao: true });
+  const diego = v.motoristas.find((m) => m.pessoa.nome === DIEGO.nome);
+  expect(diego).toMatchObject({ posicao: null, semLocalizacao: true });
   expect(v.dentro).toBe(true);
   expect(v.muda).toBe(doServidor.muda);
   expect(v.expediente).toEqual(doServidor.expediente);
@@ -67,12 +67,12 @@ test('a lista vem na conexão', async () => {
 });
 
 test('o evento motorista troca um só', async () => {
-  const c = await cenario(`${EMPRESA} evento`, [BRUNO, CARLOS]);
+  const c = await cenario(`${EMPRESA} evento`, [BRUNO, DIEGO]);
   await c.motoristas[0].celular.enviarPosicao(-23.55, -46.63);
   await c.motoristas[1].celular.enviarPosicao(-22.9, -43.17);
   const pc = await abrir({ chave: c.operador.chave, empresa: c.empresa });
   const antes = await esperarAVista(pc, (x) => x.motoristas.length === 2 && x.motoristas.every((m) => m.posicao));
-  const carlosAntes = antes.motoristas.find((m) => m.pessoa.nome === CARLOS.nome)!;
+  const diegoAntes = antes.motoristas.find((m) => m.pessoa.nome === DIEGO.nome)!;
   const ordem = antes.motoristas.map((m) => m.pessoa.id);
 
   expect((await c.motoristas[0].celular.enviarPosicao(-23.56, -46.64, 8)).status).toBe(204);
@@ -81,18 +81,18 @@ test('o evento motorista troca um só', async () => {
   const bruno = depois.motoristas.find((m) => m.pessoa.nome === BRUNO.nome)!;
   expect(bruno.posicao).toMatchObject({ lon: -46.64, precisao: 8 });
   // O outro motorista é o mesmo objeto de antes: o evento não o refez.
-  expect(depois.motoristas.find((m) => m.pessoa.nome === CARLOS.nome)).toBe(carlosAntes);
+  expect(depois.motoristas.find((m) => m.pessoa.nome === DIEGO.nome)).toBe(diegoAntes);
 });
 
 test('o motoristaSaiu tira da lista', async () => {
-  const c = await cenario(`${EMPRESA} saiu`, [BRUNO, CARLOS]);
+  const c = await cenario(`${EMPRESA} saiu`, [BRUNO, DIEGO]);
   const pc = await abrir({ chave: c.operador.chave, empresa: c.empresa });
   await esperarAVista(pc, (x) => x.motoristas.length === 2);
 
   // Tirar a marca da pessoa na administração: o servidor manda o motoristaSaiu.
   await marcarManda(c.empresaId, c.motoristas[0].pessoa.id, false);
   const v = await esperarAVista(pc, (x) => x.motoristas.length === 1);
-  expect(v.motoristas.map((m) => m.pessoa.nome)).toEqual([CARLOS.nome]);
+  expect(v.motoristas.map((m) => m.pessoa.nome)).toEqual([DIEGO.nome]);
   expect(v.aba).toBe(true);
 });
 
@@ -116,7 +116,7 @@ test('o evento localizacao relê', async () => {
 });
 
 test('pausar e retomar', async () => {
-  const c = await cenario(`${EMPRESA} pausa`, [BRUNO, CARLOS]);
+  const c = await cenario(`${EMPRESA} pausa`, [BRUNO, DIEGO]);
   await c.motoristas[0].celular.enviarPosicao(-23.55, -46.63);
   const pc = await abrir({ chave: c.operador.chave, empresa: c.empresa });
   await esperarAVista(pc, (x) => x.motoristas.some((m) => m.posicao !== null));
@@ -198,4 +198,39 @@ test('o parar esquece tudo', async () => {
   const v = await esperarAVista(pc, (x) => !x.aba);
   expect(v).toMatchObject({ motoristas: [], dentro: false, muda: null, expediente: null, credito: '' });
   expect(v.pendentes.size).toBe(0);
+});
+
+test('a pergunta se repete com a aba à vista', async () => {
+  const c = await cenario(`${EMPRESA} pergunta`, [BRUNO]);
+  const pc = await abrir({ chave: c.operador.chave, empresa: c.empresa }, 300);
+  await esperarAVista(pc, (x) => x.aba && x.motoristas.length === 1);
+  // Sem nenhum evento, a leitura da localização sai de novo a cada intervalo, com a aba à vista.
+  const antes = pc.leiturasDaAba();
+  await expect.poll(() => pc.leiturasDaAba(), { timeout: 10_000 }).toBeGreaterThanOrEqual(antes + 3);
+  expect(pc.mapa.vista()).toMatchObject({ aba: true });
+  expect(pc.mapa.vista().motoristas).toHaveLength(1);
+});
+
+test('a conexão nova mostra o estado do servidor', async () => {
+  const c = await cenario(`${EMPRESA} reconexao`, [BRUNO, DIEGO]);
+  await c.motoristas[0].celular.enviarPosicao(-23.55, -46.63);
+  await c.motoristas[1].celular.enviarPosicao(-22.9, -43.17);
+  const pc = await abrir({ chave: c.operador.chave, empresa: c.empresa });
+  await esperarAVista(pc, (x) => x.motoristas.length === 2 && x.motoristas.every((m) => m.posicao));
+
+  // Um canal novo com a mesma chave derruba o do PC (4000). Com o canal do PC caído, o servidor muda sem que o PC
+  // saiba: a posição do Bruno anda e o Diego deixa de mandar a localização.
+  const canal = await c.operador.api.abrirCanal();
+  try {
+    expect((await c.motoristas[0].celular.enviarPosicao(-23.7, -46.7, 5)).status).toBe(204);
+    await marcarManda(c.empresaId, c.motoristas[1].pessoa.id, false);
+    // A volta dos eventos relê a lista: a vista fica igual à do servidor, sem o pino velho.
+    const doServidor = (await c.operador.api.pedir('GET', '/api/v1/localizacao/motoristas')).json.motoristas;
+    expect(doServidor).toHaveLength(1);
+    const v = await esperarAVista(pc, (x) => x.motoristas.length === 1 && x.motoristas[0].posicao?.lat === -23.7);
+    expect(v.motoristas).toEqual(doServidor);
+    expect(v.aba).toBe(true);
+  } finally {
+    canal.close();
+  }
 });

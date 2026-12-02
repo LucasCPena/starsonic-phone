@@ -1,9 +1,11 @@
 // O cliente do mapa dos motoristas (docs/chat-protocolo.md, seção 13). Ele mora ao lado do ChatCliente e do
 // ReunioesCliente e usa a sessão do chat (pedir e assinarSessao): a pessoa da vez, os eventos e as paradas.
 // - A aba é do PC, e não da conta em uso: ela aparece quando o GET /localizacao diz `ligada` e `mostraMapa`, e some
-//   com o 403 `semMapa` (o PC sem a marca "Mostra o mapa"). Escondida, ela começa escondida e a pergunta se repete a
-//   cada 5 minutos e a cada conexão dos eventos. Uma leitura que falha por outra razão (sem rede, um 5xx) deixa tudo
-//   como estava e tenta de novo em 30 s (60 s, 2 min e, daí em diante, 5 min).
+//   com o 403 `semMapa` (o PC sem a marca "Mostra o mapa"). A pergunta se repete a cada 5 minutos, com a aba à vista
+//   ou escondida (a rede de segurança de um evento `localizacao` perdido), e a cada conexão dos eventos. Quando a
+//   resposta muda a aba, a lista acompanha: lê os motoristas quando a aba aparece e os esquece quando ela some. Uma
+//   leitura que falha por outra razão (sem rede, um 5xx) deixa tudo como estava e tenta de novo em 30 s (60 s, 2 min e,
+//   daí em diante, 5 min).
 // - A cada conexão dos eventos (a primeira e as voltas) o cliente relê a localização e a lista dos motoristas: o que
 //   houve enquanto o canal caiu vira o estado do servidor, sem pino velho. Os eventos que chegam durante uma leitura
 //   da lista são aplicados por cima dela quando ela termina.
@@ -51,8 +53,12 @@ export class MapaCliente {
   private durante: EventoDoMapa[] | null = null;
   private relogio: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(o: { chat: ChatCliente; base: string }) {
+  /** O intervalo da pergunta repetida (5 minutos; só os testes o mudam). */
+  private readonly perguntaMs: number;
+
+  constructor(o: { chat: ChatCliente; base: string; perguntaMs?: number }) {
     this.chat = o.chat;
+    this.perguntaMs = o.perguntaMs ?? PERGUNTA_DE_NOVO_MS;
     this.v = this.montar();
     o.chat.assinarSessao({
       evento: (e) => this.evento(e),
@@ -175,22 +181,21 @@ export class MapaCliente {
     } catch (e) {
       if (!vale() || ehParado(e)) return;
       if (ehSemMapa(e)) escondida = true;
+      // A releitura que falha (também depois de uma conexão nova) deixa a última lista e tenta de novo em pouco
+      // tempo; a idade vem do `posicao.em`, e o pino velho mostra a idade e fica cinza aos 10 minutos.
       else falhou = true;
     }
     this.durante = null;
     if (escondida) this.esconder();
     this.falhas = falhou ? this.falhas + 1 : 0;
-    this.armar(escondida, falhou);
+    this.armar(falhou);
   }
 
-  /** A próxima leitura: a pergunta de 5 minutos da aba escondida, ou a nova tentativa depois de uma falha. */
-  private armar(escondida: boolean, falhou: boolean): void {
+  /** A próxima leitura: a pergunta de 5 minutos (aba à vista ou escondida), ou a nova tentativa depois de uma falha. */
+  private armar(falhou: boolean): void {
     clearTimeout(this.relogio);
-    this.relogio = undefined;
-    let ms: number | null = null;
-    if (falhou) ms = ESPERAS_DA_FALHA_MS[this.falhas - 1] ?? PERGUNTA_DE_NOVO_MS;
-    else if (escondida) ms = PERGUNTA_DE_NOVO_MS;
-    if (ms !== null) this.relogio = setTimeout(() => void this.ler(), ms);
+    const ms = falhou ? (ESPERAS_DA_FALHA_MS[this.falhas - 1] ?? PERGUNTA_DE_NOVO_MS) : this.perguntaMs;
+    this.relogio = setTimeout(() => void this.ler(), ms);
   }
 
   private evento(e: EventoDaSessao): void {
