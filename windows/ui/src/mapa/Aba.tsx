@@ -2,8 +2,7 @@
 // título com o "Ver todos", a área do mapa de 262 px e a lista embaixo. Na grande (720 px ou mais): a lista à esquerda,
 // com 380 px, e a área do mapa à direita, com o "Ver todos" no canto de cima e a linha do foco com o fundo ciano.
 // Fora do expediente, o cartão "Fora do expediente" com a volta da localização fica por cima da área do mapa, e a lista
-// só tem o Pausar e o Retomar. A área do mapa é da Task 4 (`<Mapa vista grande foco agora />` entra onde está o
-// comentário); aqui ela é só o fundo, o "Ver todos" e o cartão.
+// só tem o Pausar e o Retomar. A área do mapa é o `Mapa` (Mapa.tsx); o "Ver todos" e o cartão ficam por cima.
 // - O foco é do `Foco` (tipos.ts): um clique num nome ou no "Ver todos" dá uma `vez` nova.
 // - Um relógio só, a cada 15 s: o `agora` das idades da lista (e, depois, do mapa).
 // - O Pausar e o Retomar dizem a falha num toast (o `avisar` do app). A posição não vai a lugar nenhum além da vista.
@@ -13,6 +12,7 @@ import type { Send } from '../types';
 import type { MapaCliente } from './cliente';
 import { linhaDoExpediente, voltaDaLocalizacao } from './estado';
 import { Lista } from './Lista';
+import { Mapa } from './Mapa';
 import {
   FORA_DO_EXPEDIENTE,
   MAPA,
@@ -32,7 +32,7 @@ const FUSO_DO_PC = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 interface Props {
   vista: VistaMapa;
-  cliente: Pick<MapaCliente, 'pausar' | 'retomar'>;
+  cliente: Pick<MapaCliente, 'pausar' | 'retomar' | 'imagem'>;
   send: Send;
   /** O toast do app. */
   avisar(texto: string): void;
@@ -55,6 +55,8 @@ export function Aba({ vista, cliente, send, avisar }: Props) {
     if (!ok) avisar(retomando ? RETOMAR_FALHOU : PAUSAR_FALHOU);
   };
 
+  // A `imagem` usa o `this` do cliente.
+  const imagem = useCallback<MapaCliente['imagem']>((z, x, y, sinal) => cliente.imagem(z, x, y, sinal), [cliente]);
   const fuso = vista.expediente?.fuso ?? FUSO_DO_PC();
   const lista = (
     <Lista
@@ -78,7 +80,7 @@ export function Aba({ vista, cliente, send, avisar }: Props) {
   const volta = vista.dentro ? null : voltaDaLocalizacao(vista.muda, fuso, agora);
   const area = (
     <>
-      {/* A Task 4 põe aqui: <Mapa vista={vista} grande={grande} foco={foco} agora={agora} /> */}
+      <Mapa vista={vista} grande={grande} foco={foco} agora={agora} imagem={imagem} />
       {!vista.dentro && (
         <div class="mapa-cartao">
           <div class="mapa-cartao-titulo">{FORA_DO_EXPEDIENTE}</div>

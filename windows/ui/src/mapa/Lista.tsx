@@ -44,7 +44,8 @@ export function Lista({ motoristas, dentro, fuso, agora, pendentes, grande, foco
           // O Pausar é escrito na janela grande e fora do expediente; na normal, dentro dele, é redondo.
           const escrito = grande || !dentro;
           const nomeEramal = `${nome} · ${ramal}`;
-          const selecionada = grande && foco.id === id;
+          // Só a linha de quem está no mapa: o foco em quem saiu dele (pausa, fora do expediente) não pinta nada.
+          const selecionada = grande && estado.noMapa && foco.id === id;
           const texto = (
             <>
               <span class={estado.cinza ? 'mapa-nome-texto mapa-cinza' : 'mapa-nome-texto'}>{nomeEramal}</span>
