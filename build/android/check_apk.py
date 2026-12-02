@@ -52,8 +52,8 @@ MIN_SDK = "28"
 TARGET_SDK = "36"
 # As permissões que o APK pede (uses-permission), todas: as do manifesto do app
 # (android/app/src/main/AndroidManifest.xml) e a que o androidx.core acrescenta (a dos receptores registrados no código,
-# que só o próprio app tem). A 0.2 só acrescenta a dos contatos (READ_CONTACTS, spec da 0.2, 11.2); uma permissão nova
-# de uma biblioteca também aparece aqui.
+# que só o próprio app tem). A 0.2 acrescenta a dos contatos (READ_CONTACTS, spec da 0.2, 11.2) e a 0.2.1, as da
+# localização do motorista; uma permissão nova de uma biblioteca também aparece aqui.
 PERMISSIONS = frozenset((
     "android.permission.INTERNET",
     "android.permission.ACCESS_NETWORK_STATE",
@@ -64,6 +64,7 @@ PERMISSIONS = frozenset((
     "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
     "android.permission.FOREGROUND_SERVICE_PHONE_CALL",
     "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+    "android.permission.FOREGROUND_SERVICE_LOCATION",   # o serviço localiza no expediente (a localização do motorista)
     "android.permission.MANAGE_OWN_CALLS",
     "android.permission.USE_FULL_SCREEN_INTENT",
     "android.permission.RECEIVE_BOOT_COMPLETED",
@@ -72,6 +73,9 @@ PERMISSIONS = frozenset((
     "android.permission.VIBRATE",
     "android.permission.REQUEST_INSTALL_PACKAGES",   # o atualizador (spec 7.6.5)
     "android.permission.READ_CONTACTS",              # a aba Contatos e o nome nas ligações (0.2)
+    "android.permission.ACCESS_COARSE_LOCATION",     # a localização do motorista no expediente (0.2.1)
+    "android.permission.ACCESS_FINE_LOCATION",       # a localização do motorista: a precisa
+    "android.permission.ACCESS_BACKGROUND_LOCATION",   # a localização do motorista com o app fechado
     "br.com.starsonic.phone.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",   # do androidx.core
 ))
 _PERMISSION_RE = re.compile(r"^uses-permission(?:-sdk-\d+)?: name='([^']*)'")
