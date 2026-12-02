@@ -4,11 +4,13 @@ import br.com.starsonic.phone.chat.Resposta.Ok
 import br.com.starsonic.phone.chat.Resposta.Recusa
 import br.com.starsonic.phone.chat.Resposta.SemRede
 import br.com.starsonic.phone.data.Account
+import br.com.starsonic.phone.data.AccountStore
 import br.com.starsonic.phone.data.FakePreferences
 import br.com.starsonic.phone.data.FakeSeal
 import br.com.starsonic.phone.data.PreferencesAccountStore
 import br.com.starsonic.phone.engine.Transport
 import br.com.starsonic.phone.login.LoginViewModel
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -25,6 +27,7 @@ class ChatLinkerTest {
         var aoEntrar: Resposta<Unit> = Ok(Unit)
         var codigoRecebido: String? = null
         var aparelhoRecebido: String? = null
+        var aoLigarFaz: () -> Unit = {}
 
         @Volatile var entrarEsperaPor: CountDownLatch? = null
         val entrarComecou = CountDownLatch(1)
@@ -33,6 +36,7 @@ class ChatLinkerTest {
             chamadas += "ligar"
             codigoRecebido = codigo
             aparelhoRecebido = aparelho
+            aoLigarFaz()
             return aoLigar
         }
 
@@ -53,7 +57,15 @@ class ChatLinkerTest {
     private val store = PreferencesChatStore(chatPrefs, FakeSeal())
     private val contaPrefs = FakePreferences()
     private val contas = PreferencesAccountStore(contaPrefs, FakeSeal())
-    private val linker = ChatLinker(api, store, contas) { "Pixel de teste" }
+    private val contasQueFalham = object : AccountStore by contas {
+        var falha = false
+
+        override fun save(account: Account) {
+            if (falha) throw IOException("disco de teste")
+            contas.save(account)
+        }
+    }
+    private val linker = ChatLinker(api, store, contasQueFalham) { "Pixel de teste" }
     private val semNome = Account("sip.exemplo.com.br", Transport.UDP, "2001", "senha-de-teste")
     private val comNome = semNome.copy(nome = "Bruno Lima")
 
@@ -262,5 +274,56 @@ class ChatLinkerTest {
         assertEquals("Celular", nomeDoAparelho("\u0001", "\n", ""))
         val longo = nomeDoAparelho("😀".repeat(70), "x", "y")
         assertEquals(64, longo.codePointCount(0, longo.length))
+    }
+
+    @Test
+    fun testContaTrocadaNoMeioLigaSemEntrar() {
+        contas.save(comNome)
+        val nova = comNome.copy(ramal = "2003")
+        api.aoLigarFaz = { contas.save(nova) }
+        assertEquals(ResultadoDaLigacao.Ligado("ACME Comércio Ltda"), linker.ligar("X", null))
+        assertEquals(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", null), store.load())
+        assertEquals(listOf("ligar"), api.chamadas)
+        assertEquals(nova, contas.load())
+        assertEquals(Entrada.Entrou, linker.entrarSePreciso())
+        assertEquals(listOf("ligar", "entrar:2003:Bruno Lima"), api.chamadas)
+    }
+
+    @Test
+    fun testContaQueSaiuNoMeioLigaSemEntrar() {
+        contas.save(comNome)
+        api.aoLigarFaz = { contas.clear() }
+        assertEquals(ResultadoDaLigacao.Ligado("ACME Comércio Ltda"), linker.ligar("X", null))
+        assertEquals(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", null), store.load())
+        assertEquals(listOf("ligar"), api.chamadas)
+        assertEquals(Entrada.SemLigacao, linker.entrarSePreciso())
+    }
+
+    @Test
+    fun testNomeEditadoNoMeioEntraComOReleido() {
+        contas.save(comNome)
+        api.aoLigarFaz = { contas.save(comNome.copy(nome = "Bruno L. Lima")) }
+        assertTrue(linker.ligar("X", null) is ResultadoDaLigacao.Ligado)
+        assertEquals(listOf("ligar", "entrar:2001:Bruno L. Lima"), api.chamadas)
+        assertEquals("2001\nBruno L. Lima", store.load()?.entrouComo)
+    }
+
+    @Test
+    fun testFalhaAoGravarONomeNaoChamaNada() {
+        contas.save(semNome)
+        contasQueFalham.falha = true
+        assertEquals(ResultadoDaLigacao.Erro(ChatLinker.NAO_LIGOU), linker.ligar("X", "Bruno Lima"))
+        assertTrue(api.chamadas.isEmpty())
+        assertNull(store.load())
+    }
+
+    @Test
+    fun testFalhaAoGravarALigacaoNaoDeixaNada() {
+        contas.save(comNome)
+        chatPrefs.diskFails = true
+        assertEquals(ResultadoDaLigacao.Erro(ChatLinker.NAO_LIGOU), linker.ligar("X", null))
+        assertNull(store.load())
+        assertTrue(chatPrefs.values.isEmpty())
+        assertEquals(listOf("ligar"), api.chamadas)
     }
 }

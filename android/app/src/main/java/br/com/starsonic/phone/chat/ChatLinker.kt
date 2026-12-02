@@ -74,13 +74,18 @@ class ChatLinker(
      * precisa do [nomeQueFaltava], que vai para a conta gravada.
      */
     fun ligar(codigo: String, nomeQueFaltava: String?): ResultadoDaLigacao = synchronized(lock) {
-        val conta = accounts.load() ?: return@synchronized ResultadoDaLigacao.Erro(NAO_LIGOU)
-        var comNome = conta
+        var conta = accounts.load() ?: return@synchronized ResultadoDaLigacao.Erro(NAO_LIGOU)
         if (conta.nome.trim().isEmpty()) {
             val nome = nomeQueFaltava.orEmpty().trim()
             if (nome.isEmpty()) return@synchronized ResultadoDaLigacao.Erro(FALTA_O_NOME)
             if (!nomeDaContaValido(nome)) return@synchronized ResultadoDaLigacao.Erro(LoginViewModel.NOME_LONGO)
-            comNome = conta.copy(nome = nome)
+            // O nome vai para a conta antes de ligar: nada acontece entre ler a conta e gravá-la.
+            conta = conta.copy(nome = nome)
+            try {
+                accounts.save(conta)
+            } catch (e: Exception) {
+                return@synchronized ResultadoDaLigacao.Erro(NAO_LIGOU)
+            }
         }
         val ligacao = when (val resposta = api.ligar(codigo.trim(), aparelho())) {
             is Ok -> resposta.valor
@@ -93,21 +98,23 @@ class ChatLinker(
             )
             Resposta.SemRede -> return@synchronized ResultadoDaLigacao.Erro(SEM_REDE)
         }
+        val ligado = ChatLink(ligacao.chave, ligacao.empresa, null)
         try {
-            store.save(ChatLink(ligacao.chave, ligacao.empresa, null))
-            // A conta pode ter mudado enquanto o servidor respondia: só grava o nome na que foi ligada.
-            if (comNome != conta && !mesmaContaSip(accounts.load(), conta)) error("a conta mudou")
-            if (comNome != conta) accounts.save(comNome)
+            store.save(ligado)
         } catch (e: Exception) {
             store.clear()
             return@synchronized ResultadoDaLigacao.Erro(NAO_LIGOU)
         }
-        // Uma falha ao entrar não desfaz a ligação: o entrarSePreciso tenta de novo. Só a chave recusada a desfaz.
-        if (entrar(ChatLink(ligacao.chave, ligacao.empresa, null), comNome) == Entrada.Tirado) {
-            ResultadoDaLigacao.Erro(NAO_LIGOU)
-        } else {
-            ResultadoDaLigacao.Ligado(ligacao.empresa)
+        // A conta pode ter mudado (ou saído) enquanto o servidor respondia: o aparelho continua ligado, e quem
+        // entra no chat é a conta de agora. Se é outra conta do SIP, o entrarSePreciso da próxima consulta entra.
+        val agora = accounts.load()
+        if (agora != null && mesmaContaSip(agora, conta) &&
+            // Uma falha ao entrar não desfaz a ligação: o entrarSePreciso tenta de novo. Só a chave recusada a desfaz.
+            entrar(ligado, agora) == Entrada.Tirado
+        ) {
+            return@synchronized ResultadoDaLigacao.Erro(NAO_LIGOU)
         }
+        ResultadoDaLigacao.Ligado(ligacao.empresa)
     }
 
     /** Entra no chat como a conta de agora, se o aparelho ainda não entrou como ela. */
