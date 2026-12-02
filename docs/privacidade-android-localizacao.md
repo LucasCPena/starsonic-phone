@@ -14,8 +14,8 @@ A 0.2.1 é a primeira versão do app que pede a **localização do celular**. O 
 
 ## Quando o app usa a localização
 
-- **Só no expediente da empresa** (os dias, o início, o fim e o fuso), e quem decide se é expediente agora é o servidor, pelo relógio dele. O app pergunta ao servidor ao abrir, ao ligar ao chat, a cada hora e na hora em que o expediente muda.
-- **Só com tudo junto:** o celular ligado ao chat, a localização ligada pela empresa, a pessoa marcada com "Manda a localização" e sem pausa do gerente. Faltando qualquer uma, o app não liga o GPS para a localização.
+- **Só no expediente da empresa** (os dias, o início, o fim e o fuso), e quem decide se é expediente agora é o servidor, pelo relógio dele. O app pergunta ao servidor ao abrir, ao ligar ao chat, quando a internet volta, a cada hora e na hora em que o expediente muda.
+- **Só com tudo junto:** o celular ligado ao chat, a conta do celular entrada no chat, a localização ligada pela empresa, a pessoa marcada com "Manda a localização" e sem pausa do gerente. Faltando qualquer uma, o app não liga o GPS para a localização. Depois de trocar de conta, as marcas da pessoa de antes não valem para a nova: até o app entrar no chat como ela, o GPS fica desligado.
 - **Fora do expediente, e na pausa, o app não liga o GPS e não manda nada.**
 - **O motorista sabe quando é usada:** a notificação fixa do ramal diz "Localização ligada no expediente" enquanto o celular manda a posição, e o item Chat da empresa, em Configurações, mostra o expediente ("Localização no expediente: de segunda a sexta, das 8:00 às 18:00.") ou "Localização pausada pela empresa.".
 - **O ritmo:** o app tira a posição a cada minuto. Ele a manda quando o celular andou 50 metros ou mais desde a última que mandou, ou quando a última que mandou já tem 2 minutos. O celular parado manda uma a cada 2 minutos.
@@ -23,8 +23,8 @@ A 0.2.1 é a primeira versão do app que pede a **localização do celular**. O 
 ## O que vai ao servidor
 
 - **A posição:** a latitude (`lat`), a longitude (`lon`), a precisão em metros (`precisao`) e a idade da posição em milissegundos (`idadeMs`). A idade é contada no instante em que a posição é mandada. **Nada mais:** nem o endereço, nem a velocidade, nem a direção, nem o caminho.
-- **Sem fila.** Se a internet cai, o app não guarda um caminho para mandar depois: guarda só a posição mais nova que não foi, e a manda com a idade verdadeira dela. Uma posição com mais de 10 minutos não é mandada.
-- **O aviso de localização desligada:** quando falta a permissão da localização precisa, a do tempo todo ou a localização do próprio celular está desligada, o app manda o aviso `semLocalizacao`, no lugar da posição. É só isso: o aviso não leva lugar nenhum, e o gerente vê "localização desligada no celular". Ele vai só no expediente, só de quem tem a marca e sem pausa, e no máximo a cada 2 minutos. Quando o GPS não consegue uma posição, o app não manda nada.
+- **Sem fila.** Se a internet cai, o app não guarda um caminho para mandar depois: guarda só a posição mais nova que não foi, e a manda com a idade verdadeira dela. Uma posição com mais de 10 minutos não é mandada, nem uma que o Android já tinha de antes de o app começar a mandar (de antes do expediente ou da pausa).
+- **O aviso de localização desligada:** quando falta a permissão da localização precisa, a do tempo todo ou a localização do próprio celular está desligada, o app manda o aviso `semLocalizacao`, no lugar da posição. É só isso: o aviso não leva lugar nenhum, e o gerente vê "localização desligada no celular". Ele vai só no expediente, só de quem tem a marca e sem pausa, e no máximo a cada 2 minutos. Quando o celular não acha a posição (no Android 9 a 11, nem pelo GPS nem, depois dele, pela rede), o app não manda nada.
 - **Ao ligar o celular ao chat** (o item Chat da empresa, que o técnico faz uma vez), o app manda:
   - o código da empresa, uma vez só: ele não fica guardado no celular, e depois de ligar só a chave do aparelho fica, cifrada pelo Keystore do Android;
   - o nome do aparelho (o que o Android dá a ele ou, sem isso, o fabricante e o modelo);
@@ -38,7 +38,7 @@ O que o servidor faz com a posição está em `docs/privacidade-localizacao.md`.
 - **Quem vê:** só os PCs que a empresa marcou com "Mostra o mapa". O celular nunca vê a posição de ninguém, e a página de administração só diz há quanto tempo chegou a última posição.
 - **Quanto tempo fica:** só a última posição de cada pessoa, só na memória do servidor, apagada no fim do expediente, na pausa, quando a pessoa ou o celular sai do chat, quando o celular passa para outra conta e quando o servidor reinicia.
 - **No celular, a posição não fica:** ela só passa pela memória do app até ser mandada. O app não a grava em arquivo.
-- **No diagnóstico** ("Enviar diagnóstico"), o app escreve só se a localização está ligada, por que ela parou (fora do expediente, pausada, sem permissão, celular tirado do chat...) e a hora de cada posição mandada. Nunca a posição, o endereço, a chave, o código da empresa nem o texto de resposta do servidor.
+- **No diagnóstico** ("Enviar diagnóstico"), o app escreve só se a localização está ligada, por que ela parou (fora do expediente, pausada, sem permissão, localização desligada no celular, fora do chat, celular tirado do chat, serviço parado...) e a hora da primeira posição mandada depois de ligar e, depois, de uma a cada 10 minutos no máximo. Nunca a posição, o endereço, a chave, o código da empresa nem o texto de resposta do servidor.
 
 ## A tela que explica
 
@@ -49,7 +49,9 @@ Na primeira vez em que a pessoa está marcada, antes do pedido do Android, o app
 3. Fora do expediente, o celular não manda nada.
 4. A Starsonic guarda só a última posição e a apaga no fim do expediente.
 
-E, embaixo: "Para isso, o Android vai pedir a sua permissão para usar a localização, também com o app fechado." Só o botão "Continuar" segue para o pedido. Essa tela é o "aviso em destaque" que a Google Play pede para a localização com o app fechado.
+E, embaixo: "Para isso, o Android vai pedir a sua permissão para usar a localização, também com o app fechado." Só o botão "Continuar" segue para o pedido, também quando a pessoa abre a tela Permissões pelas Configurações antes de ver a explicação. Essa tela é o "aviso em destaque" que a Google Play pede para a localização com o app fechado.
+
+A tela é de cada pessoa: um celular que passa para outro motorista, com outra conta (outro ramal), mostra a explicação de novo, a ele.
 
 ## Como parar
 
