@@ -304,9 +304,11 @@ class LocationController(
         mandar(posicao, horaDaVolta)
     }
 
-    // A posição que chegou na [chegada] foi tirada (a chegada menos a idade) depois de o ciclo começar.
+    // A posição que chegou na [chegada] foi tirada (a chegada menos a idade) depois de o ciclo começar. A hora é a da
+    // parede, que pode voltar (o celular acertou o relógio): com a chegada antes do começo, o tempo desde ele é
+    // desconhecido, e a posição vale (como no [deveMandar]). Senão, um relógio que voltou horas pararia as posições.
     private fun tiradaNoCiclo(fix: Fix, chegada: Long): Boolean =
-        chegada - fix.idadeMs.coerceAtLeast(0) >= comecoDoCiclo
+        chegada < comecoDoCiclo || chegada - fix.idadeMs.coerceAtLeast(0) >= comecoDoCiclo
 
     // Manda a posição (com null, o semLocalizacao), depois de entrar no chat como a conta de agora. Os 2 min contam da
     // [horaDaVolta]; a idade da posição, da hora do envio.
