@@ -224,7 +224,8 @@ private fun Header() {
 // Um campo (o .field do canvas): o rótulo em cima e a caixa de 48 dp (o .input: o fundo dos campos, o contorno, os
 // cantos de 12 dp e o texto de 15). Com o foco, o contorno ciano, o anel ciano claro em volta e o fundo da tela (o
 // .input-focus). O rótulo fica dentro do campo para o leitor de tela (o nome dele) e para o toque (como o label do
-// HTML). O [trailing] vai na ponta direita da caixa (o olho da senha) e a [help], se houver, vai embaixo dela.
+// HTML). O [placeholder], se houver, aparece no campo vazio. O [trailing] vai na ponta direita da caixa (o olho da
+// senha) e a [help], se houver, vai embaixo dela.
 @Composable
 internal fun Field(
     label: String,
@@ -237,6 +238,7 @@ internal fun Field(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailing: (@Composable () -> Unit)? = null,
     help: String? = null,
+    placeholder: String? = null,
 ) {
     val colors = LocalStarsonicColors.current
     val interactions = remember { MutableInteractionSource() }
@@ -267,7 +269,12 @@ internal fun Field(
                         .padding(start = 15.dp, end = if (trailing != null) 5.dp else 15.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.weight(1f)) { input() }
+                    Box(Modifier.weight(1f)) {
+                        if (placeholder != null && value.isEmpty()) {
+                            Text(placeholder, style = InputText, color = colors.textMuted, maxLines = 1)
+                        }
+                        input()
+                    }
                     trailing?.invoke()
                 }
                 if (help != null) Text(help, style = NoticeText, color = colors.textMuted)

@@ -40,7 +40,8 @@ class SettingsFormatTest {
     }
 
     private val semana = Expediente("America/Sao_Paulo", List(7) { if (it in 1..5) Turno("08:00", "18:00") else null })
-    private val ligadoNaAcme = LocationUi(empresa = "ACME Comércio Ltda", expediente = semana, ligada = true, manda = true)
+    private val ligadoNaAcme =
+        LocationUi(empresa = "ACME Comércio Ltda", expediente = semana, ligada = true, manda = true)
     private val primeira = "Ligado ao chat da ACME Comércio Ltda."
 
     @Test
@@ -49,7 +50,10 @@ class SettingsFormatTest {
             listOf(primeira, "Localização no expediente: de segunda a sexta, das 8:00 às 18:00."),
             linhasDoChat(ligadoNaAcme),
         )
-        assertEquals(listOf(primeira, "Localização pausada pela empresa."), linhasDoChat(ligadoNaAcme.copy(pausada = true)))
+        assertEquals(
+            listOf(primeira, "Localização pausada pela empresa."),
+            linhasDoChat(ligadoNaAcme.copy(pausada = true)),
+        )
         assertEquals("sem a marca, só a primeira", listOf(primeira), linhasDoChat(ligadoNaAcme.copy(manda = false)))
         assertEquals(listOf("Este celular não está ligado ao chat."), linhasDoChat(LocationUi()))
     }

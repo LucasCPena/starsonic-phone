@@ -257,14 +257,16 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         Screen.CHAT -> {
-                            // Se a conta tem nome: lido fora da thread principal (Keystore e disco); null enquanto isso.
+                            // Se a conta precisa de nome: lido fora da thread principal (disco); null até lá.
                             val needsName by produceState<Boolean?>(null) {
                                 value = withContext(Dispatchers.IO) { app.store.load()?.nome.orEmpty().isBlank() }
                             }
                             CompanyChatScreen(
                                 ui = app.location.ui.collectAsState().value,
                                 needsName = needsName,
-                                link = { code, name -> withContext(Dispatchers.IO) { app.chatLinker.ligar(code, name) } },
+                                link = { code, name ->
+                                    withContext(Dispatchers.IO) { app.chatLinker.ligar(code, name) }
+                                },
                                 onLinked = { app.location.consultarAgora() },
                                 onBack = ::back,
                             )

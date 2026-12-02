@@ -2,10 +2,12 @@ package br.com.starsonic.phone.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -102,72 +104,87 @@ fun CompanyChatScreen(
 
     Column(Modifier.fillMaxSize().background(colors.surface)) {
         DarkBar(TITLE, onBack = onBack)
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(start = 20.dp, top = 18.dp, end = 20.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (shown.empresa != null) {
-                Column(Modifier.testTag("chat-ligado"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for (line in linhasDoChat(shown)) Text(line, style = Lead, color = colors.textStrong)
-                }
-                Text(HOW_TO_LEAVE, style = Help, color = colors.textMuted)
-            } else {
-                Text(INTRO, style = Lead, color = colors.textStrong)
-                Field(
-                    label = CODE_LABEL,
-                    value = code,
-                    onValueChange = { code = it },
-                    tag = "chat-codigo",
-                    enabled = !linking,
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Characters,
-                        keyboardType = KeyboardType.Ascii,
-                        imeAction = if (needsName == true) ImeAction.Next else ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { submit() }),
-                )
-                Text(CODE_HELP, style = Help, color = colors.textMuted)
-                if (needsName == true) {
-                    Field(
-                        label = NAME_LABEL,
-                        value = name,
-                        onValueChange = { name = it },
-                        tag = "chat-nome",
-                        enabled = !linking,
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Words,
-                            imeAction = ImeAction.Done,
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { submit() }),
-                        help = NAME_HELP,
-                    )
-                }
-                if (message.isNotEmpty()) {
-                    // O aviso como o da tela Entrar: o triângulo vermelho e o texto.
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Icon(
-                            StarsonicIcons.Warning,
-                            contentDescription = null,
-                            tint = Starsonic.Danger,
-                            modifier = Modifier.padding(top = 1.dp).size(16.dp),
+        // A coluna tem pelo menos a altura da área da tela: o botão fica no fim dela (o flex: 1 do quadro); sem espaço
+        // (a letra grande, o teclado aberto), ele vem logo depois dos campos, e a tela rola.
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            val area = maxHeight
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(min = area)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(start = 20.dp, top = 18.dp, end = 20.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (shown.empresa != null) {
+                        Column(Modifier.testTag("chat-ligado"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (line in linhasDoChat(shown)) Text(line, style = Lead, color = colors.textStrong)
+                        }
+                        Text(HOW_TO_LEAVE, style = Help, color = colors.textMuted)
+                    } else {
+                        Text(INTRO, style = Lead, color = colors.textStrong)
+                        Field(
+                            label = CODE_LABEL,
+                            value = code,
+                            onValueChange = { code = it },
+                            tag = "chat-codigo",
+                            enabled = !linking,
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Characters,
+                                keyboardType = KeyboardType.Ascii,
+                                imeAction = if (needsName == true) ImeAction.Next else ImeAction.Done,
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { submit() }),
+                            placeholder = CODE_PLACEHOLDER,
                         )
-                        Text(message, style = Notice, color = colors.text, modifier = Modifier.testTag("chat-aviso"))
+                        Text(CODE_HELP, style = Help, color = colors.textMuted)
+                        if (needsName == true) {
+                            Field(
+                                label = NAME_LABEL,
+                                value = name,
+                                onValueChange = { name = it },
+                                tag = "chat-nome",
+                                enabled = !linking,
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Words,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                keyboardActions = KeyboardActions(onDone = { submit() }),
+                                help = NAME_HELP,
+                            )
+                        }
+                        if (message.isNotEmpty()) {
+                            // O aviso como o da tela Entrar: o triângulo vermelho e o texto.
+                            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Icon(
+                                    StarsonicIcons.Warning,
+                                    contentDescription = null,
+                                    tint = Starsonic.Danger,
+                                    modifier = Modifier.padding(top = 1.dp).size(16.dp),
+                                )
+                                Text(
+                                    message,
+                                    style = Notice,
+                                    color = colors.text,
+                                    modifier = Modifier.testTag("chat-aviso"),
+                                )
+                            }
+                        }
                     }
                 }
-                CyanButton(
-                    LINK,
-                    tag = "chat-ligar",
-                    enabled = !linking && needsName != null,
-                    size = ButtonSize.Large,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    onClick = ::submit,
-                )
+                if (shown.empresa == null) {
+                    CyanButton(
+                        LINK,
+                        tag = "chat-ligar",
+                        enabled = !linking && needsName != null,
+                        size = ButtonSize.Large,
+                        modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                        onClick = ::submit,
+                    )
+                }
             }
         }
     }
@@ -185,6 +202,7 @@ private val Notice = Base.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBol
 
 private const val TITLE = "Chat da empresa"
 private const val INTRO = "Ligue este celular ao chat da sua empresa com o código que a Starsonic passou."
+private const val CODE_PLACEHOLDER = "STAR-XXXX-XXXX"
 private const val CODE_LABEL = "Código da empresa"
 private const val CODE_HELP =
     "O código não fica guardado no celular. Para tirar o celular do chat, fale com a Starsonic."
