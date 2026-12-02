@@ -30,9 +30,9 @@ data class LoginState(
 )
 
 /**
- * A tela Entrar (spec 7.1). [submit] confere o servidor, o ramal, a senha e o nome (opcional, até 80 pontos de código, sem caracteres de
- * controle), nessa ordem (os avisos do servidor e do ramal vêm do núcleo), registra a conta e espera o resultado por até 15 s com o LoginFlow do
- * núcleo. Registrou: a conta é gravada, [onSaved] fica sabendo (mesmo que a tela já tenha saído, como no voltar
+ * A tela Entrar (spec 7.1). [submit] confere o servidor, o ramal, a senha e o nome (opcional, até 80 pontos de código,
+ * sem caracteres de controle), nessa ordem (os avisos do servidor e do ramal vêm do núcleo), registra a conta e espera
+ * o resultado por até 15 s com o LoginFlow do núcleo. Registrou: a conta é gravada, [onSaved] fica sabendo (mesmo que a tela já tenha saído, como no voltar
  * entre a resposta do servidor e o fim da gravação) e a tela acaba ([LoginState.done]). Falhou ou o tempo
  * acabou: nada é gravado, a conta anterior volta ao motor (sem ela, a tentada sai) e o aviso aparece. Se o
  * Keystore ou o disco falham ao gravar, a tentativa é desfeita do mesmo jeito, com o aviso [SAVE_FAILED] (o
@@ -65,7 +65,11 @@ class LoginViewModel(
     private val onSaved: (Account) -> Unit = {},
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(
-        previous?.let { LoginState(server = it.address, transport = it.transport, ramal = it.ramal, nome = it.nome, message = message) }
+        previous?.let {
+            LoginState(
+                server = it.address, transport = it.transport, ramal = it.ramal, nome = it.nome, message = message,
+            )
+        }
             ?: LoginState(transport = defaultTransport, message = message),
     )
 

@@ -19,6 +19,6 @@ fun autoAnswerLine(seconds: Int): String = when {
  */
 fun autoAnswerOption(seconds: Int): String = if (seconds == 0) "Na hora" else "$seconds s"
 
-/** O título da linha da conta nas Configurações: "2003 · Bruno Lima", ou só o ramal quando a conta não tem nome. */
+/** O título da linha da conta nas Configurações: "2003 · Bruno Lima", ou só o ramal se a conta não tem nome. */
 fun accountTitle(account: Account): String =
     if (account.nome.isEmpty()) account.ramal else "${account.ramal} · ${account.nome}"
