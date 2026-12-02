@@ -70,6 +70,7 @@ import br.com.starsonic.phone.permissions.WarningBanner
 import br.com.starsonic.phone.permissions.deviceGuide
 import br.com.starsonic.phone.service.Refusal
 import br.com.starsonic.phone.service.SipService
+import br.com.starsonic.phone.settings.CompanyChatScreen
 import br.com.starsonic.phone.settings.SettingsScreen
 import br.com.starsonic.phone.ui.AccountCard
 import br.com.starsonic.phone.ui.BottomNav
@@ -131,7 +132,7 @@ class MainActivity : ComponentActivity() {
         get() = application as App
 
     /** As telas. */
-    private enum class Screen { ENTRAR, PERMISSIONS, MAIN, EDIT, ABOUT, SETTINGS }
+    private enum class Screen { ENTRAR, PERMISSIONS, MAIN, EDIT, ABOUT, SETTINGS, CHAT }
 
     // A tela de agora (null enquanto o app lê a conta gravada: a tela de abertura fica na frente). Só na thread
     // principal; sobrevive às recriações.
@@ -185,7 +186,7 @@ class MainActivity : ComponentActivity() {
                 signedIn = true
                 SipService.start(this@MainActivity)
                 screen = when (restored) {
-                    Screen.PERMISSIONS, Screen.EDIT, Screen.ABOUT, Screen.SETTINGS -> restored
+                    Screen.PERMISSIONS, Screen.EDIT, Screen.ABOUT, Screen.SETTINGS, Screen.CHAT -> restored
                     Screen.ENTRAR -> {
                         // A recriação chegou entre a gravação da conta e o fim da tela Entrar: o fim vale aqui.
                         app.calls.onLogin()
@@ -251,6 +252,21 @@ class MainActivity : ComponentActivity() {
                                 onSignOut = ::signOut,
                                 onPermissions = ::openPermissions,
                                 note = app::note,
+                                chat = app.location.ui.collectAsState().value,
+                                onChat = { screen = Screen.CHAT },
+                            )
+                        }
+                        Screen.CHAT -> {
+                            // Se a conta tem nome: lido fora da thread principal (Keystore e disco); null enquanto isso.
+                            val needsName by produceState<Boolean?>(null) {
+                                value = withContext(Dispatchers.IO) { app.store.load()?.nome.orEmpty().isBlank() }
+                            }
+                            CompanyChatScreen(
+                                ui = app.location.ui.collectAsState().value,
+                                needsName = needsName,
+                                link = { code, name -> withContext(Dispatchers.IO) { app.chatLinker.ligar(code, name) } },
+                                onLinked = { app.location.consultarAgora() },
+                                onBack = ::back,
                             )
                         }
                     }
@@ -516,6 +532,7 @@ class MainActivity : ComponentActivity() {
                 editReturn
             }
             Screen.PERMISSIONS -> permissionsReturn
+            Screen.CHAT -> Screen.SETTINGS
             else -> Screen.MAIN
         }
     }
@@ -535,7 +552,7 @@ class MainActivity : ComponentActivity() {
     // A senha recusada pelo servidor (com o app na frente): o Editar com o aviso, uma vez por recusa.
     private fun onRefusal(refusal: Refusal, shown: Screen, inCall: Boolean) {
         when (shown) {
-            Screen.MAIN, Screen.ABOUT, Screen.SETTINGS -> {
+            Screen.MAIN, Screen.ABOUT, Screen.SETTINGS, Screen.CHAT -> {
                 if (inCall) return   // com uma ligação em andamento, o Editar espera ela acabar
                 app.connection.refusalSeen(refusal)
                 app.note("o servidor recusou a senha: a tela Entrar (Editar)")
@@ -625,7 +642,7 @@ class MainActivity : ComponentActivity() {
         private const val STATE_PERMISSIONS_RETURN = "volta-permissoes"
 
         // As telas em que o voltar do Android fica no app ([back]).
-        private val INNER_SCREENS = setOf(Screen.EDIT, Screen.ABOUT, Screen.SETTINGS, Screen.PERMISSIONS)
+        private val INNER_SCREENS = setOf(Screen.EDIT, Screen.ABOUT, Screen.SETTINGS, Screen.PERMISSIONS, Screen.CHAT)
 
         // As abas, na ordem da navegação de baixo (BottomNav).
         private const val TAB_KEYPAD = 0

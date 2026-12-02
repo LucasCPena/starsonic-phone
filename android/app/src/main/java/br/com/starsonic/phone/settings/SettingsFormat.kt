@@ -1,6 +1,8 @@
 package br.com.starsonic.phone.settings
 
 import br.com.starsonic.phone.data.Account
+import br.com.starsonic.phone.location.LocationUi
+import br.com.starsonic.phone.location.textoDoExpediente
 
 /**
  * A linha de baixo do "Atender automaticamente" nas Configurações (spec 8 e 10, R27), como no Windows
@@ -22,3 +24,20 @@ fun autoAnswerOption(seconds: Int): String = if (seconds == 0) "Na hora" else "$
 /** O título da linha da conta nas Configurações: "2003 · Bruno Lima", ou só o ramal se a conta não tem nome. */
 fun accountTitle(account: Account): String =
     if (account.nome.isEmpty()) account.ramal else "${account.ramal} · ${account.nome}"
+
+/**
+ * As linhas do item "Chat da empresa" nas Configurações. Sem a ligação, uma só ("Este celular não está ligado ao
+ * chat."). Ligado, a primeira diz a empresa, com um ponto só no fim; a segunda vem com a localização da empresa
+ * ligada e a marca da pessoa: a pausa, ou o expediente (sem texto de expediente, ela não vem).
+ */
+fun linhasDoChat(ui: LocationUi): List<String> {
+    val empresa = ui.empresa ?: return listOf(NOT_LINKED)
+    val primeira = "Ligado ao chat da $empresa".let { if (it.endsWith(".")) it else "$it." }
+    if (!ui.ligada || !ui.manda) return listOf(primeira)
+    if (ui.pausada) return listOf(primeira, "Localização pausada pela empresa.")
+    val expediente = ui.expediente?.let(::textoDoExpediente).orEmpty()
+    return if (expediente.isEmpty()) listOf(primeira) else listOf(primeira, "Localização no expediente: $expediente.")
+}
+
+/** A frase do item "Chat da empresa" (e da tela dele) quando o celular não está ligado. */
+const val NOT_LINKED = "Este celular não está ligado ao chat."

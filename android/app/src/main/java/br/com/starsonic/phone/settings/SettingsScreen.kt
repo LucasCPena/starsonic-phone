@@ -36,6 +36,7 @@ import br.com.starsonic.phone.data.AUTO_ANSWER_SECONDS
 import br.com.starsonic.phone.data.Account
 import br.com.starsonic.phone.data.CallSettingsStore
 import br.com.starsonic.phone.engine.Transport
+import br.com.starsonic.phone.location.LocationUi
 import br.com.starsonic.phone.service.Status
 import br.com.starsonic.phone.ui.BlueButton
 import br.com.starsonic.phone.ui.ButtonSize
@@ -62,6 +63,8 @@ import br.com.starsonic.phone.ui.StatusDot
  * - Conta: a bolinha do [status], o ramal e "servidor · protocolo" da conta gravada ([account], lida fora da thread
  *   principal; null enquanto isso), o Editar conta (o Entrar preenchido, [onEdit]) e o Sair da conta, que pergunta antes
  *   ([onSignOut] depois da confirmação).
+ * - Chat da empresa, logo abaixo da conta: o item com as [linhasDoChat] do estado da localização ([chat]), que abre a
+ *   tela Chat da empresa ([onChat]).
  * - Ligações: as chaves do bipe no fim da ligação, do Bipe ao digitar (0.2.0-rc.3: o tom de telefone de cada tecla, no
  *   Teclado e no teclado da ligação) e do Atender automático, e o Tempo para atender (as opções do Windows, num menu).
  *   Cada mudança vai para as configurações de ligação ([settings]) na hora (o Bipe ao digitar vale já na próxima tecla, as
@@ -78,6 +81,8 @@ fun SettingsScreen(
     onSignOut: () -> Unit,
     onPermissions: () -> Unit,
     note: (String) -> Unit,
+    chat: LocationUi = LocationUi(),
+    onChat: () -> Unit = {},
 ) {
     val colors = LocalStarsonicColors.current
     val current by settings.settings.collectAsState()
@@ -112,6 +117,28 @@ fun SettingsScreen(
                         Icon(StarsonicIcons.SignOut, contentDescription = null, tint = Starsonic.Danger, modifier = Modifier.size(20.dp))
                     },
                 )
+            }
+            SettingsCard {
+                val lines = linhasDoChat(chat)
+                SettingRow(
+                    tag = "config-chat",
+                    last = true,
+                    onClick = onChat,
+                    trailing = {
+                        Icon(
+                            StarsonicIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                ) {
+                    Text(CHAT, style = ChatTitle, color = colors.textStrong)
+                    for ((index, line) in lines.withIndex()) {
+                        // A primeira linha em cinza e a segunda em cor forte (o quadro "ligado ao chat").
+                        Text(line, style = ChatHelp, color = if (index == 0) colors.textMuted else colors.textStrong)
+                    }
+                }
             }
             // O margin-top de 8 do canvas, além dos 10 entre as partes.
             Eyebrow(CALLS, Modifier.padding(top = 8.dp))
@@ -253,11 +280,16 @@ private val SelectValue = TextStyle(
     lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
 )
 
+// O .set-title e o .set-help do item do chat, que traz as linhas livres (o SettingRow de textos livres).
+private val ChatTitle = SelectValue.copy(fontSize = 14.5.sp, lineHeight = 1.3.em)
+private val ChatHelp = SelectValue.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Normal, lineHeight = 1.4.em)
+
 private const val TITLE = "Configurações"
 private const val ACCOUNT = "Conta"
 private const val EDIT = "Editar conta"
 private const val SIGN_OUT = "Sair da conta"
 private const val SIGN_OUT_HELP = "O celular deixa de receber as ligações do ramal."
+private const val CHAT = "Chat da empresa"
 private const val CALLS = "Ligações"
 private const val END_BEEP = "Bipe quando a ligação cai ou termina"
 private const val END_BEEP_HELP = "Vem ligado. Um bipe curto no fone quando a outra pessoa desliga ou a ligação cai."

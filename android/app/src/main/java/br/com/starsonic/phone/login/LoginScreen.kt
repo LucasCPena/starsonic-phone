@@ -226,7 +226,7 @@ private fun Header() {
 // .input-focus). O rótulo fica dentro do campo para o leitor de tela (o nome dele) e para o toque (como o label do
 // HTML). O [trailing] vai na ponta direita da caixa (o olho da senha) e a [help], se houver, vai embaixo dela.
 @Composable
-private fun Field(
+internal fun Field(
     label: String,
     value: String,
     onValueChange: (String) -> Unit,
