@@ -42,7 +42,8 @@ data class LocationUi(
  *   diz como o expediente ficou. Com o celular dormindo, o aviso do muda atrasa (o relógio só conta o tempo
  *   acordado): a volta do ciclo e a posição que chega conferem a hora da parede, e param também. Um muda que o
  *   relógio do celular já passou na resposta (o do servidor está atrás) traz a consulta de volta em um período, e não
- *   em uma hora.
+ *   em uma hora. O mesmo vale para as paradas que desmentem o que o celular sabia (E37): a da hora da parede que passou
+ *   do muda, e o 409 "foraDoExpediente" que chega antes do muda.
  * - **Localiza só com tudo junto** ([localiza]): o celular ligado ao chat, a localização da empresa ligada, o
  *   expediente agora, a marca e nenhuma pausa. Então, a cada [Envios.PERIODO], pede a posição, e ela vai quando
  *   [deveMandar] deixa. Sem a permissão da localização precisa, a do tempo todo ou a localização do celular, o GPS
@@ -50,19 +51,28 @@ data class LocationUi(
  *   em que o GPS ou o Keystore responderam.
  * - **Antes de cada consulta e de cada envio, entra no chat** como a conta de agora ([ChatLinker.entrarSePreciso]).
  *   Com outra pessoa no celular, consulta antes e só manda se ela localiza. Sem ligação ou sem conta, para tudo, e
- *   a ui perde a empresa. Sem conseguir entrar, a posição espera a volta seguinte.
+ *   a ui perde a empresa. A consulta que não consegue entrar como a conta de agora esquece o estado e as marcas da
+ *   pessoa de antes (o GPS fica de fora até a entrada dar certo); no envio, a posição espera a volta seguinte. A
+ *   empresa da ligação gravada vai à ui antes de entrar: uma entrada lenta não mostra o celular como desligado.
  * - **Sem fila:** de uma posição que não foi, fica só a mais nova, para a volta seguinte. Ela vai com a idade da hora
- *   do envio (a que ela tinha ao chegar mais o tempo que esperou), e a que passaria de [Envios.POSICAO_MAIS_VELHA]
- *   sai sem ir. Uma posição com um número que não é finito vale como nenhuma.
- * - **Toda parada** (a recusa do servidor, a pausa, o fim do expediente, o celular tirado do chat, o [stop]) joga
- *   fora a posição que não foi, e depois dela só vão as posições tiradas de novo.
+ *   do envio (a que ela tinha ao chegar ao app mais o tempo que esperou), e a que passaria de
+ *   [Envios.POSICAO_MAIS_VELHA] sai sem ir. Uma posição com um número que não é finito, ou tirada antes de o ciclo
+ *   começar, vale como nenhuma.
+ * - **Toda parada** (a recusa do servidor, a pausa, o fim do expediente, o celular tirado do chat, o [stop]) cancela
+ *   o pedido ao GPS que ainda não respondeu (o GPS desliga na hora), joga fora a posição que não foi, e depois dela só
+ *   vão as posições tiradas de novo (E3): o Android pode responder com uma que ele já tinha, de antes do expediente ou
+ *   da pausa.
  * - **As respostas ao envio** seguem [reacaoA]: o 409 para até a consulta seguinte; o "pessoa" entra de novo
  *   ([ChatLinker.entrarDeNovo]), e o envio vai na volta seguinte; o 401 "chave" esquece a ligação.
- * - **O diagnóstico** ([note]) recebe só se a localização está ligada, por que parou e a hora de cada posição
- *   mandada. Nunca a posição, o endereço, a chave ou o texto do servidor.
+ * - **O [stop]** (o serviço parou: o Sair, por exemplo) deixa na ui só o que falta no celular: a empresa, o expediente
+ *   e as marcas da pessoa de antes saem.
+ * - **O diagnóstico** ([note]) recebe só se a localização está ligada, por que parou (cada motivo quando muda) e a hora
+ *   da primeira posição mandada depois de ligar e, depois, de uma a cada 10 min no máximo. Nunca a posição, o endereço,
+ *   a chave ou o texto do servidor.
  *
- * Threads: tudo roda na thread do [clock], uma coisa por vez, e a resposta da posição pula para ela. A rede, o disco e
- * o Keystore só ali: [start], [stop] e [consultarAgora] voltam na hora, e servem na thread principal.
+ * Threads: tudo roda na thread do [clock], uma coisa por vez, e a resposta da posição pula para ela (a hora em que ela
+ * chegou é a da resposta). A rede, o disco e o Keystore só ali: [start], [stop] e [consultarAgora] voltam na hora, e
+ * servem na thread principal.
  */
 class LocationController(
     private val api: ChatApi,
@@ -90,18 +100,25 @@ class LocationController(
     private var mudaEm: Long? = null
 
     // O ciclo das posições, marcado enquanto localiza. Em [gps], se a volta pede a posição (true) ou manda o
-    // semLocalizacao (false).
+    // semLocalizacao (false). Em [comecoDoCiclo], a hora (da parede) em que ele começou ou recomeçou: uma posição
+    // tirada antes dela não vai.
     private var ciclo: Scheduled? = null
     private var gps: Boolean? = null
+    private var comecoDoCiclo = 0L
 
     // O pedido de posição que vale. Ele muda a cada pedido e a cada parada, e a resposta de um pedido que não vale sai.
+    // Em [aCaminho], o pedido ao GPS que ainda não respondeu (null: nenhum): toda parada o cancela, e o GPS desliga na
+    // hora, sem esperar o tempo dele.
     private var pedido = 0
+    private var aCaminho: PositionRequest? = null
     private var guardada: Guardada? = null
     private var ultimo: Mandado? = null
     private var ultimoSemLocalizacao: Long? = null
 
-    // A última situação anotada no diagnóstico (ligada, ou parada e por quê).
+    // A última situação anotada no diagnóstico (ligada, ou parada e por quê), e a hora da última posição mandada
+    // anotada (null: nenhuma desde que o GPS ligou).
     private var situacao: String? = null
+    private var anotadaEm: Long? = null
 
     /** Começa: consulta o servidor agora e segue as consultas e as posições. O serviço do ramal chama ao começar. */
     fun start() {
@@ -114,7 +131,8 @@ class LocationController(
     }
 
     /**
-     * Para tudo: as consultas, o GPS e a posição que não foi mandada, que não vai mais. O serviço do ramal chama ao
+     * Para tudo: as consultas, o GPS e a posição que não foi mandada, que não vai mais. Na ui, só o que falta no
+     * celular fica (a pessoa que entrar depois do Sair não herda as marcas da de antes). O serviço do ramal chama ao
      * acabar.
      */
     fun stop() {
@@ -122,7 +140,9 @@ class LocationController(
             if (rodando) {
                 rodando = false
                 pararTudo()
-                situacao = null
+                ligado = false
+                limparUi()
+                anotarSituacao("localização: parada (serviço parado)")
             }
         }
     }
@@ -137,17 +157,23 @@ class LocationController(
         consulta?.cancel()
         consulta = null
         lerAcesso()
+        // A empresa da ligação gravada vai à ui antes da entrada, que pode demorar: o celular ligado não aparece
+        // desligado (e o Chat da empresa não pede o código de novo, o que deixaria outro aparelho no chat).
+        store.load()?.let { gravada -> mostrar { it.copy(empresa = gravada.empresa) } }
         val entrada = linker.entrarSePreciso()
         when (entrada) {
             Entrada.SemLigacao -> return foraDoChat(tirado = false)
             Entrada.Tirado -> return foraDoChat(tirado = true)
-            Entrada.Entrou -> outraPessoa()
-            Entrada.JaEstava, Entrada.SemRede -> {}
+            // O SemRede quer dizer que o celular não entrou como a conta de agora (sem mudança, a entrada nem usa a
+            // rede): como no Entrou, o estado e as marcas eram os da pessoa de antes.
+            Entrada.Entrou, Entrada.SemRede -> outraPessoa()
+            Entrada.JaEstava -> {}
         }
         val ligacao = store.load() ?: return foraDoChat(tirado = false)
         ligado = true
         mostrar { it.copy(empresa = ligacao.empresa) }
-        // Sem entrar como a conta de agora, a resposta seria a da pessoa de antes.
+        // Sem entrar como a conta de agora, a resposta seria a da pessoa de antes: o GPS fica de fora até a entrada
+        // dar certo, numa das consultas seguintes.
         if (entrada == Entrada.SemRede) return semResposta()
         when (val resposta = api.localizacao(ligacao.chave)) {
             is Resposta.Ok -> respondeu(resposta.valor)
@@ -176,8 +202,14 @@ class LocationController(
 
     // Uma consulta sem resposta: de novo daqui a um período. O último estado respondido vale até o muda.
     private fun semResposta() {
-        consulta = clock.schedule(Envios.PERIODO) { consultar() }
+        consultarDaquiAUmPeriodo()
         reavaliar()
+    }
+
+    // A próxima consulta, daqui a um período, no lugar da que estava marcada.
+    private fun consultarDaquiAUmPeriodo() {
+        consulta?.cancel()
+        consulta = clock.schedule(Envios.PERIODO) { consultar() }
     }
 
     // O muda: o expediente mudou, e só a resposta seguinte diz como ele ficou. Até lá, o celular não localiza.
@@ -190,11 +222,14 @@ class LocationController(
     }
 
     // O muda que o aviso ainda não trouxe (com o celular dormindo, ele atrasa, e a hora da parede, não): se a [agora]
-    // já passou dele, para na hora. True se parou.
+    // já passou dele, para na hora. A consulta marcada para logo depois do muda atrasou junto com o aviso: ela vem
+    // daqui a um período, e não quando o relógio do celular, que só conta o tempo acordado, chegar a ela. True se
+    // parou.
     private fun mudaQuePassou(agora: Long): Boolean {
         val em = mudaEm ?: return false
         if (agora < em) return false
         passouOMuda()
+        consultarDaquiAUmPeriodo()
         return true
     }
 
@@ -219,17 +254,18 @@ class LocationController(
     private fun volta() {
         val agora = clock.nowMillis()
         if (mudaQuePassou(agora)) return
+        // O ciclo começa (ou recomeça, depois de uma parada) nesta volta: só as posições tiradas daqui em diante vão.
+        if (ciclo == null) comecoDoCiclo = agora
         ciclo = clock.schedule(Envios.PERIODO) { volta() }
-        if (!lerAcesso()) {
+        val falta = lerAcesso()
+        if (falta != null) {
             if (gps != false) {
                 // O GPS sai, e a posição a caminho e a guardada saem com ele. Na volta dele, a primeira vai logo.
                 gps = false
-                pedido++
-                guardada = null
-                ultimo = null
+                desligarOGps()
                 mostrar { it.copy(localizando = false) }
-                anotarSituacao("localização: parada (sem permissão)")
             }
+            anotarSituacao("localização: parada ($falta)")
             val antes = ultimoSemLocalizacao
             if (antes == null || agora < antes || agora - antes >= Envios.IDADE_DO_ULTIMO) mandar(null, agora)
             return
@@ -237,29 +273,40 @@ class LocationController(
         if (gps != true) {
             gps = true
             ultimoSemLocalizacao = null
+            anotadaEm = null
             mostrar { it.copy(localizando = true) }
             anotarSituacao("localização: ligada no expediente")
         }
         val esse = ++pedido
-        source.current { fix -> clock.schedule(0) { chegou(esse, fix, agora) } }
+        aCaminho?.cancel()   // o de antes, se ainda não respondeu: a resposta dele não vale mais
+        // A hora da chegada é a da resposta, na thread dela: a do relógio pode estar presa num pedido ao chat.
+        aCaminho = source.current { fix ->
+            val chegada = clock.nowMillis()
+            clock.schedule(0) { chegou(esse, fix, agora, chegada) }
+        }
     }
 
-    // A posição pedida na volta da [horaDaVolta] chegou, na thread do relógio. Só a resposta do último pedido vale:
-    // toda parada muda o [pedido].
-    private fun chegou(esse: Int, fix: Fix?, horaDaVolta: Long) {
+    // A posição pedida na volta da [horaDaVolta] chegou ao app na [chegada] e, agora, à thread do relógio. Só a
+    // resposta do último pedido vale: toda parada muda o [pedido].
+    private fun chegou(esse: Int, fix: Fix?, horaDaVolta: Long, chegada: Long) {
         if (esse != pedido) return
         pedido++
-        val agora = clock.nowMillis()
+        aCaminho = null
         // O muda pode ter passado enquanto o GPS respondia, ou com o celular dormindo: aí a posição não vai.
-        if (mudaQuePassou(agora)) return
-        // Uma posição com um número que não é finito, ou mais velha que o limite, vale como nenhuma.
-        val nova = fix?.takeIf(::valida)?.let {
-            Guardada(it.lat, it.lon, it.precisao, it.idadeMs.coerceAtLeast(0), chegou = agora)
+        if (mudaQuePassou(clock.nowMillis())) return
+        // Uma posição com um número que não é finito, mais velha que o limite ou tirada antes de o ciclo começar (o
+        // Android pode dar a que ele já tinha, de antes do expediente ou da pausa) vale como nenhuma.
+        val nova = fix?.takeIf { valida(it) && tiradaNoCiclo(it, chegada) }?.let {
+            Guardada(it.lat, it.lon, it.precisao, it.idadeMs.coerceAtLeast(0), chegou = chegada)
         }
         val posicao = nova ?: guardada ?: return
         guardada = null
         mandar(posicao, horaDaVolta)
     }
+
+    // A posição que chegou na [chegada] foi tirada (a chegada menos a idade) depois de o ciclo começar.
+    private fun tiradaNoCiclo(fix: Fix, chegada: Long): Boolean =
+        chegada - fix.idadeMs.coerceAtLeast(0) >= comecoDoCiclo
 
     // Manda a posição (com null, o semLocalizacao), depois de entrar no chat como a conta de agora. Os 2 min contam da
     // [horaDaVolta]; a idade da posição, da hora do envio.
@@ -295,7 +342,7 @@ class LocationController(
         when (reacaoA(resposta)) {
             Reacao.Segue -> if (posicao != null) {
                 ultimo = Mandado(horaDaVolta, posicao.lat, posicao.lon)
-                note("localização: posição mandada às ${hora(clock.nowMillis())}")
+                anotarPosicaoMandada()
             }
             Reacao.Espera -> guardar(posicao)
             Reacao.Descarta -> {}
@@ -312,9 +359,15 @@ class LocationController(
             }
             Reacao.Tirado -> tirado(chave)
             Reacao.Para -> {
+                // O fim do expediente antes do muda que a consulta deu desmente o que o celular sabia (uma posição de
+                // antes do começo, os relógios que discordam): parado, ele consulta daqui a um período, e não numa
+                // hora.
+                val desmente = resposta is Resposta.Recusa && resposta.erro == "foraDoExpediente" &&
+                    mudaEm.let { it != null && clock.nowMillis() < it }
                 val e = estado
                 if (e != null && resposta is Resposta.Recusa) estado = estadoDepoisDe(e, resposta)
                 reavaliar()
+                if (desmente) consultarDaquiAUmPeriodo()
             }
         }
     }
@@ -326,11 +379,18 @@ class LocationController(
         foraDoChat(tirado = true)
     }
 
-    // O celular não está ligado ao chat, ou acaba de ser tirado dele: para tudo, e a ui perde a empresa. O
-    // consultarAgora de depois de ligar de novo recomeça.
+    // O celular não está ligado ao chat (ou está sem conta), ou acaba de ser tirado dele: para tudo, e a ui perde a
+    // empresa. O consultarAgora de depois de ligar de novo recomeça.
     private fun foraDoChat(tirado: Boolean) {
         pararTudo()
         ligado = false
+        limparUi()
+        anotarSituacao("localização: parada (${if (tirado) "celular tirado do chat" else "fora do chat"})")
+    }
+
+    // A ui sem a empresa, o expediente e as marcas: só o que falta no celular (as permissões e a localização dele)
+    // fica.
+    private fun limparUi() {
         mostrar {
             LocationUi(
                 faltaPrecisa = it.faltaPrecisa,
@@ -338,7 +398,6 @@ class LocationController(
                 desligadaNoCelular = it.desligadaNoCelular,
             )
         }
-        if (tirado) anotarSituacao("localização: parada (celular tirado do chat)") else situacao = null
     }
 
     // A conta do celular mudou: o estado e as marcas eram os da pessoa de antes, e o servidor apagou o que ela mandou.
@@ -365,11 +424,19 @@ class LocationController(
         ciclo?.cancel()
         ciclo = null
         gps = null
-        pedido++
-        guardada = null
-        ultimo = null
+        desligarOGps()
         ultimoSemLocalizacao = null
         mostrar { it.copy(localizando = false) }
+    }
+
+    // O GPS sai: o pedido a caminho é cancelado (a resposta dele, se ainda vier, não vale), e a posição guardada e o
+    // último mandado saem.
+    private fun desligarOGps() {
+        pedido++
+        aCaminho?.cancel()
+        aCaminho = null
+        guardada = null
+        ultimo = null
     }
 
     // Por que não localiza, para o diagnóstico. Sem estado, ainda não se sabe.
@@ -389,13 +456,28 @@ class LocationController(
         note(linha)
     }
 
-    // As permissões e a localização do celular, na ui. True com as três.
-    private fun lerAcesso(): Boolean {
+    // A hora da posição mandada vai ao diagnóstico na primeira depois de o GPS ligar e, depois, no máximo a cada
+    // [ANOTAR_A_CADA] (E34): o ritmo das linhas diria quando o celular andava. O relógio que voltou também anota.
+    private fun anotarPosicaoMandada() {
+        val agora = clock.nowMillis()
+        val antes = anotadaEm
+        if (antes != null && agora >= antes && agora - antes < ANOTAR_A_CADA) return
+        anotadaEm = agora
+        note("localização: posição mandada às ${hora(agora)}")
+    }
+
+    // As permissões e a localização do celular, na ui. Devolve o que falta, para o diagnóstico (null: nada falta): a
+    // permissão (a precisa ou a do tempo todo) antes da localização do celular, na ordem da faixa de avisos.
+    private fun lerAcesso(): String? {
         val precisa = access.precisa()
         val tempoTodo = access.tempoTodo()
         val ligada = access.ligadaNoCelular()
         mostrar { it.copy(faltaPrecisa = !precisa, faltaTempoTodo = !tempoTodo, desligadaNoCelular = !ligada) }
-        return precisa && tempoTodo && ligada
+        return when {
+            !precisa || !tempoTodo -> "sem permissão"
+            !ligada -> "localização desligada no celular"
+            else -> null
+        }
     }
 
     private fun valida(fix: Fix): Boolean =
@@ -430,5 +512,8 @@ class LocationController(
 
     private companion object {
         val HORA: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+        /** A posição mandada vai ao diagnóstico no máximo a cada 10 min (a primeira depois de o GPS ligar, sempre). */
+        const val ANOTAR_A_CADA = 600_000L
     }
 }

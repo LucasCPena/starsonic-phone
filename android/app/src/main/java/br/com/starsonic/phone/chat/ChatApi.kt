@@ -38,7 +38,10 @@ data class EstadoDoChat(
 /** O que o celular manda: a posição, ou o aviso de que está sem localização. */
 sealed interface Envio {
     /** A posição: [precisao] em metros e [idadeMs] há quanto tempo o celular a tirou. */
-    data class Posicao(val lat: Double, val lon: Double, val precisao: Double, val idadeMs: Long) : Envio
+    data class Posicao(val lat: Double, val lon: Double, val precisao: Double, val idadeMs: Long) : Envio {
+        /** Sem a posição (o texto pode ir parar num log). */
+        override fun toString(): String = "Posicao(idadeMs=$idadeMs)"
+    }
 
     data object SemLocalizacao : Envio
 }
@@ -150,9 +153,10 @@ class HttpChatApi(
             conexao.setRequestProperty("Accept", "application/json")
             if (chave != null) conexao.setRequestProperty("Authorization", "Bearer $chave")
             if (corpo != null) {
+                // O corpo vai inteiro (ele é pequeno), e não em streaming: no streaming, o HttpURLConnection do Java
+                // perde o corpo de um 401, e o "chave" do celular tirado do chat chegaria como um 401 sem código.
                 val bytes = corpo.toByteArray(Charsets.UTF_8)
                 conexao.doOutput = true
-                conexao.setFixedLengthStreamingMode(bytes.size)
                 conexao.setRequestProperty("Content-Type", "application/json")
                 conexao.outputStream.use { it.write(bytes) }
             }

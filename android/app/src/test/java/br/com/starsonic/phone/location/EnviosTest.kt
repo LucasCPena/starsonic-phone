@@ -126,4 +126,17 @@ class EnviosTest {
         assertEquals(tudo, estadoDepoisDe(tudo, Recusa(401, "chave")))
         assertEquals(tudo, estadoDepoisDe(tudo, Recusa(400, "pausada")))
     }
+
+    @Test
+    fun testMandadoSemOLugarNoTexto() {
+        // O texto pode ir parar num log: o instante fica, o lugar não.
+        val texto = Mandado(1_796_000_000_000, -23.561729, -46.655981).toString()
+        for (lugar in listOf("23.56", "23,56", "561729", "46.65", "46,65", "655981")) {
+            assertFalse("$texto tem $lugar", texto.contains(lugar))
+        }
+        assertTrue(texto, texto.contains("1796000000000"))
+        // A igualdade continua a de antes (a do lugar também conta).
+        assertEquals(Mandado(1, lat, lon), Mandado(1, lat, lon))
+        assertFalse(Mandado(1, lat, lon) == Mandado(1, norte(10.0), lon))
+    }
 }

@@ -28,7 +28,10 @@ object Envios {
 }
 
 /** O último envio que o servidor aceitou: o instante (ms do relógio do aparelho) e o lugar. */
-data class Mandado(val em: Long, val lat: Double, val lon: Double)
+data class Mandado(val em: Long, val lat: Double, val lon: Double) {
+    /** Sem o lugar (o texto pode ir parar num log). */
+    override fun toString(): String = "Mandado(em=$em)"
+}
 
 /** O que o celular faz com um envio, conforme a resposta do servidor. */
 sealed interface Reacao {

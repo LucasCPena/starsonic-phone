@@ -145,6 +145,20 @@ class HttpChatApiTest {
     }
 
     @Test
+    fun `a 401 key on a request with a body comes back as the key refusal`() {
+        // O celular tirado do chat: o 401 "chave" chega com o corpo do erro mesmo num pedido que mandou um corpo (o PUT
+        // da posição e o POST da entrada), e não vira um 401 sem o código.
+        val tirado = server { Reply(401, """{"erro":"chave"}""") }
+        val posicao = Envio.Posicao(-23.55, -46.63, 12.0, 3000)
+        assertEquals(Resposta.Recusa(401, "chave"), api(tirado).mandar(CHAVE, posicao))
+        assertEquals(Resposta.Recusa(401, "chave"), api(tirado).mandar(CHAVE, Envio.SemLocalizacao))
+        assertEquals(Resposta.Recusa(401, "chave"), api(tirado).entrar(CHAVE, "2001", "Bruno Lima"))
+        val metodos = tirado.requests.map { it.method }
+        assertEquals(listOf("PUT", "PUT", "POST"), metodos)
+        assertTrue("os três levaram um corpo", tirado.requests.all { it.body.isNotEmpty() })
+    }
+
+    @Test
     fun `a successful answer that cannot be read is a refusal with its status`() {
         val server = server { Reply(200, """{"ligada":true}""") }
         assertEquals(Resposta.Recusa(200, ""), api(server).localizacao(CHAVE))
@@ -201,6 +215,20 @@ class HttpChatApiTest {
             assertFalse("$secret em $text", text.contains(secret))
         }
         assertEquals(Resposta.Recusa(409, "pausada"), results[2])
+    }
+
+    @Test
+    fun `the position's text has no latitude, longitude or accuracy`() {
+        // O texto pode ir parar num log: só a idade fica.
+        val posicao = Envio.Posicao(-23.561729, -46.655981, 12.75, 3000)
+        val texto = posicao.toString()
+        for (segredo in listOf("23.56", "23,56", "561729", "46.65", "46,65", "655981", "12.75", "12,75")) {
+            assertFalse("$texto tem $segredo", texto.contains(segredo))
+        }
+        assertTrue(texto, texto.contains("3000"))
+        // A igualdade continua a de antes.
+        assertEquals(Envio.Posicao(-23.561729, -46.655981, 12.75, 3000), posicao)
+        assertFalse(posicao == Envio.Posicao(-23.56, -46.655981, 12.75, 3000))
     }
 
     private fun JSONObject.chaves(): Set<String> = keys().asSequence().toSet()

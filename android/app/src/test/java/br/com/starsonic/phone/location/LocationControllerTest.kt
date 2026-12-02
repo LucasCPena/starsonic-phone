@@ -80,10 +80,11 @@ class LocationControllerTest {
 
     private fun minutos(n: Int) = clock.advance(n * MINUTO)
 
-    // O celular andando: cada posição fica 100 m ao norte da anterior.
-    private fun andando() = Fix(norte(100.0 * ++passos), LON, 8.0, 2_000)
+    // O celular andando: cada posição fica 100 m ao norte da anterior. As duas são tiradas na hora do pedido (a idade
+    // 0), como a do GPS que liga para o pedido: uma posição tirada antes de o ciclo começar não vai (E3, E37).
+    private fun andando() = Fix(norte(100.0 * ++passos), LON, 8.0, 0)
 
-    private fun parado() = Fix(LAT, LON, 8.0, 2_000)
+    private fun parado() = Fix(LAT, LON, 8.0, 0)
 
     private fun norte(metros: Double) = LAT + Math.toDegrees(metros / 6_371_000.0)
 
@@ -264,7 +265,9 @@ class LocationControllerTest {
         ligar()
         source.proxima = ::andando
         comecar()
+        // O expediente acabou no servidor: a recusa e a consulta dizem o mesmo.
         api.aoMandar = Recusa(409, "foraDoExpediente")
+        api.estado = Ok(DENTRO.copy(dentro = false, muda = INICIO + 16 * HORA))
         minutos(1)   // a recusa para na hora
         assertFalse(ui.localizando)
         assertEquals(2, source.pedidos)
@@ -276,7 +279,7 @@ class LocationControllerTest {
     @Test
     fun testSemRedeMandaSoAMaisNova() {
         ligar()
-        val tiradas = (1..5).map { Fix(norte(100.0 * it), LON, 8.0, 1_000L * it) }
+        val tiradas = (1..5).map { Fix(norte(100.0 * it), LON, 8.0, 1_000L * (it - 1)) }
         var i = 0
         source.proxima = { tiradas.getOrNull(i++) }   // 5 posições, e depois nenhuma
         api.aoMandar = SemRede
@@ -458,15 +461,18 @@ class LocationControllerTest {
     @Test
     fun testDiagnosticoSemPosicao() {
         ligar()
-        source.proxima = { Fix(-23.561729, -46.655981, 12.75, 1_000) }
+        source.proxima = { Fix(-23.561729, -46.655981, 12.75, 0) }
         comecar()
         minutos(4)                                          // mandadas em 0, 2 e 4 min
         api.aoMandar = Recusa(503, "segredo-do-servidor")
         minutos(2)                                          // 6 min: a recusa que espera
         api.aoMandar = Recusa(409, "pausada")
         minutos(1)                                          // 7 min: a pausa
+        controller.stop()
+        clock.advance()
         val mandada = Regex("localização: posição mandada às \\d{2}:\\d{2}:\\d{2}")
-        assertEquals(3, notas.count { mandada.matches(it) })
+        // Só a primeira: as de 2 e 4 min vêm antes de passarem 10 min dela (E34).
+        assertEquals(1, notas.count { mandada.matches(it) })
         assertTrue(notas.contains("localização: ligada no expediente"))
         assertTrue(notas.contains("localização: parada (pausada)"))
         val proibidos = listOf("23.5", "23,5", "46.6", "46,6", "561729", "655981", "12.75", "12,75", CHAVE, "segredo")
@@ -579,16 +585,15 @@ class LocationControllerTest {
     @Test
     fun testPosicaoVelhaDemaisNaoVai() {
         ligar()
-        var primeira = true
-        source.proxima = {
-            if (primeira) Fix(LAT, LON, 8.0, 3_000).also { primeira = false } else null
-        }
+        // A posição vem no segundo pedido (o de 1 min), tirada 3 s antes dele; depois, nenhuma.
+        var vez = 0
+        source.proxima = { if (++vez == 2) Fix(LAT, LON, 8.0, 3_000) else null }
         api.aoMandar = SemRede
         comecar()
-        minutos(9)    // a guardada vai de novo a cada minuto, um minuto mais velha
+        minutos(10)   // 1 a 10 min: a guardada vai de novo a cada minuto, um minuto mais velha
         assertEquals((0..9).map { 3_000 + it * MINUTO }, posicoes.map { it.idadeMs })
         api.aoMandar = Ok(Unit)
-        minutos(1)    // 10 min: teria 603 s ao ir; sai sem ir
+        minutos(1)    // 11 min: teria 603 s ao ir; sai sem ir
         assertEquals(10, posicoes.size)
         minutos(5)
         assertEquals(10, posicoes.size)
@@ -643,6 +648,253 @@ class LocationControllerTest {
         assertEquals(2, consultas())
         assertTrue(ui.localizando)
     }
+
+    @Test
+    fun testPosicaoDeAntesDoCicloNaoVai() {
+        ligar()
+        // O Android responde na hora com uma posição que ele já tinha, tirada 5 s antes de o celular começar a
+        // localizar (antes do expediente); depois, as tiradas na hora do pedido.
+        var vez = 0
+        source.proxima = { if (++vez == 1) Fix(LAT, LON, 8.0, 5_000) else parado() }
+        comecar()
+        assertEquals(1, source.pedidos)
+        assertTrue(posicoes.isEmpty())
+        minutos(1)    // a seguinte, tirada depois do começo, vai
+        assertEquals(1, posicoes.size)
+        assertEquals(0L, posicoes.single().idadeMs)
+    }
+
+    @Test
+    fun testPosicaoDaPausaNaoVaiDepoisDoRetomar() {
+        ligar()
+        source.proxima = ::andando
+        comecar()
+        api.aoMandar = Recusa(409, "pausada")
+        minutos(1)    // a pausa
+        assertFalse(ui.localizando)
+        api.aoMandar = Ok(Unit)
+        val antes = posicoes.size
+        // O Retomar chega na consulta da hora, e o Android responde com uma posição de 5 min atrás, tirada na pausa.
+        source.proxima = { Fix(norte(1_000.0), LON, 8.0, 5 * MINUTO) }
+        clock.advance(HORA - MINUTO)
+        assertTrue(ui.localizando)
+        assertEquals(antes, posicoes.size)
+        source.proxima = ::andando
+        minutos(1)    // a seguinte, tirada depois do Retomar, vai
+        assertEquals(antes + 1, posicoes.size)
+    }
+
+    @Test
+    fun testForaDoExpedienteAntesDoMudaConsultaEmUmMinuto() {
+        ligar()
+        source.proxima = ::andando
+        comecar()     // a consulta: no expediente, até daqui a 8 h
+        // A recusa diz que a posição é de fora do expediente, e o muda da consulta ainda não chegou: o servidor e o
+        // celular discordam (uma posição de antes do começo, os relógios). Uma hora parado custaria caro.
+        api.aoMandar = Recusa(409, "foraDoExpediente")
+        minutos(1)
+        assertFalse(ui.localizando)
+        assertEquals(1, consultas())
+        api.aoMandar = Ok(Unit)
+        minutos(1)    // a consulta vem um período depois, e não na da hora
+        assertEquals(2, consultas())
+        assertTrue(ui.localizando)
+    }
+
+    @Test
+    fun testMudaQuePassouDormindoConsultaEmUmMinuto() {
+        ligar()
+        source.proxima = ::andando
+        api.estado = Ok(DENTRO.copy(muda = INICIO + 10 * MINUTO + 30_000))
+        comecar()
+        minutos(5)
+        // O celular dorme e passa do muda: o aviso dele e a consulta marcada para logo depois dele atrasam uma hora.
+        clock.dormir(HORA)
+        api.estado = Ok(DENTRO.copy(dentro = false, muda = INICIO + 24 * HORA))
+        minutos(1)    // a volta vê que a hora da parede passou do muda, e para
+        assertFalse(ui.localizando)
+        val antes = consultas()
+        minutos(1)    // a consulta vem um período depois, e não no aviso atrasado
+        assertEquals(antes + 1, consultas())
+        assertFalse(ui.localizando)
+    }
+
+    @Test
+    fun testEditarQueNaoEntraDesligaOGps() {
+        ligar()
+        source.proxima = ::andando
+        comecar()
+        assertTrue(ui.localizando)
+        assertTrue(ui.manda)
+        // O Editar grava a conta 2003 e consulta, e a entrada no chat como ela falha: o estado e as marcas eram os da
+        // pessoa de antes.
+        contas.save(conta.copy(ramal = "2003"))
+        api.aoEntrar = SemRede
+        controller.consultarAgora()
+        clock.advance()
+        val pedidos = source.pedidos
+        assertFalse(ui.localizando)
+        assertFalse(ui.manda)
+        assertEquals(EMPRESA, ui.empresa)   // continua ligado ao chat
+        minutos(10)                         // a entrada é tentada de novo a cada minuto, sem o GPS
+        assertEquals(pedidos, source.pedidos)
+        assertFalse(ui.localizando)
+        assertEquals(1, posicoes.size)
+        // A entrada dá certo: a consulta diz as marcas da pessoa nova, e ela localiza.
+        api.aoEntrar = Ok(Unit)
+        minutos(1)
+        assertTrue(ui.localizando)
+        assertEquals("2003\nBruno Lima", chatStore.load()?.entrouComo)
+    }
+
+    @Test
+    fun testEditarQueNaoEntraTiraAsMarcasDaPessoaDeAntes() {
+        ligar()
+        api.estado = Ok(DENTRO.copy(pausada = true))
+        comecar()
+        assertTrue(ui.manda)
+        assertTrue(ui.pausada)
+        contas.save(conta.copy(ramal = "2003"))
+        api.aoEntrar = SemRede
+        controller.consultarAgora()
+        clock.advance()
+        assertFalse(ui.manda)
+        assertFalse(ui.pausada)
+    }
+
+    @Test
+    fun testStopLimpaAUiMenosOQueFaltaNoCelular() {
+        ligar()
+        api.estado = Ok(DENTRO.copy(pausada = true))
+        access.tempoTodo = false
+        comecar()
+        assertEquals(EMPRESA, ui.empresa)
+        assertTrue(ui.pausada)
+        controller.stop()
+        clock.advance()
+        // Sem a empresa, o expediente e as marcas da pessoa de antes: depois do Sair, outra pessoa pode entrar.
+        assertEquals(LocationUi(faltaTempoTodo = true), ui)
+    }
+
+    @Test
+    fun testEmpresaNaTelaAntesDeEntrar() {
+        ligar(entrou = false)
+        var naEntrada: String? = null
+        api.duranteAEntrada = { naEntrada = ui.empresa }
+        comecar()
+        // Durante uma entrada lenta, o celular ligado já aparece ligado (e o Chat da empresa não pede o código).
+        assertEquals(EMPRESA, naEntrada)
+    }
+
+    @Test
+    fun testDiagnosticoDizPorQueParou() {
+        ligar()
+        source.proxima = ::parado
+        access.ligada = false
+        comecar()
+        minutos(3)
+        // A localização do próprio celular desligada não é a falta de permissão.
+        assertEquals(1, notas.count { it == "localização: parada (localização desligada no celular)" })
+        assertFalse(notas.contains("localização: parada (sem permissão)"))
+        access.ligada = true
+        access.tempoTodo = false
+        minutos(1)
+        assertEquals("localização: parada (sem permissão)", notas.last())
+        access.tempoTodo = true
+        minutos(1)
+        assertTrue(notas.contains("localização: ligada no expediente"))
+        // Sem conta: fora do chat, uma vez só, também com as consultas de depois.
+        contas.clear()
+        minutos(1)
+        controller.consultarAgora()
+        clock.advance()
+        assertEquals(1, notas.count { it == "localização: parada (fora do chat)" })
+        assertEquals("localização: parada (fora do chat)", notas.last())
+        // O serviço parou: a última linha diz isso, uma vez.
+        controller.stop()
+        clock.advance()
+        controller.stop()
+        clock.advance()
+        assertEquals(1, notas.count { it == "localização: parada (serviço parado)" })
+        assertEquals("localização: parada (serviço parado)", notas.last())
+        for (nota in notas) assertTrue(nota, PERMITIDAS.matches(nota))
+    }
+
+    @Test
+    fun testHoraDaPosicaoMandadaACadaDezMinutos() {
+        ligar()
+        source.proxima = ::andando
+        comecar()
+        minutos(25)   // andando, uma posição mandada por minuto
+        assertEquals(26, posicoes.size)
+        val mandada = Regex("localização: posição mandada às \\d{2}:\\d{2}:\\d{2}")
+        // A primeira depois de começar a localizar e, depois, no máximo uma a cada 10 min: a de 0, 10 e 20 min.
+        assertEquals(3, notas.count { mandada.matches(it) })
+        // A pausa e o Retomar (ao abrir o app): a primeira depois da volta vai ao diagnóstico, antes dos 10 min.
+        api.aoMandar = Recusa(409, "pausada")
+        minutos(1)
+        api.aoMandar = Ok(Unit)
+        controller.consultarAgora()
+        clock.advance()
+        assertEquals(4, notas.count { mandada.matches(it) })
+    }
+
+    // Localiza com um pedido ao GPS a caminho, que ainda não respondeu (o GPS demora).
+    private fun comPedidoACaminho() {
+        ligar()
+        source.segurar = true
+        comecar()
+        assertEquals(1, source.pedidos)
+        assertTrue(ui.localizando)
+        assertEquals(0, source.cancelados)
+    }
+
+    @Test
+    fun testPausaDesligaOGpsNaHora() {
+        comPedidoACaminho()
+        api.estado = Ok(DENTRO.copy(pausada = true))
+        controller.consultarAgora()   // a pausa, na consulta
+        clock.advance()
+        assertEquals(1, source.cancelados)
+    }
+
+    @Test
+    fun testFimDoExpedienteDesligaOGpsNaHora() {
+        api.estado = Ok(DENTRO.copy(muda = INICIO + 20_000))
+        comPedidoACaminho()
+        clock.advance(20_000)         // o muda, com o GPS ainda sem resposta
+        assertFalse(ui.localizando)
+        assertEquals(1, source.cancelados)
+    }
+
+    @Test
+    fun testStopDesligaOGpsNaHora() {
+        comPedidoACaminho()
+        controller.stop()
+        clock.advance()
+        assertEquals(1, source.cancelados)
+    }
+
+    @Test
+    fun testPermissaoQueSaiDesligaOGpsNaHora() {
+        comPedidoACaminho()
+        access.tempoTodo = false
+        minutos(1)                    // a volta sem a permissão: o GPS sai, e o pedido sem resposta com ele
+        assertEquals(1, source.pedidos)
+        assertEquals(1, source.cancelados)
+    }
+
+    @Test
+    fun testIdadeContaDaHoraEmQueAPosicaoChegou() {
+        ligar()
+        source.segurar = true
+        comecar()                                         // 0 s: o pedido sai
+        clock.advance(5_000)
+        source.esperando[0](Fix(LAT, LON, 8.0, 1_000))    // 5 s: a posição chega, tirada 1 s antes
+        clock.passar(30_000)                              // a thread do relógio presa num pedido ao chat por 30 s
+        clock.advance()                                   // só agora ela pula para a thread do relógio, e vai
+        assertEquals(1_000L + 30_000, posicoes.single().idadeMs)
+    }
 }
 
 private const val MINUTO = 60_000L
@@ -662,7 +914,8 @@ private val DENTRO = EstadoDoChat(
 /** As únicas linhas que o controlador escreve no diagnóstico. */
 private val PERMITIDAS = Regex(
     "localização: (ligada no expediente|posição mandada às \\d{2}:\\d{2}:\\d{2}|parada \\((fora do expediente|" +
-        "pausada|sem a marca|desligada na empresa|celular tirado do chat|sem permissão)\\))",
+        "pausada|sem a marca|desligada na empresa|celular tirado do chat|sem permissão|" +
+        "localização desligada no celular|fora do chat|serviço parado)\\))",
 )
 
 /** O relógio falso: só anda com [advance], e cada aviso roda na hora dele, na ordem (os marcados no caminho também). */
@@ -714,10 +967,14 @@ private class FakeApi : ChatApi {
     var aoMandar: Resposta<Unit> = Ok(Unit)
     var aoEntrar: Resposta<Unit> = Ok(Unit)
 
+    /** Roda no meio da entrada no chat (o servidor que demora a responder). */
+    var duranteAEntrada: () -> Unit = {}
+
     override fun ligar(codigo: String, aparelho: String): Resposta<Ligacao> = error("não usado")
 
     override fun entrar(chave: String, ramal: String, nome: String): Resposta<Unit> {
         chamadas += "entrar:$ramal"
+        duranteAEntrada()
         return aoEntrar
     }
 
@@ -733,25 +990,42 @@ private class FakeApi : ChatApi {
     }
 }
 
-/** A posição falsa: conta os pedidos e responde na hora com [proxima], ou segura a resposta ([segurar]). */
+/**
+ * A posição falsa: conta os pedidos e responde na hora com [proxima], ou segura a resposta ([segurar]). Um pedido
+ * segurado pode ser cancelado (o GPS desligado na hora: [cancelados]); a resposta dele ainda pode ser dada à mão, como
+ * a de um Android que respondeu tarde.
+ */
 private class FakeSource : PositionSource {
     var pedidos = 0
     var proxima: () -> Fix? = { null }
     var segurar = false
     val esperando = mutableListOf<(Fix?) -> Unit>()
 
+    /** Quantos pedidos segurados, ainda sem resposta, foram cancelados. */
+    var cancelados = 0
+
     /** O que cada pedido respondido na hora devolveu. */
     val dadas = mutableListOf<Fix?>()
 
-    override fun current(done: (Fix?) -> Unit) {
+    override fun current(done: (Fix?) -> Unit): PositionRequest {
         pedidos++
-        if (segurar) {
-            esperando += done
-            return
+        if (!segurar) {
+            val fix = proxima()
+            dadas += fix
+            done(fix)
+            return PositionRequest {}
         }
-        val fix = proxima()
-        dadas += fix
-        done(fix)
+        var aberto = true
+        esperando += { fix ->
+            aberto = false
+            done(fix)
+        }
+        return PositionRequest {
+            if (aberto) {
+                aberto = false
+                cancelados++
+            }
+        }
     }
 }
 
