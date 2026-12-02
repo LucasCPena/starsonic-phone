@@ -46,6 +46,8 @@ export function Aba({ vista, cliente, send, avisar }: Props) {
     const t = setInterval(() => setAgora(Date.now()), RELOGIO_MS);
     return () => clearInterval(t);
   }, []);
+  // Uma vista nova (uma posição que chegou) refaz o `agora`: sem isto, a idade sairia menor do que é, até 15 s.
+  useEffect(() => setAgora(Date.now()), [vista]);
 
   // A vista do mapa passa de um `Mapa` ao seguinte quando a janela troca de forma (o mapa é refeito).
   const memoria = useRef<Memoria | null>(null);

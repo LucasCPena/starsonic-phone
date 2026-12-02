@@ -148,6 +148,17 @@ test('a lista da janela normal', async ({ page }) => {
   await expect(linha(page, 'Bruno Lima')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 });
 
+test('a posição que chega com a aba aberta mostra a idade certa', async ({ page }) => {
+  // O relógio da lista anda de 15 em 15 s: a posição que chega entre duas voltas não pode parecer mais nova do que é.
+  const c = await cenario(`${EMPRESA} idade`, MOTORISTAS.slice(0, 1));
+  await abrir(page, c);
+  await abrirOMapa(page);
+  await expect(linha(page, 'Bruno Lima').locator('.mapa-sub')).toHaveText('ainda sem posição hoje');
+  await page.waitForTimeout(1500);
+  await c.motoristas[0].celular.enviarPosicao(-23.55, -46.63, 10, 2 * MIN);
+  await expect(linha(page, 'Bruno Lima').locator('.mapa-sub')).toHaveText('há 2 min');
+});
+
 test('a lista da janela grande', async ({ page }) => {
   const { c } = await motoristasDoQuadro(`${EMPRESA} grande`);
   await page.setViewportSize({ width: 1280, height: 800 });
