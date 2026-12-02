@@ -222,7 +222,7 @@ class LocationFlowTest {
     private fun pause() {
         openSettings()
         emulator.waitForText(SCHEDULE_LINE)
-        control("""{"pausada": true, "put": "409 pausada"}""")
+        control("""{"pausada": true}""")
         // Parado, o celular só manda de 2 em 2 min; 100 m adiante (50 m ou mais), ele manda na volta seguinte do ciclo,
         // no máximo 1 min depois, e o chat falso responde 409 pausada.
         position = MOVED_LAT to TEST_LON

@@ -164,6 +164,23 @@ class FakeChatTest(unittest.TestCase):
         estado = self.pedir("GET", CONSULTA, chave=chave)[1]
         self.assertEqual((estado["ligada"], estado["expediente"], estado["dentro"], estado["muda"]),
                          (False, None, False, None))
+        # O PUT responde o mesmo estado, na ordem do protocolo 13, também ao semLocalizacao: o primeiro que vale de
+        # desligada, naoManda, pausada e foraDoExpediente. As conferências do corpo vêm antes.
+        self.controle(manda=False, pausada=True, dentro=False)
+        for mudanca, erro in (({}, "desligada"), ({"ligada": True}, "naoManda"), ({"manda": True}, "pausada"),
+                              ({"pausada": False}, "foraDoExpediente")):
+            self.controle(**mudanca)
+            for corpo in (POSICAO, {"semLocalizacao": True}):
+                with self.subTest(erro=erro, corpo=corpo):
+                    self.assertEqual(self.pedir("PUT", MANDAR, corpo, chave), (409, {"erro": erro}))
+        self.assertEqual(self.pedir("PUT", MANDAR, dict(POSICAO, lat=91), chave),
+                         (400, {"erro": "invalido", "campo": "lat"}))
+        # Com o estado em ordem, vale o put do controle: o 409 pausada que só o PUT conhece.
+        self.controle(dentro=True)
+        self.assertEqual(self.pedir("PUT", MANDAR, POSICAO, chave), (204, None))
+        self.controle(put="409 pausada")
+        self.assertEqual(self.pedir("PUT", MANDAR, POSICAO, chave), (409, {"erro": "pausada"}))
+        self.assertFalse(self.pedir("GET", CONSULTA, chave=chave)[1]["pausada"])
         # O que o controle não conhece, ou fora do tipo, volta com o campo, e nada muda.
         for campos, campo in (({"put": "500"}, "put"), ({"ligada": "sim"}, "ligada"), ({"muda": "amanhã"}, "muda"),
                               ({"outro": 1}, "outro"), ({"pausada": True, "zerar": 1}, "zerar")):

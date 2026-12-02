@@ -18,19 +18,22 @@ As rotas do celular (JSON em UTF-8; a chave vai no cabeçalho Authorization: Bea
 - GET /api/v1/localizacao -> 200 com o estado do controle (abaixo) e o expediente padrão do servidor (de segunda a
   sexta, das 08:00 às 18:00). Sem pessoa no aparelho, manda e pausada são falsos; com a localização desligada,
   expediente e muda são null e dentro é falso. Quem diz se é expediente é o dentro do controle, nunca o relógio.
-- PUT /api/v1/localizacao/posicao, nesta ordem: 409 pessoa (ninguém entrou no aparelho); 403 proibido (o aparelho não
-  é um celular); 400 invalido (sem campo: um corpo que não dá para ler ou um campo do tipo errado; com o campo: lat,
-  lon, precisao ou idadeMs faltando ou fora do limite, o que o "semLocalizacao": true dispensa); e por último a resposta
-  que o controle escolheu (204 ou 409 pausada). O corpo de cada PUT com uma chave que vale fica guardado.
+- PUT /api/v1/localizacao/posicao, na ordem do protocolo 13: 409 pessoa (ninguém entrou no aparelho); 403 proibido (o
+  aparelho não é um celular); 400 invalido (sem campo: um corpo que não dá para ler ou um campo do tipo errado; com o
+  campo: lat, lon, precisao ou idadeMs faltando ou fora do limite, o que o "semLocalizacao": true dispensa); o estado
+  do controle, também com o semLocalizacao: 409 desligada, 409 naoManda, 409 pausada e 409 foraDoExpediente (pelo
+  dentro: o idadeMs não conta); e, passando por tudo, a resposta que o controle escolheu (204 ou 409 pausada). O corpo
+  de cada PUT com uma chave que vale fica guardado.
 - As três últimas, sem a chave ou com uma que o chat falso não deu -> 401 chave. Outra rota -> 404 naoEncontrado; um
   corpo de mais de 64 KiB -> 413 grande.
 
 A rota de controle /controle, sem chave:
 - POST {"zerar", "ligada", "dentro", "manda", "pausada", "muda", "put"} (todos opcionais) -> 204. O zerar (true) vem
   primeiro e volta ao começo: o estado padrão (ligada, dentro e manda verdadeiros, pausada falso, muda null e put
-  "204"), sem as chaves dadas, os PUTs e os pedidos. Cada outro campo presente muda só ele. O put é a resposta dos PUTs
-  daqui em diante: "204" ou "409 pausada". Um campo desconhecido ou de outro tipo -> 400 invalido, com o campo, e nada
-  muda.
+  "204"), sem as chaves dadas, os PUTs e os pedidos. Cada outro campo presente muda só ele. O ligada, o dentro, o manda
+  e o pausada valem na consulta e no PUT, como no servidor, e o muda só na consulta; o put é a resposta, daqui em
+  diante, dos PUTs que passam pelo estado: "204" ou "409 pausada" (uma pausa que só o PUT conhece). Um campo
+  desconhecido ou de outro tipo -> 400 invalido, com o campo, e nada muda.
 - GET -> 200 {"estado": {...}, "puts": [<o corpo de cada PUT, na ordem>], "pedidos": ["<método> <rota> <status>"...]};
   os pedidos são os das rotas do celular, também os recusados (os do controle ficam de fora).
 
@@ -212,7 +215,18 @@ class FakeChat:
                 valor = dados.get(campo)
                 if valor is None or not menor <= valor <= maior:   # um NaN também cai aqui
                     return _erro(400, "invalido", campo)
-        return RESPOSTAS_DO_PUT[self.estado["put"]]
+        # O estado do controle, na ordem do protocolo 13, também com o semLocalizacao: o PUT responde o que a consulta
+        # diz. Passando por ele, vale o put do controle.
+        estado = self.estado
+        if not estado["ligada"]:
+            return _erro(409, "desligada")
+        if not estado["manda"]:
+            return _erro(409, "naoManda")
+        if estado["pausada"]:
+            return _erro(409, "pausada")
+        if not estado["dentro"]:
+            return _erro(409, "foraDoExpediente")
+        return RESPOSTAS_DO_PUT[estado["put"]]
 
     def _controle(self, metodo, corpo):
         if metodo == "GET":
