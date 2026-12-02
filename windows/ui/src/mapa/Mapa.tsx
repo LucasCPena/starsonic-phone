@@ -27,6 +27,17 @@ interface Pino {
   chave: string;
 }
 
+/**
+ * O que o mapa que sai deixa para o que entra (a janela troca de normal para grande e o `Mapa` é refeito): a vista da
+ * pessoa, e até que `vez` do foco já foi aplicada (um foco ainda não aplicado continua valendo).
+ */
+export interface Memoria {
+  centro: L.LatLng;
+  zoom: number;
+  enquadrou: boolean;
+  vez: number;
+}
+
 interface Props {
   vista: VistaMapa;
   grande: boolean;
@@ -34,6 +45,8 @@ interface Props {
   agora: number;
   /** As imagens do mapa (MapaCliente.imagem). */
   imagem: MapaCliente['imagem'];
+  /** Guardada pela `Aba`: leva a vista de um `Mapa` ao seguinte. */
+  memoria: { current: Memoria | null };
 }
 
 const fusoDoPc = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -52,11 +65,12 @@ function iconeDoPino(rotulo: string, cinza: boolean): L.DivIcon {
   return L.divIcon({ html: dentro, className, iconSize: [0, 0], iconAnchor: [0, 0] });
 }
 
-export function Mapa({ vista, grande, foco, agora, imagem }: Props) {
+export function Mapa({ vista, grande, foco, agora, imagem, memoria }: Props) {
   const caixa = useRef<HTMLDivElement>(null);
   const mapa = useRef<L.Map | null>(null);
   const pinos = useRef(new Map<number, Pino>());
-  const enquadrou = useRef(false);
+  const enquadrou = useRef(memoria.current?.enquadrou ?? false);
+  const vezAplicada = useRef(memoria.current?.vez ?? 0);
   const creditos = useRef<L.Control.Attribution | null>(null);
   const credito = useRef('');
   // O que as funções dos efeitos leem sem refazer o mapa.
@@ -85,8 +99,8 @@ export function Mapa({ vista, grande, foco, agora, imagem }: Props) {
     const el = caixa.current;
     if (!el) return;
     const m = L.map(el, {
-      center: CENTRO_DO_BRASIL,
-      zoom: ZOOM_DO_BRASIL,
+      center: memoria.current?.centro ?? CENTRO_DO_BRASIL,
+      zoom: memoria.current?.zoom ?? ZOOM_DO_BRASIL,
       maxZoom: ZOOM_MAXIMO,
       attributionControl: false,
       zoomControl: false,
@@ -106,10 +120,15 @@ export function Mapa({ vista, grande, foco, agora, imagem }: Props) {
     tamanho.observe(el);
     return () => {
       tamanho.disconnect();
+      memoria.current = {
+        centro: m.getCenter(),
+        zoom: m.getZoom(),
+        enquadrou: enquadrou.current,
+        vez: vezAplicada.current,
+      };
       m.remove();
       mapa.current = null;
       pinos.current = new Map();
-      enquadrou.current = false;
       creditos.current = null;
       credito.current = '';
     };
@@ -170,9 +189,11 @@ export function Mapa({ vista, grande, foco, agora, imagem }: Props) {
     }
   }, [vista.motoristas, vista.dentro, vista.expediente, agora, grande]);
 
-  // O foco: uma `vez` nova leva o mapa ao pino (zoom 16) ou ao "Ver todos". A `vez` 0 é a vista de começo.
+  // O foco: uma `vez` nova leva o mapa ao pino (zoom 16) ou ao "Ver todos". A `vez` 0 é a vista de começo; uma `vez`
+  // já aplicada (por um mapa que saiu) não se repete.
   useEffect(() => {
-    if (foco.vez === 0) return;
+    if (foco.vez <= vezAplicada.current) return;
+    vezAplicada.current = foco.vez;
     if (foco.id === null) {
       verTodos();
       return;

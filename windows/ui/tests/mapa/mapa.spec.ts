@@ -238,12 +238,38 @@ test('a janela muda de tamanho', async ({ page }) => {
       Math.max(...caixas.map((r) => r[3]!)) >= mapa.y + mapa.height - 1
     );
   };
+  // A vista, sem depender do tamanho: onde o Bruno está em relação ao centro do mapa (o centro) e a distância entre o
+  // Bruno e o Gabriel (o zoom).
+  const vista = async () => {
+    const m = await centro(area(page));
+    const b = await centro(ponto(page, 'Bruno'));
+    const g = await centro(ponto(page, 'Gabriel'));
+    return [b.x - m.x, b.y - m.y, g.x - b.x, g.y - b.y].map(Math.round);
+  };
+  const igual = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]!) <= 2);
   await expect.poll(ocupa).toBe(true);
-  await page.setViewportSize({ width: 1100, height: 720 });
-  await expect.poll(ocupa).toBe(true);
+  // A pessoa mexe no mapa: arrasta e aproxima.
+  await arrastar(page);
+  await page.getByRole('button', { name: 'Aproximar' }).click();
+  let ultima: number[] = [];
+  await expect
+    .poll(async () => {
+      const v = await vista();
+      const parou = igual(v, ultima);
+      ultima = v;
+      return parou;
+    })
+    .toBe(true);
+  const combinada = [...ultima];
+  for (const largura of [1100, 400, 1100]) {
+    await page.setViewportSize({ width: largura, height: 720 });
+    await expect.poll(ocupa).toBe(true);
+    await expect.poll(async () => igual(await vista(), combinada), { message: `a vista em ${largura}` }).toBe(true);
+  }
   expect((await area(page).boundingBox())!.width).toBeGreaterThan(600);
   await page.setViewportSize({ width: 400, height: 720 });
   await expect.poll(ocupa).toBe(true);
+  await expect.poll(async () => igual(await vista(), combinada)).toBe(true);
   expect((await area(page).boundingBox())!.width).toBeLessThan(400);
 });
 

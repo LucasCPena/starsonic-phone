@@ -6,13 +6,13 @@
 // - O foco é do `Foco` (tipos.ts): um clique num nome ou no "Ver todos" dá uma `vez` nova.
 // - Um relógio só, a cada 15 s: o `agora` das idades da lista (e, depois, do mapa).
 // - O Pausar e o Retomar dizem a falha num toast (o `avisar` do app). A posição não vai a lugar nenhum além da vista.
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { useJanelaGrande } from '../layout';
 import type { Send } from '../types';
 import type { MapaCliente } from './cliente';
 import { linhaDoExpediente, voltaDaLocalizacao } from './estado';
 import { Lista } from './Lista';
-import { Mapa } from './Mapa';
+import { Mapa, type Memoria } from './Mapa';
 import {
   FORA_DO_EXPEDIENTE,
   MAPA,
@@ -47,6 +47,8 @@ export function Aba({ vista, cliente, send, avisar }: Props) {
     return () => clearInterval(t);
   }, []);
 
+  // A vista do mapa passa de um `Mapa` ao seguinte quando a janela troca de forma (o mapa é refeito).
+  const memoria = useRef<Memoria | null>(null);
   const focar = useCallback((id: number | null) => setFoco((f) => ({ id, vez: f.vez + 1 })), []);
   const pausa = async (m: Motorista) => {
     const { id } = m.pessoa;
@@ -80,7 +82,7 @@ export function Aba({ vista, cliente, send, avisar }: Props) {
   const volta = vista.dentro ? null : voltaDaLocalizacao(vista.muda, fuso, agora);
   const area = (
     <>
-      <Mapa vista={vista} grande={grande} foco={foco} agora={agora} imagem={imagem} />
+      <Mapa vista={vista} grande={grande} foco={foco} agora={agora} imagem={imagem} memoria={memoria} />
       {!vista.dentro && (
         <div class="mapa-cartao">
           <div class="mapa-cartao-titulo">{FORA_DO_EXPEDIENTE}</div>
