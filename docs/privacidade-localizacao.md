@@ -1,6 +1,6 @@
 # Starsonic Phone: a localização do motorista (chat 0.3)
 
-A partir do chat `0.3.0`, uma empresa cliente pode pedir que o celular dos seus motoristas diga onde eles estão durante o expediente, para o gerente ver num mapa no PC. Esta nota diz o que o servidor do chat faz com essa posição, para a Starsonic atualizar a política de privacidade do site (a página é da Starsonic) e para a empresa avisar os motoristas. O que o app do Android pede e mostra no celular terá a nota dele. O guia de quem instala é o passo 14 do `docs/chat-servidor.md`, e o protocolo, a seção 13 do `docs/chat-protocolo.md`.
+A partir do chat `0.3.0`, uma empresa cliente pode pedir que o celular dos seus motoristas diga onde eles estão durante o expediente, para o gerente ver num mapa no PC. Esta nota diz o que o servidor do chat faz com essa posição, para a Starsonic atualizar a política de privacidade do site (a página é da Starsonic) e para a empresa avisar os motoristas. O que o app do Windows do gerente faz com a posição está em "O PC do gerente (app do Windows 0.6)". O que o app do Android pede e mostra no celular terá a nota dele. O guia de quem instala é o passo 14 do `docs/chat-servidor.md`, e o protocolo, a seção 13 do `docs/chat-protocolo.md`.
 
 **Quem decide é a empresa cliente:** quem é localizado e em quais PCs o mapa aparece. Ela responde por avisar os motoristas, e a Starsonic guarda e repassa. A localização vem desligada: só passa a valer quando a empresa pede à Starsonic. Vale o jurídico da Starsonic olhar o contrato com os clientes antes de ligar a localização da primeira empresa. Esta nota não é uma orientação jurídica.
 
@@ -30,6 +30,15 @@ A partir do chat `0.3.0`, uma empresa cliente pode pedir que o celular dos seus 
 
   Só o servidor do chat fala com o servidor de mapas: nem o PC do gerente nem o celular falam com ele. O servidor de mapas recebe os pedidos de imagem do servidor do chat na hora em que o mapa os faz. Cada pedido leva só o zoom, os números da imagem e o nome do programa do chat: nunca uma posição ou o nome de alguém. A cópia também não guarda posição nem nome. Mas os pedidos e a cópia mostram as áreas que os mapas da empresa olharam e quando: num zoom alto, cada imagem é um quadrado de uns 75 a 300 metros de lado, e a área olhada fica perto de onde havia um motorista. A cópia guarda isso pelos prazos da lista acima, também depois do fim do expediente. Ela fica fora da cópia de segurança.
 
+## O PC do gerente (app do Windows 0.6)
+
+O app do Windows `0.6.0` mostra a aba `Mapa` só no PC que a empresa marcou com "Mostra o mapa" (e só com a localização da empresa ligada). O que ele faz com os dados:
+
+- **As posições ficam só na memória da tela.** O PC pede a lista dos motoristas ao servidor, que a entrega com `Cache-Control: no-store` (o PC não a guarda). O app desenha os pinos e a lista com ela, e a esquece quando a aba some (a marca do PC sai, a localização é desligada) e quando o app fecha. Não há histórico no PC.
+- **Nada da posição vai ao console, ao diagnóstico, a um arquivo, a uma mensagem de erro nem a um aviso.** O app também não escreve no diagnóstico o zoom e os números das imagens que pede.
+- **As imagens do mapa ficam no cache do app por até um dia.** O servidor as entrega com `Cache-Control: private, max-age=86400`, e o PC marcado as guarda no cache do app. Elas mostram as áreas que o mapa olhou: num zoom alto, cada imagem é um quadrado de uns 75 a 300 metros de lado, perto de onde havia um motorista. Valem aqui as mesmas palavras da cópia do servidor ("As imagens do mapa", acima): as imagens não têm posição nem nome, mas mostram as áreas que os mapas da empresa olharam e quando.
+- **O PC só fala com o servidor do chat.** As imagens vêm dele, nunca do servidor de mapas de fora.
+
 ## Como parar
 
 1. **A empresa pede à Starsonic.** A localização é ligada e desligada, e as marcas são postas e tiradas, na página de administração do chat, que o técnico da Starsonic cuida. Desligada a localização, ou tirada a marca da pessoa, a posição some na hora e o celular para de mandar.
@@ -43,7 +52,8 @@ A partir do chat `0.3.0`, uma empresa cliente pode pedir que o celular dos seus 
 3. Quem vê: só os computadores que a empresa marcou. A Starsonic não vê a posição nas páginas dela, e só guarda e repassa.
 4. Armazenamento: só a última posição, só na memória do servidor, apagada nas situações acima e a cada reinício. Não há histórico, e a posição não entra na cópia de segurança. O banco guarda só as marcas, a pausa (com quem pausou e quando), o tipo de cada aparelho e o expediente.
 5. As imagens do mapa vêm de um servidor de mapas de fora (por padrão, o OpenStreetMap), que recebe os pedidos de imagem do servidor, nunca uma posição ou o nome de alguém. O servidor guarda uma cópia delas por empresa, pelo menos 7 dias e até 30 dias sem uso, com a data do último pedido de cada uma. Os pedidos e a cópia mostram as áreas que os mapas da empresa olharam e quando; num zoom alto, isso fica perto de onde havia um motorista.
-6. Como parar, como acima.
+6. O PC do gerente: as posições só na memória da tela, sem cópia em arquivo, e as imagens do mapa no cache do app por até um dia, como acima.
+7. Como parar, como acima.
 
 ## O que não mudou
 
