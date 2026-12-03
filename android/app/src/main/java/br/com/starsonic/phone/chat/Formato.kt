@@ -70,7 +70,7 @@ fun pessoasDaBusca(pessoas: List<Pessoa>, busca: String): List<Pessoa> {
     return pessoas.filter { fold(it.nome).contains(termo) || it.ramal.contains(texto) }
 }
 
-private fun primeiroNome(nome: String): String =
+internal fun primeiroNome(nome: String): String =
     nome.trim().split(Regex("\\s+")).firstOrNull()?.takeIf { it.isNotEmpty() } ?: nome
 
 /**

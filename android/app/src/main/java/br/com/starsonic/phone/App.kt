@@ -1,6 +1,8 @@
 package br.com.starsonic.phone
 
 import android.app.Application
+import android.app.PendingIntent
+import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -15,6 +17,7 @@ import br.com.starsonic.phone.call.CallUi
 import br.com.starsonic.phone.call.IncomingCallNotifier
 import br.com.starsonic.phone.chat.Anexos
 import br.com.starsonic.phone.chat.AndroidAnexos
+import br.com.starsonic.phone.chat.AndroidChatAvisos
 import br.com.starsonic.phone.chat.AvisosDoChat
 import br.com.starsonic.phone.chat.ChatApi
 import br.com.starsonic.phone.chat.ChatLinker
@@ -48,6 +51,7 @@ import br.com.starsonic.phone.engine.Transport
 import br.com.starsonic.phone.location.AndroidLocationAccess
 import br.com.starsonic.phone.location.AndroidPositionSource
 import br.com.starsonic.phone.location.LocationController
+import br.com.starsonic.phone.main.MainActivity
 import br.com.starsonic.phone.service.Connection
 import br.com.starsonic.phone.service.SipService
 import br.com.starsonic.phone.service.Status
@@ -304,8 +308,20 @@ class App : Application() {
      * ligações nem a localização. Os downloads (os arquivos e as miniaturas) têm duas threads só deles
      * ("starsonic-chat-baixar"): um arquivo de 25 MB numa rede lenta não segura a volta do canal, a lista nem os
      * envios. A ligação em andamento tira o som dos avisos, e o Não perturbe os cala. Os arquivos ficam na
-     * [pastaDoChat], que a troca de pessoa e o Sair apagam. Por ora, sem notificações ([AvisosDoChat.NENHUM]).
+     * [pastaDoChat], que a troca de pessoa e o Sair apagam. Os avisos são as notificações ([AndroidChatAvisos]).
      */
+    private val avisosDoChat: AvisosDoChat by lazy {
+        AndroidChatAvisos(this) { conversa ->
+            val intent = Intent(this, MainActivity::class.java)
+                .setAction(MainActivity.ACTION_CONVERSA)
+                .putExtra(MainActivity.EXTRA_CONVERSA, conversa)
+                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            PendingIntent.getActivity(
+                this, conversa.toInt(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+    }
+
     val chat: ChatSessao by lazy {
         val userAgent = "$USER_AGENT/${BuildConfig.VERSION_NAME}"
         val rede = Executors.newFixedThreadPool(3) { tarefa ->
@@ -320,7 +336,7 @@ class App : Application() {
             chatLinker,
             chatStore,
             store,
-            AvisosDoChat.NENHUM,
+            avisosDoChat,
             DeviceClock(),
             rede,
             aleatorio = { Math.random() },

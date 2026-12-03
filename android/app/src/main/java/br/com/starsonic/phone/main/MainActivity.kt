@@ -733,6 +733,10 @@ class MainActivity : ComponentActivity() {
         /** A notificação de ligação perdida: abre o app no Recentes. */
         const val ACTION_RECENTS = "br.com.starsonic.phone.action.RECENTES"
 
+        /** O toque na notificação de uma conversa do chat: o [EXTRA_CONVERSA] (Long) diz qual. */
+        const val ACTION_CONVERSA = "br.com.starsonic.phone.action.CONVERSA"
+        const val EXTRA_CONVERSA = "conversa"
+
         private const val STATE_TAB = "aba"
         private const val STATE_SCREEN = "tela"
         private const val STATE_EDIT_MESSAGE = "aviso-editar"
