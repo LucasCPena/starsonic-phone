@@ -92,6 +92,18 @@ class FotosTest {
     }
 
     @Test
+    fun jpeg_oApp13DoPhotoshopSaiInteiro_eAImagemFicaIgual() {
+        // O APP13 ("Photoshop 3.0") guarda o IPTC (a cidade, o estado e o país: aqui, a cidade 2:90) e pode levar um
+        // Exif (0x0422) ou um XMP (0x0424) com o GPS. Ele sai inteiro, antes da imagem e entre as varreduras.
+        val iptc = segmento(0xED, latin1("Photoshop 3.0") + byteArrayOf(0) + latin1("8BIM") +
+            byteArrayOf(4, 4, 0, 0, 0, 0, 0, 13, 0x1C, 2, 90, 0, 8) + latin1("Curitiba"))
+        val primeira = varredura(0x11, FF, 0, 0x22)
+        val segunda = varredura(0x33, 0x44)
+        val original = SOI + iptc + DQT + primeira + iptc + segunda + EOI
+        assertArrayEquals(SOI + DQT + primeira + segunda + EOI, semGps(original))
+    }
+
+    @Test
     fun jpeg_osMetadadosEntreAsVarreduras_tambemSaemSemOLugar() {
         val primeira = varredura(0x11, FF, 0, 0x22)
         val segunda = varredura(0x33, 0x44)

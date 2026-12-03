@@ -30,7 +30,8 @@ fun tipoDaFoto(bytes: ByteArray): String? = when {
  * - **o JPEG:** os segmentos até o SOS. No APP1 do Exif, o IFD de GPS fica vazio: os valores de cada entrada (os que
  *   passam de 4 bytes, no offset deles) e as entradas são zerados, e a contagem vai a 0; o resto do Exif (a orientação)
  *   fica. Um Exif que não se lê inteiro (um offset para fora, um tipo que não existe no IFD de GPS) sai todo. O APP1 do
- *   XMP sai, e o índice MPF (das imagens que vêm depois do fim) também. Do SOS até o EOI da imagem, os bytes ficam
+ *   XMP sai, o APP13 do Photoshop (o IPTC, com a cidade e o país, e os blocos de Exif e de XMP dele) também, e o índice
+ *   MPF (das imagens que vêm depois do fim) também. Do SOS até o EOI da imagem, os bytes ficam
  *   iguais; o fim é achado pelos segmentos (nos dados da varredura, o 0xFF 0x00 e os RSTn são dados, e um segmento
  *   entre as varreduras é pulado pelo tamanho dele), e o que vem depois do EOI sai: o vídeo de uma foto com movimento,
  *   o mapa de ganho do Ultra HDR, qualquer resto. Os metadados entre as varreduras passam pela mesma regra. Antes da
@@ -71,6 +72,7 @@ private const val SOS = 0xDA
 private const val EOI = 0xD9
 private const val APP1 = 0xE1
 private const val APP2 = 0xE2
+private const val APP13 = 0xED
 private val RST = 0xD0..0xD7
 private val APPS = 0xE0..0xEF
 
@@ -121,10 +123,11 @@ private fun jpegSemGps(b: ByteArray): ByteArray {
                     if (naImagem && marcador !in APPS) saida.write(b, p, b.size - p)
                     break
                 }
-                if (marcador == APP1 || marcador == APP2) {
-                    segmentoSemLugar(b.copyOfRange(p, fim))?.let { saida.write(it) }
-                } else {
-                    saida.write(b, p, fim - p)
+                when (marcador) {
+                    // O APP13 do Photoshop (o IPTC, com a cidade e o país, e os blocos de Exif e de XMP) sai inteiro.
+                    APP13 -> {}
+                    APP1, APP2 -> segmentoSemLugar(b.copyOfRange(p, fim))?.let { saida.write(it) }
+                    else -> saida.write(b, p, fim - p)
                 }
                 if (marcador == SOS) naImagem = true
                 p = fim
