@@ -348,6 +348,9 @@ abstract class SessaoDeTeste {
     protected val contas = FakeContas()
     protected val avisos = FakeAvisos()
     protected val rede = FakeRede()
+
+    /** A rede só dos downloads (os arquivos e as miniaturas). */
+    protected val redeDosDownloads = FakeRede()
     protected val notas = mutableListOf<String>()
     protected val anexos = FakeAnexos()
 
@@ -362,6 +365,7 @@ abstract class SessaoDeTeste {
         naoPerturbe = { false },
         anexos = anexos,
         pasta = pasta,
+        redeDosDownloads = redeDosDownloads,
         limparArquivos = {},
         note = { notas += it },
     )

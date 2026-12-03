@@ -301,13 +301,18 @@ class App : Application() {
      * O chat da pessoa da conta, só na memória: o serviço do ramal o começa e o para, e o monitor da rede dele diz
      * quando ela sai e volta. Ele tem um relógio só dele (o estado, numa thread própria) e três threads para a rede
      * ("starsonic-chat-rede"): um pedido ao chat, que pode esperar a rede por segundos, não segura os avisos das
-     * ligações nem a localização. A ligação em andamento tira o som dos avisos, e o Não perturbe os cala. Os arquivos
-     * ficam na [pastaDoChat], que a troca de pessoa e o Sair apagam. Por ora, sem notificações ([AvisosDoChat.NENHUM]).
+     * ligações nem a localização. Os downloads (os arquivos e as miniaturas) têm duas threads só deles
+     * ("starsonic-chat-baixar"): um arquivo de 25 MB numa rede lenta não segura a volta do canal, a lista nem os
+     * envios. A ligação em andamento tira o som dos avisos, e o Não perturbe os cala. Os arquivos ficam na
+     * [pastaDoChat], que a troca de pessoa e o Sair apagam. Por ora, sem notificações ([AvisosDoChat.NENHUM]).
      */
     val chat: ChatSessao by lazy {
         val userAgent = "$USER_AGENT/${BuildConfig.VERSION_NAME}"
         val rede = Executors.newFixedThreadPool(3) { tarefa ->
             Thread(tarefa, "starsonic-chat-rede").apply { isDaemon = true }
+        }
+        val redeDosDownloads = Executors.newFixedThreadPool(2) { tarefa ->
+            Thread(tarefa, "starsonic-chat-baixar").apply { isDaemon = true }
         }
         ChatSessao(
             conversasApi,
@@ -323,6 +328,7 @@ class App : Application() {
             naoPerturbe = { callSettings.settings.value.doNotDisturb },
             anexos = anexosDoChat,
             pasta = pastaDoChat,
+            redeDosDownloads = redeDosDownloads,
             limparArquivos = pastaDoChat::limparTudo,
             note = ::note,
         )

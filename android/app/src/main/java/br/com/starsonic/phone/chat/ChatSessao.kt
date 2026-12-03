@@ -52,19 +52,20 @@ import kotlinx.coroutines.suspendCancellableCoroutine
  *   dele, e o [tentarDeNovo] manda só o que falta: depois do upload, só a mensagem; depois do 400 do campo
  *   "arquivo", o upload de novo. O arquivo preparado sai quando a mensagem chega, quando a conversa sai da lista e na
  *   troca de pessoa.
- * - **Os downloads** ([arquivo], [miniatura]) vão para a pasta da pessoa da vez ([PastaDoChat]): o que já está lá não
- *   baixa de novo, e o mesmo arquivo pedido de novo espera o download que já vai. O 410 é "Arquivo expirado", e a
- *   mensagem dele na conversa aberta passa a expirada.
+ * - **Os downloads** ([arquivo], [miniatura]) vão para a pasta da pessoa da vez ([PastaDoChat]), pela rede só deles
+ *   ([redeDosDownloads]): um arquivo grande numa rede lenta não segura a volta do canal, a lista nem os envios. O que
+ *   já está na pasta não baixa de novo, e o mesmo arquivo pedido de novo espera o download que já vai. O 410 é
+ *   "Arquivo expirado", e a mensagem dele na conversa aberta passa a expirada.
  * - **As ações das telas** ([colegas], [criarDupla]…) vão uma vez cada e devolvem o [Resultado], com o texto da falha
  *   ([textoDaFalha]). A conversa que uma tela cria entra na lista na hora, e o grupo de que a pessoa sai sai dela.
  *
  * Threads: o estado vive na thread do [relogio] (um relógio só do chat), e os métodos públicos pulam para ela e voltam
- * na hora. A rede, que bloqueia, vai para o executor [rede]; cada resposta volta à thread do estado e só vale se a vez
- * ainda é a mesma (ela sobe a cada troca de pessoa, [stop], e conexão nova ou que acaba). Os avisos do canal também
- * pulam para ela, e só valem os da conexão da vez. Os pedidos da pessoa (os envios, os anexos, os downloads, as
- * páginas, a leitura e as ações) não dependem da conexão: a resposta deles vale enquanto a pessoa for a mesma
- * ([vezDaPessoa]), também depois de uma volta do canal. O 409 "pessoa" neles entra de novo e pede mais uma vez. O que
- * um preparo ou um download de outra pessoa deixa na pasta sai quando a resposta volta.
+ * na hora. A rede, que bloqueia, vai para o executor [rede] (os downloads, para o [redeDosDownloads]); cada resposta
+ * volta à thread do estado e só vale se a vez ainda é a mesma (ela sobe a cada troca de pessoa, [stop], e conexão nova
+ * ou que acaba). Os avisos do canal também pulam para ela, e só valem os da conexão da vez. Os pedidos da pessoa (os
+ * envios, os anexos, os downloads, as páginas, a leitura e as ações) não dependem da conexão: a resposta deles vale
+ * enquanto a pessoa for a mesma ([vezDaPessoa]), também depois de uma volta do canal. O 409 "pessoa" neles entra de
+ * novo e pede mais uma vez. O que um preparo ou um download de outra pessoa deixa na pasta sai quando a resposta volta.
  */
 class ChatSessao(
     private val api: ConversasApi,
@@ -80,6 +81,7 @@ class ChatSessao(
     private val naoPerturbe: () -> Boolean,
     private val anexos: Anexos,
     private val pasta: PastaDoChat,
+    private val redeDosDownloads: Executor,
     private val limparArquivos: () -> Unit,
     private val note: (String) -> Unit,
 ) {
@@ -1168,6 +1170,8 @@ class ChatSessao(
                 destino?.let { apagarOBaixado(it, miniatura) }
                 acabou(Resultado.Falha(null))
             },
+            // A rede só dos downloads: um arquivo grande numa rede lenta não segura o resto.
+            naRede = redeDosDownloads,
         ) { r, chave ->
             val resultado = when {
                 r is Resposta.Ok -> Resultado.Ok(checkNotNull(destino))
@@ -1205,20 +1209,21 @@ class ChatSessao(
         if (!miniatura) destino.parentFile?.delete()
     }
 
-    // Um pedido como a pessoa da vez (a chave e o id dela), na rede, com o 409 "pessoa" tratado ([comAPessoa]). A
-    // resposta volta à thread do estado e vai para o [depois] só se a pessoa ainda é a mesma; sem a pessoa no chat, ou
-    // com outra, vai para o [outra]. Um pedido que ainda não saiu quando a pessoa troca não sai mais: ele iria como a
-    // pessoa nova.
+    // Um pedido como a pessoa da vez (a chave e o id dela), na rede (a [rede], ou a dos downloads), com o 409 "pessoa"
+    // tratado ([comAPessoa]). A resposta volta à thread do estado e vai para o [depois] só se a pessoa ainda é a
+    // mesma; sem a pessoa no chat, ou com outra, vai para o [outra]. Um pedido que ainda não saiu quando a pessoa troca
+    // não sai mais: ele iria como a pessoa nova.
     private fun <T> comoAPessoa(
         pedido: (chave: String, eu: Long) -> Resposta<T>,
         outra: () -> Unit = {},
+        naRede: Executor = rede,
         depois: (r: Resposta<T>, chave: String) -> Unit,
     ) {
         val chave = chaveDaPessoa
         val eu = ui.value.eu
         if (chave == null || eu == null) return outra()
         val dela = vezDaPessoa
-        rede.execute {
+        naRede.execute {
             val r = if (vezDaPessoa != dela) {
                 null
             } else {

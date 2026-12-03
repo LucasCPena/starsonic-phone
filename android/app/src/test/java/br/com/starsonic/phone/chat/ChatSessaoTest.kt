@@ -244,6 +244,7 @@ class ChatSessaoTest {
             override fun preparar(anexo: AnexoEscolhido, pessoa: Long): Preparado? = error("não usado")
         },
         pasta = PastaDoChat(File("nao-usada")),
+        redeDosDownloads = { error("não usado") },
         limparArquivos = { arquivosLimpos++ },
         note = { notas += it },
     )

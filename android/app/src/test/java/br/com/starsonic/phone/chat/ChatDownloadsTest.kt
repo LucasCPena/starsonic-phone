@@ -79,16 +79,40 @@ class ChatDownloadsTest : SessaoDeTeste() {
     @Test
     fun oMesmoArquivoPedidoDeNovoEnquantoBaixa_esperaOMesmoDownload() {
         pronto(dupla(7, ANA, comArquivo(105, 7, PROPOSTA)))
-        rede.segurando = true
+        redeDosDownloads.segurando = true
         val primeiro = pedir { arquivo(PROPOSTA) }
         val segundo = pedir { arquivo(PROPOSTA) }
         clock.advance()
-        rede.soltar()
+        redeDosDownloads.soltar()
         clock.advance()
         val destino = pasta.arquivo(BRUNO.id, PROPOSTA)
         assertEquals(Resultado.Ok(destino), primeiro.deu())
         assertEquals(Resultado.Ok(destino), segundo.deu())
         assertEquals(1, pedidosDe("baixarArquivo").size)
+    }
+
+    @Test
+    fun umDownloadPresoNaRedeDele_naoSeguraOTextoNemAsPaginas() {
+        pronto(dupla(7, ANA, comArquivo(105, 7, PROPOSTA)))
+        // O arquivo e a miniatura estão presos (uma rede lenta), cada um no executor dos downloads.
+        redeDosDownloads.segurando = true
+        val download = pedir { arquivo(PROPOSTA) }
+        val miniatura = pedir { miniatura(FOTO) }
+        clock.advance()
+        // A página da conversa e o texto saem mesmo assim, pela rede de sempre.
+        abrir(7, comArquivo(105, 7, PROPOSTA))
+        fazer { enviarTexto("Recebi, obrigado.") }
+        assertEquals(listOf("mensagens:7"), pedidosDe("mensagens"))
+        assertEquals(listOf("enviar:7"), pedidosDe("enviar"))
+        assertTrue(aberta.pendentes.isEmpty())
+        assertTrue(api.pedidos.none { it.startsWith("baixar") })
+        assertFalse(download.isCompleted)
+        assertFalse(miniatura.isCompleted)
+        // Soltos, os downloads acabam.
+        redeDosDownloads.soltar()
+        clock.advance()
+        assertEquals(Resultado.Ok(pasta.arquivo(BRUNO.id, PROPOSTA)), download.deu())
+        assertEquals(pasta.miniatura(BRUNO.id, FOTO.id), miniatura.deu())
     }
 
     @Test
