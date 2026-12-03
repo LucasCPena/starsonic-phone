@@ -17,6 +17,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.SequenceInputStream
 
 /** O arquivo tem até 25 MB, 26.214.400 bytes (`docs/chat-protocolo.md`, seção 6). */
 internal const val MAX_ARQUIVO = 26_214_400L
@@ -25,9 +26,9 @@ internal const val MAX_ARQUIVO = 26_214_400L
 internal const val MAX_ANEXOS = 10
 
 /**
- * Um anexo pronto para subir: o [nome], o [tipo] e o [tamanho] do upload (o da foto já sem o GPS), o [abrir] de cada
- * tentativa (um fluxo novo, do começo do arquivo, que quem lê fecha), a [miniatura] JPEG de uma foto (null sem ela) e
- * o [descartar], que apaga o temporário dele e nunca lança.
+ * Um anexo pronto para subir: o [nome], o [tipo] (o de uma foto é o que os bytes dela mostram) e o [tamanho] do upload
+ * (o da foto já sem o GPS), o [abrir] de cada tentativa (um fluxo novo, do começo do arquivo, que quem lê fecha), a
+ * [miniatura] JPEG de uma foto (null sem ela) e o [descartar], que apaga o temporário dele e nunca lança.
  */
 data class Preparado(
     val nome: String,
@@ -50,8 +51,9 @@ interface Anexos {
     fun descrever(uri: String): AnexoEscolhido?
 
     /**
-     * O [anexo] pronto para subir, com os temporários na pasta do envio da [pessoa]. null: ele não lê, ou passa de
-     * 25 MB. Lê o arquivo: fora da thread principal.
+     * O [anexo] pronto para subir, com os temporários na pasta do envio da [pessoa]. Os primeiros bytes dele decidem se
+     * ele é uma foto ([tipoDaFoto]), e não o tipo que o app declarou. null: ele não lê, ou passa de 25 MB. Lê o
+     * arquivo: fora da thread principal.
      */
     fun preparar(anexo: AnexoEscolhido, pessoa: Long): Preparado?
 }
@@ -59,11 +61,14 @@ interface Anexos {
 /**
  * Os [Anexos] do Android, pelo ContentResolver: os endereços são os que os apps dão (o seletor de fotos, o dos
  * arquivos e o FileProvider da câmera), e os temporários ficam na pasta do envio da pessoa ([PastaDoChat.envio]).
- * - **Uma foto** ([ehFoto]) é lida inteira, até 25 MB, e vai sem o GPS ([semGps]) para um temporário. A miniatura é um
- *   JPEG de até 480 px no lado maior e até 200 KiB, já de pé (girada pela orientação do Exif) e com fundo branco no
- *   lugar da transparência; a foto que não decodifica vai sem ela.
- * - **Outro arquivo** nunca fica inteiro na memória: com o tamanho que o app diz, cada tentativa lê de novo do app;
- *   sem ele, uma cópia vai para um temporário, medida no caminho (acima de 25 MB, nada fica).
+ * - **Uma foto** (pelos primeiros bytes: [tipoDaFoto]; um JPEG declarado "image/jpg" ou um PNG declarado
+ *   "application/octet-stream" também) é lida inteira, até 25 MB, e vai sem o GPS ([semGps]) para um temporário; ela
+ *   sobe com o tipo que os bytes mostram. A miniatura é um JPEG de até 480 px no lado maior e até 200 KiB, já de pé
+ *   (girada pela orientação do Exif) e com fundo branco no lugar da transparência; a foto que não decodifica vai sem
+ *   ela.
+ * - **Outro arquivo** sobe com o tipo declarado e nunca fica inteiro na memória: com o tamanho que o app diz, cada
+ *   tentativa lê de novo do app; sem ele, uma cópia vai para um temporário, medida no caminho (acima de 25 MB, nada
+ *   fica).
  *
  * Nada vai a log: nem o nome, nem a imagem.
  */
@@ -100,25 +105,46 @@ class AndroidAnexos(context: Context, private val pasta: PastaDoChat) : Anexos {
         -1L
     }
 
+    // O começo do arquivo decide o caminho ([tipoDaFoto]): uma foto, pelos bytes, sobe como foto e com o tipo que eles
+    // mostram, seja qual for o tipo que o app declarou; o resto sobe como arquivo, com o tipo declarado.
     override fun preparar(anexo: AnexoEscolhido, pessoa: Long): Preparado? {
         if (anexo.tamanho > MAX_ARQUIVO) return null
         val endereco = Uri.parse(anexo.uri)
-        return if (ehFoto(anexo.tipo)) {
-            prepararAFoto(anexo, endereco, pessoa)
-        } else {
-            prepararOArquivo(anexo, endereco, pessoa)
+        abrir(endereco).use { entrada ->
+            val comeco = lerOComeco(entrada)
+            val foto = tipoDaFoto(comeco)
+            // O arquivo inteiro: o começo que já foi lido e o resto do fluxo.
+            val inteiro = SequenceInputStream(ByteArrayInputStream(comeco), entrada)
+            return when {
+                foto != null -> prepararAFoto(anexo.nome, foto, inteiro, pessoa)
+                // Com o tamanho que o app diz, cada tentativa lê de novo do app (e ele abriu agora).
+                anexo.tamanho >= 0 -> Preparado(anexo.nome, anexo.tipo, anexo.tamanho, { abrir(endereco) }, null) {}
+                else -> copiarOArquivo(anexo, inteiro, pessoa)
+            }
         }
     }
 
-    // A foto: lida inteira (até 25 MB), sem o GPS, num temporário, com a miniatura. A grande demais para a memória vale
-    // como a que não lê.
-    private fun prepararAFoto(anexo: AnexoEscolhido, endereco: Uri, pessoa: Long): Preparado? {
+    // Os primeiros bytes do arquivo, os que bastam ao tipoDaFoto (menos, num arquivo menor que eles).
+    private fun lerOComeco(entrada: InputStream): ByteArray {
+        val comeco = ByteArray(BYTES_DO_TIPO_DA_FOTO)
+        var lidos = 0
+        while (lidos < comeco.size) {
+            val n = entrada.read(comeco, lidos, comeco.size - lidos)
+            if (n < 0) break
+            lidos += n
+        }
+        return comeco.copyOf(lidos)
+    }
+
+    // A foto da [entrada]: lida inteira (até 25 MB), sem o GPS, num temporário, com a miniatura, e com o [tipo] que os
+    // bytes dela mostram. A grande demais para a memória vale como a que não lê.
+    private fun prepararAFoto(nome: String, tipo: String, entrada: InputStream, pessoa: Long): Preparado? {
         val temporario = File.createTempFile(PREFIXO, SUFIXO, pasta.envio(pessoa))
         try {
-            abrir(endereco).use { copiarEMedir(it, temporario, MAX_ARQUIVO) } ?: return null
-            val foto = semGpsNoArquivo(temporario, anexo.tipo)
+            copiarEMedir(entrada, temporario, MAX_ARQUIVO) ?: return null
+            val foto = semGpsNoArquivo(temporario)
             val miniatura = miniaturaDe(foto)
-            return Preparado(anexo.nome, anexo.tipo, foto.size.toLong(), { FileInputStream(temporario) }, miniatura) {
+            return Preparado(nome, tipo, foto.size.toLong(), { FileInputStream(temporario) }, miniatura) {
                 apagar(temporario)
             }
         } catch (e: Exception) {
@@ -131,23 +157,19 @@ class AndroidAnexos(context: Context, private val pasta: PastaDoChat) : Anexos {
     }
 
     // A foto do [arquivo] sem o GPS, gravada nele mesmo: os bytes dela, já limpos (os lidos saem da memória aqui).
-    private fun semGpsNoArquivo(arquivo: File, tipo: String): ByteArray {
+    private fun semGpsNoArquivo(arquivo: File): ByteArray {
         val lidos = arquivo.readBytes()
-        val limpos = semGps(lidos, tipo)
+        val limpos = semGps(lidos)
         if (limpos !== lidos) arquivo.writeBytes(limpos)
         return limpos
     }
 
-    // Outro arquivo: com o tamanho que o app diz, cada tentativa lê de novo do app (e ele tem de abrir agora); sem o
-    // tamanho, uma cópia medida num temporário.
-    private fun prepararOArquivo(anexo: AnexoEscolhido, endereco: Uri, pessoa: Long): Preparado? {
-        if (anexo.tamanho >= 0) {
-            abrir(endereco).close()
-            return Preparado(anexo.nome, anexo.tipo, anexo.tamanho, { abrir(endereco) }, null) {}
-        }
+    // Um arquivo sem o tamanho que o app diz: uma cópia da [entrada] num temporário, medida no caminho (acima de
+    // 25 MB, nada fica).
+    private fun copiarOArquivo(anexo: AnexoEscolhido, entrada: InputStream, pessoa: Long): Preparado? {
         val temporario = File.createTempFile(PREFIXO, SUFIXO, pasta.envio(pessoa))
         val tamanho = try {
-            abrir(endereco).use { copiarEMedir(it, temporario, MAX_ARQUIVO) }
+            copiarEMedir(entrada, temporario, MAX_ARQUIVO)
         } catch (e: Exception) {
             apagar(temporario)
             throw e

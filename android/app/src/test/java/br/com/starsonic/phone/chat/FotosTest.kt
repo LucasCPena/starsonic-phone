@@ -6,12 +6,14 @@ import java.util.zip.CRC32
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * A foto sem o lugar (spec 4.2): os dados de GPS saem dos bytes do JPEG, do PNG e do WebP, sem decodificar a imagem.
- * Os bytes de cada caso são montados aqui. E os pacotes de instalação, que só se salvam.
+ * A foto sem o lugar (spec 4.2): os dados de GPS saem dos bytes do JPEG, do PNG e do WebP, sem decodificar a imagem,
+ * e nada fica depois do fim da imagem. Os bytes decidem o que é uma foto. Os bytes de cada caso são montados aqui. E
+ * os pacotes de instalação, que só se salvam.
  */
 class FotosTest {
     // --- O JPEG ---
@@ -20,7 +22,7 @@ class FotosTest {
     fun jpeg_oIfdDeGpsFicaVazio_aOrientacaoFica_oXmpSai_eAImagemFicaIgual() {
         for (ordem in listOf(ByteOrder.LITTLE_ENDIAN, ByteOrder.BIG_ENDIAN)) {
             val original = jpeg(exif(tiff(ordem)), xmp(), DQT)
-            val limpo = semGps(original, "image/jpeg")
+            val limpo = semGps(original)
             // Só o XMP saiu: o Exif fica no lugar, com o mesmo tamanho.
             assertEquals(original.size - xmp().size, limpo.size)
             assertEquals(-1, indiceDe(limpo, XMP_ID))
@@ -34,9 +36,10 @@ class FotosTest {
             assertArrayEquals(original.copyOfRange(antes, antes + IFD_GPS), limpo.copyOfRange(tiff, tiff + IFD_GPS))
             assertEquals(ORIENTATION, b.getShort(tiff + 10).toInt())
             assertEquals(6, b.getShort(tiff + 18).toInt())
-            // Os outros segmentos ficam, e os dados da imagem, do SOS em diante, são iguais.
+            // Os outros segmentos ficam, e os dados da imagem, do SOS até o EOI, são iguais (e são o fim).
             assertTrue(indiceDe(limpo, DQT) > 0)
             assertArrayEquals(doSos(original), doSos(limpo))
+            assertArrayEquals(tiffSemGps(ordem), limpo.copyOfRange(tiff, tiff + TAMANHO_DO_TIFF))
         }
     }
 
@@ -49,19 +52,52 @@ class FotosTest {
             tiff(ByteOrder.BIG_ENDIAN).copyOf(IFD_GPS + 10),                  // o TIFF cortado no IFD de GPS
         )
         for (t in quebrados) {
-            val limpo = semGps(jpeg(exif(t), DQT), "image/jpeg")
+            val limpo = semGps(jpeg(exif(t), DQT))
             assertArrayEquals(SOI + DQT + IMAGEM, limpo)
         }
     }
 
     @Test
     fun jpeg_oPreenchimentoEOLixoAntesDeUmMarcador_naoEscondemOExif() {
-        // Os 0xFF de preenchimento antes de um marcador valem no JPEG; o lixo, o decodificador pula.
-        val original = SOI + byteArrayOf(0x12, 0x34, FF, FF) + exif(tiff(ByteOrder.BIG_ENDIAN)) + DQT + IMAGEM
-        val limpo = semGps(original, "image/jpeg")
-        val tiff = indiceDe(limpo, EXIF_ID) + EXIF_ID.size
-        assertEquals(0, ByteBuffer.wrap(limpo).getShort(tiff + IFD_GPS).toInt())
-        assertArrayEquals(doSos(original), doSos(limpo))
+        // Os 0xFF de preenchimento antes de um marcador valem no JPEG; o lixo, o decodificador pula (e ele sai).
+        val original = jpeg(DQT, byteArrayOf(0x12, 0x34, FF, FF) + exif(tiff(ByteOrder.BIG_ENDIAN)))
+        assertArrayEquals(SOI + DQT + exif(tiffSemGps(ByteOrder.BIG_ENDIAN)) + IMAGEM, semGps(original))
+    }
+
+    @Test
+    fun jpeg_nadaDepoisDoFimDaImagem_nemOVideoNemOMapaDeGanho() {
+        // O índice MPF aponta para as imagens que vêm depois do fim (o mapa de ganho do Ultra HDR), e sai com elas; o
+        // perfil de cor (também um APP2) fica.
+        val mpf = segmento(0xE2, latin1("MPF\u0000") + ByteArray(16) { 1 })
+        val icc = segmento(0xE2, latin1("ICC_PROFILE\u0000") + ByteArray(8) { 2 })
+        // Depois do EOI: outra imagem, com o Exif dela (e o GPS), e o vídeo de uma foto com movimento.
+        val mapaDeGanho = jpeg(exif(tiff(ByteOrder.BIG_ENDIAN)))
+        val video = latin1("\u0000\u0000\u0000\u0018ftypmp42") + ByteArray(40) { 3 }
+        val original = jpeg(exif(tiff(ByteOrder.LITTLE_ENDIAN)), icc, mpf, DQT) + mapaDeGanho + video
+        val esperado = SOI + exif(tiffSemGps(ByteOrder.LITTLE_ENDIAN)) + icc + DQT + IMAGEM
+        assertArrayEquals(esperado, semGps(original))
+    }
+
+    @Test
+    fun jpeg_comDuasVarreduras_oFimVemDosSegmentos_eNaoDeUmFfD9NoMeio() {
+        // Uma imagem progressiva: a primeira varredura, uma tabela (DHT) com os bytes FF D9 dentro, a segunda (com um
+        // FF 00, um RST e um FF de enchimento antes do fim) e o EOI. Depois dele, mais um FF D9, que não é dela.
+        val dht = segmento(0xC4, byteArrayOf(0x10, FF, 0xD9.toByte(), 1, 2, 3))
+        val imagem = varredura(0x11, FF, 0, 0x22) + dht + varredura(0x33, FF, 0, FF, 0xD3.toByte(), 0x44, FF) + EOI
+        val original = SOI + DQT + imagem + latin1("RESTO") + EOI
+        assertArrayEquals(SOI + DQT + imagem, semGps(original))
+        // Sem o EOI (o arquivo cortado na segunda varredura), o resto fica como está.
+        val cortado = SOI + DQT + varredura(0x11, FF, 0, 0x22) + dht + varredura(0x33, FF, 0)
+        assertArrayEquals(cortado, semGps(cortado))
+    }
+
+    @Test
+    fun jpeg_osMetadadosEntreAsVarreduras_tambemSaemSemOLugar() {
+        val primeira = varredura(0x11, FF, 0, 0x22)
+        val segunda = varredura(0x33, 0x44)
+        val original = SOI + DQT + primeira + xmp() + exif(tiff(ByteOrder.BIG_ENDIAN)) + segunda + EOI
+        val esperado = SOI + DQT + primeira + exif(tiffSemGps(ByteOrder.BIG_ENDIAN)) + segunda + EOI
+        assertArrayEquals(esperado, semGps(original))
     }
 
     // --- O PNG ---
@@ -75,7 +111,14 @@ class FotosTest {
         val iend = chunk("IEND", ByteArray(0))
         val xmp = chunk("iTXt", latin1("XML:com.adobe.xmp\u0000\u0000\u0000\u0000\u0000<x:xmpmeta/>"))
         val original = PNG + ihdr + chunk("eXIf", tiff(ByteOrder.BIG_ENDIAN)) + texto + xmp + comentario + idat + iend
-        assertArrayEquals(PNG + ihdr + texto + comentario + idat + iend, semGps(original, "image/png"))
+        assertArrayEquals(PNG + ihdr + texto + comentario + idat + iend, semGps(original))
+    }
+
+    @Test
+    fun png_nadaDepoisDoIend() {
+        val ihdr = chunk("IHDR", ByteBuffer.allocate(13).putInt(2).putInt(2).put(8).put(2).array())
+        val png = PNG + ihdr + chunk("IDAT", byteArrayOf(0x78, 0x01)) + chunk("IEND", ByteArray(0))
+        assertArrayEquals(png, semGps(png + latin1("RESTO") + chunk("eXIf", tiff(ByteOrder.BIG_ENDIAN))))
     }
 
     @Test
@@ -85,7 +128,7 @@ class FotosTest {
         val iend = chunk("IEND", ByteArray(0))
         val original = PNG + ihdr + chunk("zTXt", latin1("Raw profile type exif\u0000\u0000x\u009C")) +
             chunk("tEXt", latin1("XML:com.adobe.xmp\u0000<x:xmpmeta/>")) + iend
-        assertArrayEquals(PNG + ihdr + iend, semGps(original, "image/png"))
+        assertArrayEquals(PNG + ihdr + iend, semGps(original))
     }
 
     // --- O WebP ---
@@ -101,20 +144,45 @@ class FotosTest {
             riff("EXIF", tiff(ByteOrder.LITTLE_ENDIAN)),
             riff("XMP ", latin1("<x:xmpmeta><exif:GPSLatitude>23,32S</exif:GPSLatitude></x:xmpmeta>")),
         )
-        assertArrayEquals(webp(vp8x(ICC), iccp, vp8), semGps(original, "image/webp"))
+        assertArrayEquals(webp(vp8x(ICC), iccp, vp8), semGps(original))
+    }
+
+    @Test
+    fun webp_nadaDepoisDoTamanhoDoRiff() {
+        val webp = webp(vp8x(0), riff("VP8 ", ByteArray(11) { it.toByte() }))
+        assertArrayEquals(webp, semGps(webp + riff("EXIF", tiff(ByteOrder.LITTLE_ENDIAN)) + latin1("RESTO")))
     }
 
     // --- O resto ---
 
     @Test
-    fun oGifEUmArquivoQueNaoEFoto_saemIguais() {
+    fun oGifEOQueNaoEFoto_saemIguais() {
         val gif = latin1("GIF89a") + byteArrayOf(2, 0, 2, 0, 0, 0, 0, 0x3B)
-        assertArrayEquals(gif, semGps(gif, "image/gif"))
+        assertArrayEquals(gif, semGps(gif))
         val pdf = latin1("%PDF-1.4\n1 0 obj << >> endobj\n%%EOF")
-        assertArrayEquals(pdf, semGps(pdf, "application/pdf"))
-        // Um arquivo que não é foto sai como está, mesmo com os bytes de um JPEG (spec 4.2).
-        val jpegComoPdf = jpeg(exif(tiff(ByteOrder.BIG_ENDIAN)), DQT)
-        assertArrayEquals(jpegComoPdf, semGps(jpegComoPdf, "application/pdf"))
+        assertArrayEquals(pdf, semGps(pdf))
+        val heic = latin1("\u0000\u0000\u0000\u0018ftypheic") + ByteArray(12) { 5 }
+        assertArrayEquals(heic, semGps(heic))
+    }
+
+    @Test
+    fun tipoDaFoto_osBytesDecidem_sejaQualForOTipoDeclarado() {
+        // Um JPEG que o app declarou "image/jpeg", "image/jpg" (um tipo que não existe) ou "application/octet-stream"
+        // é sempre uma foto JPEG; um PNG declarado "application/octet-stream", uma foto PNG. Assim eles passam pelo
+        // semGps, ganham a miniatura e sobem com o tipo que os bytes mostram.
+        assertEquals("image/jpeg", tipoDaFoto(jpeg(exif(tiff(ByteOrder.BIG_ENDIAN)))))
+        assertEquals("image/png", tipoDaFoto(PNG + chunk("IHDR", ByteArray(13))))
+        assertEquals("image/webp", tipoDaFoto(webp(vp8x(0))))
+        assertEquals("image/gif", tipoDaFoto(latin1("GIF87a") + ByteArray(7)))
+        assertEquals("image/gif", tipoDaFoto(latin1("GIF89a") + ByteArray(7)))
+        // O resto sobe como arquivo, com o tipo declarado (mesmo um "image/jpeg"): um PDF, um HEIC, um RIFF que não é
+        // WebP (um WAV), o começo de um JPEG sem o primeiro marcador, e o que é curto demais.
+        assertNull(tipoDaFoto(latin1("%PDF-1.4\n")))
+        assertNull(tipoDaFoto(latin1("\u0000\u0000\u0000\u0018ftypheic") + ByteArray(12)))
+        assertNull(tipoDaFoto(latin1("RIFF") + ByteArray(4) + latin1("WAVEfmt ")))
+        assertNull(tipoDaFoto(SOI + byteArrayOf(0x12, 0x34)))
+        assertNull(tipoDaFoto(latin1("RIFF") + ByteArray(4) + latin1("WEB")))
+        assertNull(tipoDaFoto(ByteArray(0)))
     }
 
     @Test
@@ -144,9 +212,14 @@ class FotosTest {
         /** Um segmento quantizador qualquer, que fica. */
         val DQT = segmento(0xDB, ByteArray(65) { it.toByte() })
 
+        val EOI = byteArrayOf(FF, 0xD9.toByte())
+
         /** O SOS, os dados da imagem (com um 0xFF 0x00 e um RST0) e o EOI. */
         val IMAGEM = segmento(0xDA, byteArrayOf(1, 1, 0, 0, 0x3F, 0)) +
-            byteArrayOf(0x12, FF, 0, 0x34, FF, 0xD0.toByte(), 0x56, FF, 0xD9.toByte())
+            byteArrayOf(0x12, FF, 0, 0x34, FF, 0xD0.toByte(), 0x56) + EOI
+
+        /** Uma varredura: o SOS e os [dados] dela, sem o EOI. */
+        fun varredura(vararg dados: Byte): ByteArray = segmento(0xDA, byteArrayOf(1, 1, 0, 0, 0x3F, 0)) + dados
 
         val PNG = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
 
@@ -178,6 +251,9 @@ class FotosTest {
             check(b.position() == TAMANHO_DO_TIFF)
             return b.array()
         }
+
+        /** O [tiff] como o semGps o deixa: do IFD de GPS em diante (as entradas, o "S" e os racionais), tudo 0. */
+        fun tiffSemGps(ordem: ByteOrder): ByteArray = tiff(ordem).also { it.fill(0, IFD_GPS, TAMANHO_DO_TIFF) }
 
         // Uma entrada de IFD: a tag, o tipo, a contagem e os 4 bytes do valor (ou do offset dele).
         fun entrada(b: ByteBuffer, tag: Int, tipo: Int, contagem: Int, valor: (ByteBuffer) -> Unit) {
