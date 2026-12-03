@@ -120,6 +120,20 @@ func (b *Banco) DesligarComputador(ctx context.Context, id int64) error {
 	return err
 }
 
+// MarcarChat grava em chat_em o instante (ms desde 1970) em que o celular abriu o canal de eventos pela primeira
+// vez. Só marca um celular ativo que ainda não tem a marca, e diz se marcou: um computador, um celular que saiu,
+// um celular já marcado ou um id que não existe dão false, sem erro.
+func (b *Banco) MarcarChat(ctx context.Context, computadorID int64, agoraMs int64) (bool, error) {
+	r, err := b.db.ExecContext(ctx,
+		`UPDATE computadores SET chat_em = ?
+		  WHERE id = ? AND tipo = 'celular' AND saiu_em IS NULL AND chat_em IS NULL`, agoraMs, computadorID)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n > 0, err
+}
+
 // TirarComputador faz a chave do computador da empresa deixar de valer, pela página de
 // administração. Tirar de novo não muda nada. Um computador de outra empresa, ou que não
 // existe, dá ErrNaoEncontrado.

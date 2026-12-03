@@ -509,14 +509,29 @@ func TestTirarPessoa(t *testing.T) {
 	}
 }
 
-func TestColegas_SoCelularFicaDeFora(t *testing.T) {
-	b := abrirTeste(t)
+// nomesDe devolve os nomes de uma lista de colegas, na ordem em que vieram.
+func nomesDe(t *testing.T, lista []Pessoa, err error) []string {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := []string{}
+	for _, p := range lista {
+		n = append(n, p.Nome)
+	}
+	return n
+}
+
+// montarColegas liga a empresa do teste de colegas: o "Eu" no PC e os colegas de cada tipo de aparelho.
+func montarColegas(t *testing.T) (b *Banco, e Empresa, eu Pessoa, pc, cel, cel2 Computador) {
+	t.Helper()
+	b = abrirTeste(t)
 	ctx := context.Background()
-	e, _ := b.CriarEmpresa(ctx, "ACME Comércio Ltda")
-	pc := computadorTeste(t, b, e.ID, "PC")
-	cel := celularTeste(t, b, e.ID, "CEL")
-	cel2 := celularTeste(t, b, e.ID, "CEL-2")
-	eu, _ := entrar(t, b, pc, "2000", "Eu")
+	e, _ = b.CriarEmpresa(ctx, "ACME Comércio Ltda")
+	pc = computadorTeste(t, b, e.ID, "PC")
+	cel = celularTeste(t, b, e.ID, "CEL")
+	cel2 = celularTeste(t, b, e.ID, "CEL-2")
+	eu, _ = entrar(t, b, pc, "2000", "Eu")
 	entrar(t, b, cel, "2001", "So Celular")
 	entrar(t, b, cel, "2002", "Celular e PC")
 	entrar(t, b, pc, "2002", "Celular e PC")
@@ -524,26 +539,136 @@ func TestColegas_SoCelularFicaDeFora(t *testing.T) {
 	entrar(t, b, computadorTeste(t, b, e.ID, "PC-2"), "2004", "Sem aparelho ativo")
 	exec(t, b, `UPDATE computadores SET saiu_em = 1 WHERE nome = 'PC-2'`)
 	entrar(t, b, cel2, "2005", "Celular Tirado")
+	return
+}
+
+func TestColegas_SoCelularFicaDeFora(t *testing.T) {
+	b, e, eu, pc, _, cel2 := montarColegas(t)
+	ctx := context.Background()
 	exec(t, b, `UPDATE computadores SET saiu_em = 1 WHERE id = ?`, cel2.ID)
 
-	nomes := func() []string {
-		lista, err := b.Colegas(ctx, e.ID, eu.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var n []string
-		for _, p := range lista {
-			n = append(n, p.Nome)
-		}
-		return n
-	}
+	reuniao := func() []string { l, err := b.ColegasDaReuniao(ctx, e.ID, eu.ID); return nomesDe(t, l, err) }
+	chat := func() []string { l, err := b.Colegas(ctx, e.ID, eu.ID); return nomesDe(t, l, err) }
 	// Quem só tem celular ativo fica de fora; o celular tirado não conta; sem aparelho ativo vem.
-	if quer := []string{"Celular e PC", "Celular Tirado", "Sem aparelho ativo", "So PC"}; !slices.Equal(nomes(), quer) {
-		t.Fatalf("colegas = %v; queria %v", nomes(), quer)
+	quer := []string{"Celular e PC", "Celular Tirado", "Sem aparelho ativo", "So PC"}
+	if !slices.Equal(reuniao(), quer) {
+		t.Fatalf("colegas da reunião = %v; queria %v", reuniao(), quer)
+	}
+	// Antes de o celular abrir o canal, o chat é igual.
+	if !slices.Equal(chat(), quer) {
+		t.Fatalf("colegas do chat sem a marca = %v; queria %v", chat(), quer)
 	}
 	// Se o computador dele sai, quem tinha celular e computador passa a só celular.
 	exec(t, b, `UPDATE computadores SET saiu_em = 1 WHERE id = ?`, pc.ID)
-	if quer := []string{"Celular Tirado", "Sem aparelho ativo", "So PC"}; !slices.Equal(nomes(), quer) {
-		t.Fatalf("colegas sem o PC = %v; queria %v", nomes(), quer)
+	quer = []string{"Celular Tirado", "Sem aparelho ativo", "So PC"}
+	if !slices.Equal(reuniao(), quer) {
+		t.Fatalf("colegas da reunião sem o PC = %v; queria %v", reuniao(), quer)
+	}
+	if !slices.Equal(chat(), quer) {
+		t.Fatalf("colegas do chat sem o PC = %v; queria %v", chat(), quer)
+	}
+}
+
+func TestColegas_SoCelularComChat(t *testing.T) {
+	b, e, eu, _, cel, cel2 := montarColegas(t)
+	ctx := context.Background()
+	chat := func() []string { l, err := b.Colegas(ctx, e.ID, eu.ID); return nomesDe(t, l, err) }
+
+	if slices.Contains(chat(), "So Celular") {
+		t.Fatalf("antes da marca: %v", chat())
+	}
+	// O celular tirado foi marcado antes de sair: depois de tirado, não conta.
+	for _, c := range []Computador{cel, cel2} {
+		if ok, err := b.MarcarChat(ctx, c.ID, 5000); err != nil || !ok {
+			t.Fatalf("MarcarChat(%d) = %v, %v", c.ID, ok, err)
+		}
+	}
+	exec(t, b, `UPDATE computadores SET saiu_em = 1 WHERE id = ?`, cel2.ID)
+	quer := []string{"Celular e PC", "Celular Tirado", "Sem aparelho ativo", "So Celular", "So PC"}
+	if got := chat(); !slices.Equal(got, quer) {
+		t.Fatalf("colegas do chat = %v; queria %v", got, quer)
+	}
+}
+
+func TestColegasDaReuniao_SemSoCelular(t *testing.T) {
+	b, e, eu, _, cel, _ := montarColegas(t)
+	ctx := context.Background()
+	if ok, err := b.MarcarChat(ctx, cel.ID, 5000); err != nil || !ok {
+		t.Fatalf("MarcarChat = %v, %v", ok, err)
+	}
+	reuniao, err := b.ColegasDaReuniao(ctx, e.ID, eu.ID)
+	nomes := nomesDe(t, reuniao, err)
+	if slices.Contains(nomes, "So Celular") {
+		t.Fatalf("a reunião trouxe quem só tem celular: %v", nomes)
+	}
+	// O resto é igual ao do chat.
+	chat, err := b.Colegas(ctx, e.ID, eu.ID)
+	semCelular := []string{}
+	for _, n := range nomesDe(t, chat, err) {
+		if n != "So Celular" {
+			semCelular = append(semCelular, n)
+		}
+	}
+	if !slices.Equal(nomes, semCelular) {
+		t.Fatalf("reunião = %v; chat sem o So Celular = %v", nomes, semCelular)
+	}
+}
+
+func TestColegas_CelularLigadoDeNovo(t *testing.T) {
+	b := abrirTeste(t)
+	ctx := context.Background()
+	e, _ := b.CriarEmpresa(ctx, "ACME Comércio Ltda")
+	eu, _ := entrar(t, b, computadorTeste(t, b, e.ID, "PC"), "2000", "Eu")
+	antigo := celularTeste(t, b, e.ID, "CEL")
+	entrar(t, b, antigo, "2001", "Bruno Lima")
+	if ok, err := b.MarcarChat(ctx, antigo.ID, 5000); err != nil || !ok {
+		t.Fatalf("MarcarChat = %v, %v", ok, err)
+	}
+	chat := func() []string { l, err := b.Colegas(ctx, e.ID, eu.ID); return nomesDe(t, l, err) }
+	if !slices.Equal(chat(), []string{"Bruno Lima"}) {
+		t.Fatalf("com o celular marcado: %v", chat())
+	}
+	// O celular sai e um novo entra como a mesma pessoa: até ele abrir o canal, ela fica fora.
+	exec(t, b, `UPDATE computadores SET saiu_em = 1 WHERE id = ?`, antigo.ID)
+	novo := celularTeste(t, b, e.ID, "CEL-NOVO")
+	entrar(t, b, novo, "2001", "Bruno Lima")
+	// Sem aparelho ativo marcado, o celular tirado deixou o Bruno ligado só ao celular novo.
+	if got := chat(); len(got) != 0 {
+		t.Fatalf("com o celular novo sem marca: %v", got)
+	}
+	if ok, err := b.MarcarChat(ctx, novo.ID, 6000); err != nil || !ok {
+		t.Fatalf("MarcarChat do novo = %v, %v", ok, err)
+	}
+	if !slices.Equal(chat(), []string{"Bruno Lima"}) {
+		t.Fatalf("com o celular novo marcado: %v", chat())
+	}
+}
+
+func TestColegas_CelularDeOutraPessoa(t *testing.T) {
+	b := abrirTeste(t)
+	ctx := context.Background()
+	e, _ := b.CriarEmpresa(ctx, "ACME Comércio Ltda")
+	eu, _ := entrar(t, b, computadorTeste(t, b, e.ID, "PC"), "2000", "Eu")
+	cel := celularTeste(t, b, e.ID, "CEL")
+	entrar(t, b, cel, "2001", "Bruno Lima")
+	if ok, err := b.MarcarChat(ctx, cel.ID, 5000); err != nil || !ok {
+		t.Fatalf("MarcarChat = %v, %v", ok, err)
+	}
+	// O mesmo celular passa a agir como outra pessoa.
+	entrar(t, b, cel, "2002", "Ana Souza")
+	l, err := b.Colegas(ctx, e.ID, eu.ID)
+	nomes := nomesDe(t, l, err)
+	if !slices.Contains(nomes, "Ana Souza") {
+		t.Fatalf("a pessoa nova não aparece: %v", nomes)
+	}
+	// O Bruno continua ligado a esse celular ativo e marcado (o histórico do aparelho), então aparece.
+	if !slices.Contains(nomes, "Bruno Lima") {
+		t.Fatalf("a pessoa de antes sumiu: %v", nomes)
+	}
+	// Se o celular sai, os dois ficam sem aparelho ativo e aparecem como hoje.
+	exec(t, b, `UPDATE computadores SET saiu_em = 1 WHERE id = ?`, cel.ID)
+	l, err = b.Colegas(ctx, e.ID, eu.ID)
+	if got := nomesDe(t, l, err); !slices.Equal(got, []string{"Ana Souza", "Bruno Lima"}) {
+		t.Fatalf("sem o celular: %v", got)
 	}
 }
