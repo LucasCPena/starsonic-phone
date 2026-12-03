@@ -50,20 +50,37 @@ sealed interface Envio {
 sealed interface Resposta<out T> {
     data class Ok<T>(val valor: T) : Resposta<T>
 
-    /** O servidor respondeu com outro status; [erro] é o "erro" do corpo, ou "" sem ele. */
-    data class Recusa(val status: Int, val erro: String) : Resposta<Nothing>
+    /**
+     * O servidor respondeu com outro status; [erro] é o "erro" do corpo, ou "" sem ele, e [esperarSegundos] é o
+     * "esperarSegundos" do 429 (null sem ele).
+     */
+    data class Recusa(val status: Int, val erro: String, val esperarSegundos: Int? = null) : Resposta<Nothing>
 
     /** Falha de rede, de tempo ou de TLS. Não leva o texto da exceção, que pode trazer o endereço. */
     data object SemRede : Resposta<Nothing>
 }
+
+/**
+ * A recusa de um [status] com o "erro" e o "esperarSegundos" do corpo [texto]; "" e null se o corpo não é um JSON com
+ * eles. Só os valores do tipo certo valem (o org.json do Android converte um número em texto).
+ */
+internal fun recusaDoCorpo(status: Int, texto: String): Resposta.Recusa =
+    try {
+        val json = JSONObject(texto)
+        val erro = json.opt("erro") as? String ?: ""
+        val esperar = (json.opt("esperarSegundos") as? Int)?.takeIf { it >= 0 }
+        Resposta.Recusa(status, erro, esperar)
+    } catch (e: JSONException) {
+        Resposta.Recusa(status, "")
+    }
 
 /** As quatro operações do celular com o servidor do chat (`docs/chat-protocolo.md`, seções 5 e 13). */
 interface ChatApi {
     /** `POST /api/v1/computadores`, com `"tipo": "celular"`: liga o aparelho à empresa do [codigo]. */
     fun ligar(codigo: String, aparelho: String): Resposta<Ligacao>
 
-    /** `POST /api/v1/pessoas/eu`: o aparelho passa a agir como a pessoa deste [ramal]. */
-    fun entrar(chave: String, ramal: String, nome: String): Resposta<Unit>
+    /** `POST /api/v1/pessoas/eu`: o aparelho passa a agir como a pessoa deste [ramal]. Devolve o id dessa pessoa. */
+    fun entrar(chave: String, ramal: String, nome: String): Resposta<Long>
 
     /** `GET /api/v1/localizacao`: as escolhas da empresa e o estado deste aparelho. */
     fun localizacao(chave: String): Resposta<EstadoDoChat>
@@ -91,9 +108,11 @@ class HttpChatApi(
         }
     }
 
-    override fun entrar(chave: String, ramal: String, nome: String): Resposta<Unit> {
+    override fun entrar(chave: String, ramal: String, nome: String): Resposta<Long> {
         val corpo = JSONObject().put("ramal", ramal).put("nome", nome)
-        return pedir("POST", "/api/v1/pessoas/eu", chave, corpo.toString()) { }
+        return pedir("POST", "/api/v1/pessoas/eu", chave, corpo.toString()) { json ->
+            json.getJSONObject("pessoa").getLong("id")
+        }
     }
 
     override fun localizacao(chave: String): Resposta<EstadoDoChat> =
@@ -164,7 +183,7 @@ class HttpChatApi(
             val fluxo = if (status < 400) conexao.inputStream else conexao.errorStream
             val entrada = fluxo ?: return semCorpo(status, ler)
             val texto = lerTexto(entrada)
-            if (status !in 200..299) return Resposta.Recusa(status, codigoDoErro(texto))
+            if (status !in 200..299) return recusaDoCorpo(status, texto)
             return semCorpo(status, ler, texto)
         } catch (e: IOException) {
             return Resposta.SemRede
@@ -186,13 +205,6 @@ class HttpChatApi(
         }
     }
 
-    // O "erro" do corpo de uma recusa, ou "" se o corpo não é um JSON com ele.
-    private fun codigoDoErro(texto: String): String =
-        try {
-            JSONObject(texto).optString("erro", "")
-        } catch (e: JSONException) {
-            ""
-        }
 
     // Lê até 64 KiB; um corpo maior vale como ilegível ("", que cai na Recusa sem erro ou no Ok que não lê).
     private fun lerTexto(entrada: InputStream): String =

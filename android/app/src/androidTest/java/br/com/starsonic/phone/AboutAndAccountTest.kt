@@ -118,7 +118,7 @@ class AboutAndAccountTest {
         // A versão do build (0.0.0 no CI).
         emulator.waitForText("Starsonic Phone ${BuildConfig.VERSION_NAME}")
         emulator.waitForText("Licença GPL v3")
-        emulator.waitForText("Usa o PJSIP (GPL v2 ou posterior) e o Opus (BSD).")
+        emulator.waitForText("Usa o PJSIP (GPL v2 ou posterior), o Opus (BSD) e a OkHttp (Apache 2.0).")
         emulator.waitForText("Enviar diagnóstico")
     }
 

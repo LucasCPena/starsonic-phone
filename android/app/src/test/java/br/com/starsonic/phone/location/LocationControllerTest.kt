@@ -70,7 +70,7 @@ class LocationControllerTest {
     // O celular ligado ao chat da ACME com a conta 2001; com [entrou], o aparelho já entrou no chat como ela.
     private fun ligar(entrou: Boolean = true) {
         contas.save(conta)
-        chatStore.save(ChatLink(CHAVE, EMPRESA, if (entrou) "2001\nBruno Lima" else null))
+        chatStore.save(ChatLink(CHAVE, EMPRESA, if (entrou) "2001\nBruno Lima" else null, if (entrou) 12L else null))
     }
 
     private fun comecar() {
@@ -337,7 +337,7 @@ class LocationControllerTest {
         minutos(2)    // não deu para entrar como a pessoa nova: nada vai, e a mais nova fica guardada
         assertEquals(1, posicoes.size)
         val maisNova = source.dadas.last()!!
-        api.aoEntrar = Ok(Unit)
+        api.aoEntrar = Ok(12L)
         source.proxima = { null }
         api.chamadas.clear()
         minutos(1)    // entra, consulta, e a guardada vai
@@ -755,7 +755,7 @@ class LocationControllerTest {
         assertFalse(ui.localizando)
         assertEquals(1, posicoes.size)
         // A entrada dá certo: a consulta diz as marcas da pessoa nova, e ela localiza.
-        api.aoEntrar = Ok(Unit)
+        api.aoEntrar = Ok(12L)
         minutos(1)
         assertTrue(ui.localizando)
         assertEquals("2003\nBruno Lima", chatStore.load()?.entrouComo)
@@ -988,14 +988,14 @@ private class FakeApi : ChatApi {
     val envios = mutableListOf<Envio>()
     var estado: Resposta<EstadoDoChat> = Ok(DENTRO)
     var aoMandar: Resposta<Unit> = Ok(Unit)
-    var aoEntrar: Resposta<Unit> = Ok(Unit)
+    var aoEntrar: Resposta<Long> = Ok(12L)
 
     /** Roda no meio da entrada no chat (o servidor que demora a responder). */
     var duranteAEntrada: () -> Unit = {}
 
     override fun ligar(codigo: String, aparelho: String): Resposta<Ligacao> = error("não usado")
 
-    override fun entrar(chave: String, ramal: String, nome: String): Resposta<Unit> {
+    override fun entrar(chave: String, ramal: String, nome: String): Resposta<Long> {
         chamadas += "entrar:$ramal"
         duranteAEntrada()
         return aoEntrar

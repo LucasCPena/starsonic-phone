@@ -8,10 +8,11 @@ import java.io.IOException
 
 /**
  * A ligação do celular ao chat da empresa: a [chave] (que só vem na hora de ligar), o nome da [empresa] e, em
- * [entrouComo], a pessoa com quem o aparelho já entrou no chat ("<ramal>\n<nome>"), ou null se ainda não entrou.
- * O código da empresa nunca é guardado.
+ * [entrouComo], a pessoa com quem o aparelho já entrou no chat ("<ramal>\n<nome>"), ou null se ainda não entrou, e em
+ * [pessoa], o id dessa pessoa no servidor (null se a entrada é da 0.2.1, que não o guardava). O código da empresa
+ * nunca é guardado.
  */
-data class ChatLink(val chave: String, val empresa: String, val entrouComo: String?) {
+data class ChatLink(val chave: String, val empresa: String, val entrouComo: String?, val pessoa: Long? = null) {
     /** Sem a chave (o texto pode ir parar num log). */
     override fun toString(): String = "ChatLink(empresa=$empresa)"
 }
@@ -62,7 +63,9 @@ class PreferencesChatStore(
         val sealed = preferences.getString(KEY_CHAVE, null) ?: return null
         val empresa = preferences.getString(KEY_EMPRESA, null) ?: return null
         val chave = cipher.decrypt(sealed) ?: return null
-        return ChatLink(chave, empresa, preferences.getString(KEY_ENTROU, null))
+        // O id vai como texto (o SharedPreferences falso dos testes não guarda Long, e o desfazer do save o lê igual).
+        val pessoa = preferences.getString(KEY_PESSOA, null)?.toLongOrNull()
+        return ChatLink(chave, empresa, preferences.getString(KEY_ENTROU, null), pessoa)
     }
 
     override fun save(link: ChatLink) {
@@ -72,6 +75,7 @@ class PreferencesChatStore(
             .putString(KEY_CHAVE, sealed)
             .putString(KEY_EMPRESA, link.empresa)
         if (link.entrouComo == null) editor.remove(KEY_ENTROU) else editor.putString(KEY_ENTROU, link.entrouComo)
+        if (link.pessoa == null) editor.remove(KEY_PESSOA) else editor.putString(KEY_PESSOA, link.pessoa.toString())
         if (!editor.commit()) {
             // O commit() muda a memória antes do disco: devolve o que havia antes.
             val back = preferences.edit()
@@ -100,7 +104,8 @@ class PreferencesChatStore(
         private const val KEY_CHAVE = "chave-cifrada"
         private const val KEY_EMPRESA = "empresa"
         private const val KEY_ENTROU = "entrou-como"
+        private const val KEY_PESSOA = "pessoa"
         private const val KEY_EXPLICACAO = "explicacao-vista"
-        private val KEYS = listOf(KEY_CHAVE, KEY_EMPRESA, KEY_ENTROU)
+        private val KEYS = listOf(KEY_CHAVE, KEY_EMPRESA, KEY_ENTROU, KEY_PESSOA)
     }
 }
