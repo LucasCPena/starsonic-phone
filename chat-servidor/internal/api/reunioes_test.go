@@ -1430,9 +1430,10 @@ func TestSemVideo_OChatSegue(t *testing.T) {
 func TestAgora_SemSoCelularComChat(t *testing.T) {
 	c := novaCenaR(t)
 	a := c.a
-	kCel, _ := ligarCelular(a, c.acme, "CELULAR-01")
+	kCel, idCel := ligarCelular(a, c.acme, "CELULAR-01")
 	a.Entrar(kCel, "2005", "Motorista Cinco")
 	connCel := a.Conectar(kCel)
+	esperarMarca(t, a, idCel)
 
 	resp := a.Pedir(c.kAna, "POST", "/api/v1/reunioes/agora", map[string]any{"ramais": []string{"2005"}})
 	if resp.StatusCode != http.StatusCreated {

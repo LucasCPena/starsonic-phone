@@ -654,7 +654,7 @@ A partir do chat `0.3.0`, uma empresa pode ligar a localização: o celular Andr
 
 **A ordem de instalar: o chat `0.3.0` antes dos apps novos.** Os apps que mandam a posição (o do Android) e os que mostram o mapa (o do Windows) falam com rotas que só o chat `0.3.0` tem. Atualize o chat aqui (passo 7), num horário sem reuniões, e só depois instale os apps novos. O contrário não custa nada: um chat novo com os apps de antes funciona como sempre, com uma mudança só, que vale para todas as empresas: a lista de pessoas do chat (e a de convidados de uma reunião na hora) deixa de ter quem só tem um celular, sem computador.
 
-**O chat `0.4.0`.** Quem só tem celular, com o chat aberto no celular, passa a aparecer para os colegas na lista do chat do PC. A reunião "agora" não muda: ela continua sem convidar quem só tem celular.
+**O chat `0.4.0`.** Quem só tem celular passa a aparecer para os colegas na lista do chat do PC depois que o celular abre o chat pela primeira vez, e continua aparecendo até o celular ser tirado (fechar o app não faz a pessoa sumir). A reunião "agora" não muda: ela continua sem convidar quem só tem celular.
 
 **Ligar a localização de uma empresa.** Tudo se faz na página da empresa, na administração (`https://<endereço>/admin/`, `Abrir` na lista das empresas). O cartão `LOCALIZAÇÃO` tem o selo `LIGADA` ou `DESLIGADA`.
 

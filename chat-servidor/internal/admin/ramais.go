@@ -38,7 +38,9 @@ func verPessoas(pessoas []banco.PessoaComComputadores, ligados map[int64]eventos
 		vistos := make([]ramais.Visto, 0, len(p.Computadores))
 		for _, c := range p.Computadores {
 			var visto ramais.Visto
-			if c.Tipo == banco.TipoCelular { // o celular nunca tem canal, e não entra na conta
+			// O celular não entra na conta (spec 3.3), mesmo com o canal de eventos aberto: sai pelo Tipo,
+			// sem olhar o hub.
+			if c.Tipo == banco.TipoCelular {
 				v.PCs = append(v.PCs, ramais.PCFora)
 				continue
 			}
