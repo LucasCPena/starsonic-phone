@@ -64,6 +64,7 @@ import br.com.starsonic.phone.engine.Transport
 import br.com.starsonic.phone.location.ExplainScreen
 import br.com.starsonic.phone.location.LocationUi
 import br.com.starsonic.phone.location.explicaAntes
+import br.com.starsonic.phone.location.localizacaoLiberada
 import br.com.starsonic.phone.location.textoDoExpediente
 import br.com.starsonic.phone.login.LoginScreen
 import br.com.starsonic.phone.login.LoginViewModel
@@ -174,6 +175,14 @@ class MainActivity : ComponentActivity() {
     // vista sem gravar e a traz de volta na próxima abertura). Só na thread principal.
     private var explanationDismissed = false
 
+    // A marca de vista da explicação, lida do disco fora da thread principal (e gravada no Continuar). Enquanto não foi
+    // lida, conta como não vista: a localização nas Permissões e na faixa não aparece na dúvida
+    // ([localizacaoLiberada]).
+    private var explanationSeen by mutableStateOf(false)
+
+    // Sobe a cada Sair, Entrar e Editar: a marca é lida de novo, porque outro ramal que entra a apaga (E35).
+    private var accountChanges by mutableIntStateOf(0)
+
     // Cada volta ao app (ON_RESUME): a faixa de avisos e a tela Permissões conferem de novo as permissões.
     private var resumes by mutableIntStateOf(0)
 
@@ -245,6 +254,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             StarsonicTheme {
                 Surface(Modifier.fillMaxSize()) {
+                    val sendsNow = sends(app.location.ui.collectAsState().value)
+                    LaunchedEffect(resumes, sendsNow, accountChanges) {
+                        if (sendsNow) explanationSeen = withContext(Dispatchers.IO) { app.chatStore.explicacaoVista() }
+                    }
                     BackHandler(enabled = screen in INNER_SCREENS) { back() }
                     when (screen) {
                         null -> {}   // a tela de abertura está na frente
@@ -254,7 +267,7 @@ class MainActivity : ComponentActivity() {
                             deviceGuide(),
                             continuesAlone = permissionsReturn == Screen.MAIN,
                             onContinue = ::back,
-                            sends = sends(app.location.ui.collectAsState().value),
+                            sends = localizacaoLiberada(sendsNow, explanationSeen),
                         )
                         Screen.EXPLAIN -> {
                             val location by app.location.ui.collectAsState()
@@ -429,7 +442,9 @@ class MainActivity : ComponentActivity() {
         val sends = sends(location)
         // As permissões e a localização do celular, lidas do Android a cada volta ao app (a ui do controlador só muda
         // na volta seguinte dele).
-        val banner = remember(resumes, sends) { Grants.read(this@MainActivity, sends).banner }
+        val banner = remember(resumes, sends, explanationSeen) {
+            Grants.read(this@MainActivity, localizacaoLiberada(sends, explanationSeen)).banner
+        }
         val call by app.calls.state.collectAsState()
         val inCall = call != null
         // A explicação abre uma vez, antes do pedido do Android, e nunca no meio de uma ligação: com uma, espera ela
@@ -592,6 +607,7 @@ class MainActivity : ComponentActivity() {
         explanationDismissed = true
         lifecycleScope.launch {
             withContext(Dispatchers.IO) { app.chatStore.marcarExplicacaoVista() }
+            explanationSeen = true
             if (screen == Screen.EXPLAIN) {
                 permissionsReturn = explainReturn
                 screen = Screen.PERMISSIONS
@@ -707,6 +723,8 @@ class MainActivity : ComponentActivity() {
     // A tela Entrar de agora acabou (entrou, saiu do Editar, Sair): o modelo dela sai, e uma tentativa no meio é
     // desfeita (fora da thread principal).
     private fun endLogin() {
+        explanationSeen = false   // a conta pode ter mudado: a marca é lida de novo
+        accountChanges++
         app.connection.loginEvents = null
         logins.end()
     }

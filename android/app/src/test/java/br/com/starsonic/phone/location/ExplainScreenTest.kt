@@ -31,6 +31,15 @@ class ExplainScreenTest {
     }
 
     @Test
+    fun testLocalizacaoLiberadaSoDepoisDaExplicacao() {
+        // A seção da localização nas Permissões e os avisos da faixa só depois da explicação vista.
+        assertEquals(true, localizacaoLiberada(manda = true, vista = true))
+        assertEquals(false, localizacaoLiberada(manda = true, vista = false))
+        assertEquals(false, localizacaoLiberada(manda = false, vista = true))
+        assertEquals(false, localizacaoLiberada(manda = false, vista = false))
+    }
+
+    @Test
     fun testPrimeiroItemSemTextoDoExpediente() {
         assertEquals(
             "No expediente, este celular manda onde ele está a cada minuto ou dois, também com o app fechado.",

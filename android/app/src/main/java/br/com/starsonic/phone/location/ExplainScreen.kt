@@ -96,6 +96,12 @@ fun ExplainScreen(empresa: String, expediente: String, onContinue: () -> Unit) {
 internal fun explicaAntes(manda: Boolean, vista: Boolean): Boolean = manda && !vista
 
 /**
+ * A seção da localização nas Permissões e os três avisos da localização na faixa da tela principal só aparecem depois
+ * da explicação vista: o pedido do Android nunca vem antes dela, por nenhum caminho (spec 3.2).
+ */
+internal fun localizacaoLiberada(manda: Boolean, vista: Boolean): Boolean = manda && vista
+
+/**
  * Os quatro itens da explicação, nesta ordem. Sem texto do expediente ([expediente] vazio: a semana sem dia), o
  * primeiro não diz as horas.
  */

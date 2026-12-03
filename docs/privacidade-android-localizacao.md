@@ -49,7 +49,7 @@ Na primeira vez em que a pessoa está marcada, antes do pedido do Android, o app
 3. Fora do expediente, o celular não manda nada.
 4. A Starsonic guarda só a última posição e a apaga no fim do expediente.
 
-E, embaixo: "Para isso, o Android vai pedir a sua permissão para usar a localização, também com o app fechado." Só o botão "Continuar" segue para o pedido, também quando a pessoa abre a tela Permissões pelas Configurações antes de ver a explicação. Essa tela é o "aviso em destaque" que a Google Play pede para a localização com o app fechado.
+E, embaixo: "Para isso, o Android vai pedir a sua permissão para usar a localização, também com o app fechado." Só o botão "Continuar" segue para o pedido, também quando a pessoa abre a tela Permissões pelas Configurações antes de ver a explicação. Até a explicação ser vista, nem a seção "Para a localização" das Permissões nem os avisos de localização da tela principal aparecem, por nenhum caminho (nem depois do Entrar). Essa tela é o "aviso em destaque" que a Google Play pede para a localização com o app fechado.
 
 A tela é de cada pessoa: um celular que passa para outro motorista, com outra conta (outro ramal), mostra a explicação de novo, a ele.
 
