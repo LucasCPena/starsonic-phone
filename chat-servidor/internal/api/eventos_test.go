@@ -3,6 +3,7 @@ package api_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -220,5 +221,86 @@ func TestDesligar_FechaWebSocket(t *testing.T) {
 	a.Hub.ParaComputadores([]int64{computadorID(t, a, outro)}, map[string]string{"tipo": "teste"})
 	if ev := apitest.LerEvento[map[string]string](t, connOutro); ev["tipo"] != "teste" {
 		t.Fatalf("o outro recebeu %v", ev)
+	}
+}
+
+// pessoasVistasPor devolve os ramais da lista de colegas (GET /api/v1/pessoas) da chave.
+func pessoasVistasPor(t *testing.T, a *apitest.Ambiente, chave string) []string {
+	t.Helper()
+	resp := a.Pedir(chave, "GET", "/api/v1/pessoas", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /pessoas: status %d", resp.StatusCode)
+	}
+	var ramais []string
+	for _, p := range apitest.LerJSON[struct {
+		Pessoas []apitest.Pessoa `json:"pessoas"`
+	}](t, resp).Pessoas {
+		ramais = append(ramais, p.Ramal)
+	}
+	return ramais
+}
+
+func chatEmDe(a *apitest.Ambiente, id int64) int {
+	a.T.Helper()
+	return a.Contar(`SELECT COUNT(chat_em) FROM computadores WHERE id = ?`, id)
+}
+
+// A primeira abertura do canal por um celular é "o celular tem o chat": a pessoa dele, sem PC,
+// passa a aparecer para os colegas.
+func TestEventos_CelularGanhaOChat(t *testing.T) {
+	a := apitest.Novo(t)
+	emp := a.Empresa("ACME Comércio Ltda")
+	kPC, _ := computadorNoCanal(a, emp.Codigo, "RECEPCAO-01", "2001", "Ana Souza")
+	kCel, idCel := ligarCelular(a, emp, "CELULAR-01")
+	a.Entrar(kCel, "2005", "Motorista Cinco")
+
+	if slices.Contains(pessoasVistasPor(t, a, kPC), "2005") {
+		t.Fatal("o celular sem o chat já aparece")
+	}
+
+	// Uma origem recusada responde 403 antes de gastar o bilhete, e não marca.
+	conn, resp, err := a.Discar(a.Bilhete(kCel), a.Servidor.URL)
+	esperarRecusa(t, conn, resp, err, 403, "proibido")
+	// Um bilhete gasto sem o WebSocket abrir (um GET comum, sem o upgrade) também não marca.
+	resp = a.Pedir(kCel, "GET", "/api/v1/eventos?bilhete="+a.Bilhete(kCel), nil)
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		t.Fatal("o GET sem upgrade abriu o WebSocket")
+	}
+	if n := chatEmDe(a, idCel); n != 0 {
+		t.Fatalf("chat_em marcado sem o canal abrir (%d)", n)
+	}
+	if slices.Contains(pessoasVistasPor(t, a, kPC), "2005") {
+		t.Fatal("o celular sem o canal aberto aparece")
+	}
+
+	a.Conectar(kCel)
+	if n := chatEmDe(a, idCel); n != 1 {
+		t.Fatalf("chat_em depois de abrir o canal: %d; queria marcado", n)
+	}
+	if !slices.Contains(pessoasVistasPor(t, a, kPC), "2005") {
+		t.Fatal("o celular com o chat não aparece para o colega do PC")
+	}
+}
+
+func TestEventos_PCNaoGanhaOChat(t *testing.T) {
+	a := apitest.Novo(t)
+	emp := a.Empresa("ACME Comércio Ltda")
+	_, id := computadorNoCanal(a, emp.Codigo, "RECEPCAO-01", "2001", "Ana Souza")
+	if n := chatEmDe(a, id); n != 0 {
+		t.Fatalf("o PC ficou com chat_em marcado (%d)", n)
+	}
+}
+
+func TestEventos_ReconectarNaoReescreve(t *testing.T) {
+	a := apitest.Novo(t)
+	emp := a.Empresa("ACME Comércio Ltda")
+	kCel, id := ligarCelular(a, emp, "CELULAR-01")
+	a.Entrar(kCel, "2005", "Motorista Cinco")
+	a.Conectar(kCel)
+	primeira := a.Contar(`SELECT COALESCE(chat_em, 0) FROM computadores WHERE id = ?`, id)
+	a.Relogio.Avancar(time.Hour)
+	a.Conectar(kCel)
+	if segunda := a.Contar(`SELECT COALESCE(chat_em, 0) FROM computadores WHERE id = ?`, id); segunda != primeira || primeira == 0 {
+		t.Fatalf("chat_em = %d depois de reconectar; queria o da primeira abertura (%d)", segunda, primeira)
 	}
 }

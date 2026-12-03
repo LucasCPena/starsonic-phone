@@ -295,7 +295,7 @@ func (s *servidor) reuniaoAgora(w http.ResponseWriter, r *http.Request) {
 	}
 	var convidados []int64
 	if len(ramais) > 0 {
-		colegas, err := s.banco.Colegas(r.Context(), c.EmpresaID, c.PessoaID)
+		colegas, err := s.banco.ColegasDaReuniao(r.Context(), c.EmpresaID, c.PessoaID)
 		if err != nil {
 			erroServidor(w, err)
 			return

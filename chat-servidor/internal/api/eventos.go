@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -162,6 +163,13 @@ func (s *servidor) eventos(w http.ResponseWriter, r *http.Request) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: s.padroes})
 	if err != nil {
 		return // o Accept já respondeu
+	}
+	// A primeira abertura do canal por um celular é "o celular tem o chat". Um erro não derruba
+	// a conexão.
+	if c.Tipo == banco.TipoCelular {
+		if _, err := s.banco.MarcarChat(r.Context(), c.ID, s.agoraMs()); err != nil {
+			slog.Error("marcar o chat do celular", "computador", c.ID, "erro", err)
+		}
 	}
 	res.Servir(r.Context(), conn)
 }

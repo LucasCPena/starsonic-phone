@@ -152,6 +152,7 @@ Um erro vem com o status HTTP e um corpo `{"erro": "<código>"}`, às vezes com 
 
 **Os colegas** — `GET /api/v1/pessoas`.
 - `200`: `{"pessoas": [<Pessoa>…]}`. São as pessoas ativas da empresa, menos a da vez, em ordem de nome, sem acento e sem caixa.
+- **Quem só tem celular (a partir da 0.4.0):** uma pessoa sem nenhum computador ativo aparece se um celular ativo dela já abriu o canal dos eventos (seção 7); antes disso, não aparece. Quem tem um computador ativo aparece como sempre.
 
 **As conversas** — `GET /api/v1/conversas`.
 - `200`: `{"conversas": [<Conversa>…]}`. São as conversas a dois da pessoa e os grupos em que ela está, na ordem da seção 4.
@@ -244,7 +245,8 @@ Um erro vem com o status HTTP e um corpo `{"erro": "<código>"}`, às vezes com 
 3. **Um computador tem uma conexão só.** Uma nova fecha a anterior, com o código `4000`.
 4. **O servidor manda um ping a cada 25 segundos.** Sem resposta em 60 segundos, ele fecha a conexão.
 5. **Um computador lento é desligado.** Se 512 eventos estiverem esperando para um computador, o servidor fecha a conexão dele com o código `4002`. Com a rede cheia, o código `4002` pode não chegar, e o app vê a conexão cair; nos dois casos, ele reconecta e busca o que perdeu com o `depois`.
-6. **Quando o servidor desliga,** ele fecha a conexão com o código `1001`; o app reconecta e busca o que perdeu com o `depois`.
+6. **O celular com o chat (a partir da 0.4.0):** a primeira vez que um celular abre este WebSocket, de verdade, o servidor guarda que "o celular tem o chat", e a pessoa dele passa a aparecer no `GET /api/v1/pessoas`. Um bilhete gasto sem o WebSocket abrir (uma origem fora da lista, ou um pedido sem o upgrade) não conta. Abrir de novo não muda nada, e um computador comum nunca ganha essa marca.
+7. **Quando o servidor desliga,** ele fecha a conexão com o código `1001`; o app reconecta e busca o que perdeu com o `depois`.
 
 Os eventos são mensagens de texto com JSON, sempre com o campo `tipo`:
 ```json
@@ -768,7 +770,7 @@ A partir do chat `0.3.0`, uma empresa pode ligar a localização (`docs/chat-ser
 **O que mudou em rotas de antes**, para a empresa que usa a localização:
 - O `POST /api/v1/pessoas/eu` num celular que troca de pessoa apaga o que ele mandou da pessoa de antes, e avisa os mapas.
 - O `DELETE /api/v1/computadores/eu` apaga o que o aparelho mandou, e avisa os mapas.
-- O `GET /api/v1/pessoas` deixa de fora quem só tem celular (um celular ativo e nenhum computador ativo), e a lista de convidados do `POST /api/v1/reunioes/agora` também. Esta é a única mudança que vale para todas as empresas, mesmo com a localização desligada.
+- O `GET /api/v1/pessoas` deixa de fora quem só tem celular (um celular ativo e nenhum computador ativo) até o celular abrir o canal dos eventos (a partir da 0.4.0, seção 5 e seção 7: o celular com o chat aparece). A lista de convidados do `POST /api/v1/reunioes/agora` deixa de fora quem só tem celular, com o chat ou sem ele. Esta é a única mudança que vale para todas as empresas, mesmo com a localização desligada.
 
 **Os limites da localização**
 

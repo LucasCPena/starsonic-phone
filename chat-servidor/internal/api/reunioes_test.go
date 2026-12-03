@@ -1424,3 +1424,19 @@ func TestSemVideo_OChatSegue(t *testing.T) {
 		t.Fatalf("cancelar respondeu %d", resp.StatusCode)
 	}
 }
+
+// Quem só tem celular, mesmo com o canal aberto, está na lista do chat mas não na da reunião "agora":
+// o ramal dele é tratado como um ramal fora da lista.
+func TestAgora_SemSoCelularComChat(t *testing.T) {
+	c := novaCenaR(t)
+	a := c.a
+	kCel, _ := ligarCelular(a, c.acme, "CELULAR-01")
+	a.Entrar(kCel, "2005", "Motorista Cinco")
+	connCel := a.Conectar(kCel)
+
+	resp := a.Pedir(c.kAna, "POST", "/api/v1/reunioes/agora", map[string]any{"ramais": []string{"2005"}})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	semEventoDe(t, connCel, []string{"reuniaoAgora"}, 300*time.Millisecond)
+}

@@ -187,7 +187,7 @@ O mapa é o do OpenStreetMap, com o crédito "© OpenStreetMap" sempre à vista,
 - A página de administração nunca mostra onde alguém está.
 - Tirar a marca, ou tirar o computador do chat, vale na hora: o PC deixa de receber as posições, e a aba Mapa some.
 
-### 4.5 Quem só tem o celular, no chat do PC
+### 4.5 Quem só tem o celular, no chat do PC (substituída pela spec do chat no celular, seção 4.3)
 - Enquanto o celular não tem o chat, quem só tem o celular ligado ao chat não aparece no chat do PC: nem na Nova conversa, nem no Novo grupo, nem no "Pôr pessoas". Assim, ninguém manda uma mensagem que o motorista não tem onde ler. *(proposta minha)*
 - Quem tem o PC e o celular aparece como hoje.
 - O mapa e a página de administração mostram todos.
