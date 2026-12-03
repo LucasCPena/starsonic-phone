@@ -136,9 +136,11 @@ da empresa para conversar com os colegas." e o botão "Ligar ao chat", que abre 
 ### 3.3 O técnico da Starsonic: a página de administração
 
 - Nada muda no que ele faz: o celular se liga ao chat como hoje.
-- A página já mostra o celular de cada pessoa. Ela também passa a mostrar o estado do ramal do celular (conectado ou
-  sem conexão), como já mostra o do PC. O celular manda esse estado pela operação que o PC usa (protocolo, seção 5).
-  *(proposta minha: ajuda o suporte e custa pouco; pode sair)*
+- **A página de administração não muda.** O estado do ramal do celular continua fora dela, como hoje.
+  - A página conta de propósito só os PCs.
+  - Contar o celular tornaria "Online" alguém com o ramal do PC caído e esconderia a falha do PC no cartão
+    "Sem registro agora".
+  *(decisão minha, depois da leitura do construtor)*
 
 ## 4. As regras
 
@@ -172,18 +174,39 @@ Valem as regras da spec do chat, seção 4.2, sem mudança. Elas são:
 - **O arquivo recebido.** Um toque baixa o arquivo e o abre com o app que o Android escolher ("Abrir com"). O balão
   também tem "Salvar", que pede ao Android onde guardar. Assim o app não precisa da permissão dos arquivos, que o
   Android 9 pediria para gravar em Downloads. *(proposta minha)*
+- **Um pacote de instalação** (`.apk`, `.apks`, `.xapk`) recebido só tem o "Salvar".
+  - O "Abrir com" não abre o pacote.
+  - O app tem a permissão de instalar outros apps, usada só pela atualização dele. Por isso, um pacote aberto pelo
+    chat iria direto para a instalação, com o Starsonic Phone como fonte já confiável.
+  - Salvo, o pacote só se instala pelo app de arquivos do Android, com os avisos dele. *(decisão minha)*
+- **A foto sai sem o lugar onde foi tirada.** Antes de mandar, o celular tira da foto os dados de GPS.
+  - Isso vale para a foto da câmera, que sai em JPEG, e para a foto da galeria, em jpg, png e webp.
+  - O motivo: a localização do motorista só vai pelo mapa, no expediente, e só a última. Uma foto com GPS ficaria
+    365 dias no servidor e nas cópias, à vista dos colegas, a qualquer hora.
+  - Um arquivo que não é foto sai como está. *(decisão minha)*
 - **O aviso de mensagem nova** é uma notificação do Android. Ele aparece quando a conversa da mensagem não está aberta
   com o app na frente.
   - **O que ele mostra:**
     - o título é o nome, e no grupo, "Nome no Grupo";
     - o texto é o começo da mensagem, "Foto" ou "Arquivo: <nome>", como no PC.
-  - **Na tela bloqueada,** ele mostra só "Chat" e "Nova mensagem", sem o nome e sem o texto. *(proposta minha:
-    privacidade num celular que fica no carro)*
+  - **Na tela bloqueada,** ele segue o ajuste do próprio celular, como os outros apps de mensagem.
+    - Num celular que esconde o conteúdo das notificações na tela bloqueada, ele mostra só "Chat" e "Nova mensagem".
+    - Num celular que mostra tudo, ele mostra o nome e o começo do texto.
+    - O app não muda esse ajuste. *(decisão minha: garantir o contrário pediria acompanhar o bloqueio da tela e
+      refazer cada notificação, ou esconder o texto sempre)*
   - **As mensagens** de uma mesma conversa se juntam numa notificação só.
   - **Um toque** abre o app nessa conversa.
   - **No "Não perturbe" do app,** a notificação não aparece, mas o número continua, como no PC.
   - **O som** é o da notificação do Android, num canal próprio, "Mensagens do chat". Assim a pessoa ajusta o som do
     chat separado do som das ligações.
+- **Depois de uma queda.** O canal dos eventos pode cair: o Doze do Android, a falta de sinal, o fabricante fechando o
+  app, o celular reiniciando ou o app atualizando.
+  - **Quando o canal volta com o app ainda rodando,** o celular avisa com som as mensagens que chegaram na queda e
+    continuam não lidas. Ele faz uma notificação por conversa, com o número de mensagens, sem limite de idade.
+  - **Quando o app começa de novo** (o celular ligou, o app atualizou ou o Android o fechou), as conversas com
+    mensagens não lidas aparecem nas notificações em silêncio.
+  - Nada disso vai para o disco. *(decisão minha: o PC só avisa a última mensagem de até 2 minutos, mas no celular as
+    quedas são o normal, e o aviso com o app fechado é a promessa principal)*
 - **O app fechado.** O chat fica ligado enquanto o serviço do ramal está ligado, ou seja, enquanto há uma conta. As
   mensagens chegam e avisam com o app fechado. Isso muda em relação ao PC, onde o "Sair" desliga tudo.
 - **A conta em uso.** O chat é o da pessoa da conta do celular, a mesma que manda a posição.
@@ -232,13 +255,13 @@ O caminho foi escolhido pelo responsável em 03/12, às 06:36. Os três consider
 - **O protocolo** (`docs/chat-protocolo.md`) e o guia do servidor (`docs/chat-servidor.md`) dizem essa regra.
 - **Nada mais muda na API.** O canal dos eventos já aceita uma conexão sem `Origin` com o bilhete (protocolo, seção 7),
   e é assim que o núcleo do PC entra. Os arquivos, as miniaturas, as conversas e as mensagens já existem.
-- **A página de administração** mostra o estado do ramal do celular (seção 3.3).
+- **A página de administração não muda** (seção 3.3).
 
 ### 6.2 O app do Android
 
 - **O cliente do chat.**
   - Ele usa as operações do protocolo que o PC usa: as conversas, as mensagens, os membros, os arquivos, as
-    miniaturas, o lida e o estado do ramal.
+    miniaturas e o lida. O estado do ramal fica de fora (seção 3.3).
   - Ele aproveita o `ChatApi` da localização e a chave guardada (`ChatStore`).
 - **O canal dos eventos** é um WebSocket, com o bilhete, no serviço do ramal.
   - Ele reconecta sozinho, esperando um pouco mais a cada tentativa.
@@ -266,20 +289,31 @@ Não muda. As listas de colegas vêm do servidor (seção 4.3).
   e tudo isso some quando a conta muda ou sai.
 - **O que nunca sai do app:** o diagnóstico e o logcat nunca levam o texto de uma mensagem, um nome de arquivo, o nome
   de uma pessoa, uma imagem, a chave ou o código da empresa.
-- **A tela bloqueada** não mostra o nome nem o texto (seção 4.2).
+- **A tela bloqueada** segue o ajuste do celular (seção 4.2).
+- **A foto sai sem o GPS** (seção 4.2).
+- **Um pacote de instalação** recebido só se salva (seção 4.2).
 - **Um arquivo baixado** só sai do app quando a pessoa pede, pelo "Abrir com" ou pelo "Salvar".
 - **A nota de privacidade do Android** ganha a parte do chat.
 
 ## 8. Os testes
 
-- **No computador** (as unidades): o cliente do chat, as regras da lista e das não lidas, o lida, a reconexão com o
-  `depois`, o `idLocal`, a troca de pessoa (tudo some) e os textos (o aviso, a tela bloqueada, "(saiu)").
+- **No computador** (as unidades):
+  - o cliente do chat;
+  - as regras da lista e das não lidas;
+  - o lida;
+  - a reconexão com o `depois`;
+  - o aviso depois de uma queda e ao começar de novo;
+  - o `idLocal`;
+  - a troca de pessoa, em que tudo some;
+  - o GPS tirado da foto;
+  - o pacote de instalação só com "Salvar";
+  - os textos: o aviso, a versão da tela bloqueada e "(saiu)".
 - **No servidor:** a regra do celular "com o chat" (seção 4.3), na lista de colegas e na da reunião.
 - **No emulador, no GitHub:**
   1. ligar o celular ao chat;
   2. ver a lista;
   3. mandar e receber uma mensagem;
-  4. ver a notificação com o app fechado;
+  4. ver a notificação com o app fechado, e depois de uma queda do canal;
   5. tocar na notificação e abrir a conversa;
   6. mandar uma foto;
   7. trocar de conta: o chat da pessoa anterior some.
@@ -321,15 +355,16 @@ Não muda. As listas de colegas vêm do servidor (seção 4.3).
   registrado, e o servidor manda um ping a cada 25 s. Isso precisa ser medido num celular de verdade.
 - **Os fabricantes.** Xiaomi e Samsung podem fechar o serviço. Hoje o guia de bateria das Permissões já trata disso para
   as ligações, e o chat fica coberto do mesmo jeito.
-- **O Doze do Android** pode atrasar a mensagem com a tela apagada por muito tempo. O aviso pode chegar com alguns
-  minutos de atraso. O roteiro mede isso.
+- **O Doze do Android** pode segurar o canal com a tela apagada por muito tempo. O aviso chega quando o canal volta
+  (seção 4.2), com o atraso da queda. O roteiro mede isso.
 - **Um arquivo grande nos dados móveis** gasta o plano. Hoje não há aviso para isso, como no PC.
 
 ## 12. As decisões que eu tomei, para o responsável conferir
 
 1. **A aba Chat é a quarta,** depois de Contatos, com o número de não lidas. O quadro mostra.
 2. **Sem a ligação ao chat,** a aba manda para Configurações → Chat da empresa.
-3. **Na tela bloqueada,** a notificação diz só "Chat" e "Nova mensagem".
+3. **Na tela bloqueada,** a notificação segue o ajuste do celular. Ela esconde o texto onde o celular esconde, como os
+   outros apps de mensagem.
 4. **O som do chat** tem um canal próprio.
 5. **O clipe** tem "Foto da galeria", "Tirar foto" e "Arquivo", sem nenhuma permissão nova.
 6. **O arquivo recebido** abre com "Abrir com" e tem "Salvar". Ele não vai sozinho para Downloads, como acontece no PC.
@@ -337,8 +372,12 @@ Não muda. As listas de colegas vêm do servidor (seção 4.3).
 8. **O chat fica ligado com o app fechado,** enquanto há uma conta. No PC, o "Sair" desliga.
 9. **Na troca de conta,** tudo do chat da pessoa anterior some na hora.
 10. **Quem só tem celular** aparece para os colegas depois que o celular dele abriu o chat (seção 4.3).
-11. **O estado do ramal do celular** aparece na página de administração.
+11. **A página de administração não muda:** o estado do ramal do celular continua fora dela, como hoje.
 12. **Durante uma ligação,** as notificações do chat chegam sem som.
 13. **A biblioteca OkHttp** cuida do WebSocket.
 14. **O teste no emulador** usa o servidor de verdade no modo de teste.
 15. **O aviso de "outro computador"** usa o texto do PC.
+16. **Depois de uma queda do canal,** as mensagens não lidas que chegaram avisam com som, uma notificação por conversa.
+    Ao começar de novo, elas aparecem em silêncio.
+17. **Um pacote de instalação** (`.apk`) recebido só tem o "Salvar".
+18. **A foto sai sem os dados de GPS.**
