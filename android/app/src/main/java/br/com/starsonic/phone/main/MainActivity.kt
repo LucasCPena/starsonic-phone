@@ -116,7 +116,9 @@ import kotlinx.coroutines.withContext
  *   junto com a aba quando tomam a tela ([ScrollAwayHeader], F3).
  * - O chat: as telas dele (a conversa, a nova conversa, o novo grupo, o pôr pessoas, os membros e a foto grande) ficam
  *   por cima da tela principal, sem o cabeçalho e sem a navegação de baixo ([chatTela], com o voltar do Android dentro
- *   delas, [ChatPorCima]). Com conta, o toque numa notificação leva à tela principal: o de uma conversa
+ *   delas, [ChatPorCima]). A conversa escolhe os anexos nos apps do Android (a galeria, a câmera e os arquivos, pelos
+ *   seletores registrados nesta activity) e guarda a foto da câmera na pasta do chat. Com conta, o toque numa
+ *   notificação leva à tela principal: o de uma conversa
  *   ([ACTION_CONVERSA]) à aba Chat com a conversa, e o de uma ligação perdida aos Recentes, sem a tela do chat; a
  *   conversa que ficava aberta atrás fecha antes de o app voltar para a frente ([chatAfterTap]). O "Ligar ao chat" da
  *   aba abre a ligação ao chat (Configurações → Chat da empresa), que volta para a aba. A sessão do chat sabe quando o
@@ -531,7 +533,14 @@ class MainActivity : ComponentActivity() {
             // baixo. O aviso de discar sem registro (o Ligar de um colega) fica por cima dela.
             LaunchedEffect(Unit) { menuOpen = false }
             Box(Modifier.fillMaxSize()) {
-                ChatPorCima(overChat, app.chat, irPara = { chatTela = it }, onLigar = ::dialContact)
+                ChatPorCima(
+                    overChat,
+                    app.chat,
+                    app.anexosDoChat,
+                    app.pastaDoChat,
+                    irPara = { chatTela = it },
+                    onLigar = ::dialContact,
+                )
                 CallMessage(message, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
             }
             return

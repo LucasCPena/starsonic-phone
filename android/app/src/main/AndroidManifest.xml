@@ -101,8 +101,9 @@
                 android:value="Manter o ramal SIP registrado para receber ligações" />
         </service>
 
-        <!-- O "Enviar diagnóstico" (tela Sobre) entrega o arquivo do log, só para ler, a quem a pessoa escolher;
-             nenhum outro arquivo do app sai por aqui (res/xml/file_paths.xml). -->
+        <!-- O "Enviar diagnóstico" (tela Sobre) entrega o arquivo do log, só para ler, a quem a pessoa escolher; o
+             chat, o arquivo baixado que a pessoa abre ou compartilha, só para ler, e a foto nova ao app de câmera, que
+             a grava na pasta do envio. Nenhum outro arquivo do app sai por aqui (res/xml/file_paths.xml). -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.arquivos"

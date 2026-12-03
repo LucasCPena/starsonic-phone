@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- O que o FileProvider do app (AndroidManifest.xml) entrega a outro app: só a pasta do log de diagnóstico
-     (files/diagnostico), e só pelo "Enviar diagnóstico", com a permissão de leitura daquele envio. -->
+<!-- O que o FileProvider do app (AndroidManifest.xml) entrega a outro app, sempre só com a permissão daquele envio:
+     - a pasta do log de diagnóstico (files/diagnostico), só pelo "Enviar diagnóstico", para ler;
+     - a pasta do chat (cache/chat, uma pasta por pessoa): o arquivo baixado, pelo toque que o abre e pelo
+       "Compartilhar" da foto grande, para ler; e a foto que o app de câmera grava na pasta do envio da pessoa. -->
 <paths>
     <files-path name="diagnostico" path="diagnostico/" />
+    <cache-path name="chat" path="chat/" />
 </paths>

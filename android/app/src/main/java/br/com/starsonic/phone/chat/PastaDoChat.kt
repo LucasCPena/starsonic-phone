@@ -31,6 +31,23 @@ class PastaDoChat(private val raiz: File) {
     fun envio(pessoa: Long): File = File(daPessoa(pessoa), ENVIO).apply { mkdirs() }
 
     /**
+     * O arquivo da pasta do envio da [pessoa] que as [partes] do caminho de uma URI do FileProvider do app apontam (ele
+     * entrega a pasta do chat como "chat", res/xml/file_paths.xml): só um arquivo direto dela,
+     * "chat/<pessoa>/envio/<nome>", como a foto da câmera. null para qualquer outro caminho (outra pessoa, outra pasta,
+     * um nome vazio, "." ou "..", uma barra no nome). Não toca o disco.
+     */
+    fun doEnvio(pessoa: Long, partes: List<String>): File? {
+        if (partes.size != 4 || partes[0] != NO_PROVEDOR || partes[1] != pessoa.toString() || partes[2] != ENVIO) {
+            return null
+        }
+        val nome = partes[3]
+        if (nome.isEmpty() || nome == "." || nome == ".." || nome.any { it == '/' || it == '\\' || it == '\u0000' }) {
+            return null
+        }
+        return File(File(daPessoa(pessoa), ENVIO), nome)
+    }
+
+    /**
      * Apaga as pastas de todas as pessoas (a troca de pessoa e o Sair). Nunca lança: a sessão chama na thread do estado
      * dela, e uma falha aqui deixaria a troca de pessoa pela metade. Nada vai a log (os nomes dos arquivos).
      */
@@ -50,6 +67,9 @@ class PastaDoChat(private val raiz: File) {
     private companion object {
         const val MINIATURAS = "mini"
         const val ENVIO = "envio"
+
+        /** O nome da pasta do chat nas URIs do FileProvider do app (o `name` do cache-path, res/xml/file_paths.xml). */
+        const val NO_PROVEDOR = "chat"
     }
 }
 

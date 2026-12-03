@@ -35,6 +35,32 @@ class PastaDoChatTest {
     }
 
     @Test
+    fun doEnvio_soUmArquivoDiretoDaPastaDoEnvioDaPessoa() {
+        val raiz = File(temp.root, "chat")
+        val pasta = PastaDoChat(raiz)
+        // A foto da câmera, como o FileProvider a entrega: content://<app>.arquivos/chat/12/envio/<nome>.
+        assertEquals(
+            File(raiz, "12/envio/IMG_20261203_101500.jpg"),
+            pasta.doEnvio(12, listOf("chat", "12", "envio", "IMG_20261203_101500.jpg")),
+        )
+        val outros = listOf(
+            listOf("chat", "13", "envio", "IMG_1.jpg"),
+            listOf("chat", "12", "mini", "IMG_1.jpg"),
+            listOf("chat", "12", ID, "IMG_1.jpg"),
+            listOf("diagnostico", "12", "envio", "IMG_1.jpg"),
+            listOf("chat", "12", "envio"),
+            listOf("chat", "12", "envio", "pasta", "IMG_1.jpg"),
+            listOf("chat", "12", "envio", ""),
+            listOf("chat", "12", "envio", "."),
+            listOf("chat", "12", "envio", ".."),
+            listOf("chat", "12", "envio", "../../shared_prefs/conta.xml"),
+            listOf("chat", "12", "envio", "a\\..\\b"),
+            listOf("chat", "-12", "envio", "IMG_1.jpg"),
+        )
+        for (partes in outros) assertNull(partes.toString(), pasta.doEnvio(12, partes))
+    }
+
+    @Test
     fun umIdForaDoProtocolo_naoViraCaminho() {
         val pasta = PastaDoChat(temp.root)
         for (id in listOf("../../shared_prefs", "mini", "envio", "", ID.dropLast(1), "$ID/..")) {

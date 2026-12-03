@@ -11,6 +11,7 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
+import br.com.starsonic.phone.about.DiagnosticsLog
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -45,8 +46,10 @@ data class Preparado(
 /** Os anexos que a pessoa escolhe com os apps do próprio Android: a galeria, a câmera e os arquivos (spec 4.2). */
 interface Anexos {
     /**
-     * O nome, o tipo e o tamanho do anexo do endereço [uri]: o tamanho é -1 se o app que o deu não diz. null: ele não
-     * lê. Pergunta ao app: fora da thread principal.
+     * O nome, o tipo e o tamanho do anexo do endereço [uri]: o tamanho é -1 se o app que o deu não diz. O tipo de uma
+     * foto é o que os primeiros bytes dela mostram ([tipoDaFoto]: um JPEG que o app chama de "image/jpg" aparece como a
+     * foto que ele vai ser); o de outro arquivo, o que o app declara. null: ele não lê. Pergunta ao app e lê o começo
+     * do arquivo: fora da thread principal.
      */
     fun descrever(uri: String): AnexoEscolhido?
 
@@ -56,6 +59,13 @@ interface Anexos {
      * arquivo: fora da thread principal.
      */
     fun preparar(anexo: AnexoEscolhido, pessoa: Long): Preparado?
+
+    /**
+     * O [anexo] saiu de cima do campo sem ir (o × da pessoa, a conversa que fechou antes do Enviar, o que não coube): a
+     * foto da câmera, com o GPS, na pasta do envio da [pessoa], sai do celular; o anexo de outro app fica como está.
+     * Nunca lança. Apaga: fora da thread principal.
+     */
+    fun descartar(anexo: AnexoEscolhido, pessoa: Long) {}
 }
 
 /**
@@ -69,11 +79,17 @@ interface Anexos {
  * - **Outro arquivo** sobe com o tipo declarado e nunca fica inteiro na memória: com o tamanho que o app diz
  *   ([tamanhoDito]: mais que 0), cada tentativa lê de novo do app; sem ele, uma cópia vai para um temporário, medida no
  *   caminho (acima de 25 MB, nada fica).
+ * - **A foto da câmera** (a que o app de câmera gravou na pasta do envio da pessoa, pelo FileProvider do app) tem o
+ *   GPS: ela sai do celular assim que a cópia limpa dela fica pronta (as tentativas sobem a cópia), e também quando
+ *   sai de cima do campo sem ir ([descartar]).
  *
  * Nada vai a log: nem o nome, nem a imagem.
  */
 class AndroidAnexos(context: Context, private val pasta: PastaDoChat) : Anexos {
     private val resolver: ContentResolver = context.applicationContext.contentResolver
+
+    // O FileProvider do app: o da foto da câmera (AndroidManifest.xml e res/xml/file_paths.xml).
+    private val autoridade = DiagnosticsLog.authority(context.applicationContext)
 
     override fun descrever(uri: String): AnexoEscolhido? = try {
         val endereco = Uri.parse(uri)
@@ -87,13 +103,38 @@ class AndroidAnexos(context: Context, private val pasta: PastaDoChat) : Anexos {
                 if (t >= 0 && !linha.isNull(t)) tamanho = tamanhoDa(linha, t)
             }
         }
-        val tipo = resolver.getType(endereco)
+        val tipo = tipoPelosBytes(endereco) ?: resolver.getType(endereco)
         AnexoEscolhido(
             uri,
             nome?.takeIf { it.isNotBlank() } ?: SEM_NOME,
             tipo?.takeIf { it.isNotBlank() } ?: SEM_TIPO,
             tamanho,
         )
+    } catch (_: Exception) {
+        null
+    }
+
+    override fun descartar(anexo: AnexoEscolhido, pessoa: Long) {
+        daCamera(anexo, pessoa)?.let(::apagar)
+    }
+
+    // O tipo da foto que os primeiros bytes do arquivo mostram ([tipoDaFoto]); null para o resto, e para o que não se
+    // lê (o preparo dele falha depois).
+    private fun tipoPelosBytes(endereco: Uri): String? = try {
+        abrir(endereco).use { tipoDaFoto(lerOComeco(it)) }
+    } catch (_: Exception) {
+        null
+    }
+
+    // A foto da câmera que o [anexo] aponta: um arquivo da pasta do envio da [pessoa], pelo FileProvider do app. null
+    // para o anexo de outro app.
+    private fun daCamera(anexo: AnexoEscolhido, pessoa: Long): File? = try {
+        val endereco = Uri.parse(anexo.uri)
+        if (endereco.scheme == ContentResolver.SCHEME_CONTENT && endereco.authority == autoridade) {
+            pasta.doEnvio(pessoa, endereco.pathSegments)
+        } else {
+            null
+        }
     } catch (_: Exception) {
         null
     }
@@ -106,24 +147,28 @@ class AndroidAnexos(context: Context, private val pasta: PastaDoChat) : Anexos {
     }
 
     // O começo do arquivo decide o caminho ([tipoDaFoto]): uma foto, pelos bytes, sobe como foto e com o tipo que eles
-    // mostram, seja qual for o tipo que o app declarou; o resto sobe como arquivo, com o tipo declarado.
+    // mostram, seja qual for o tipo que o app declarou; o resto sobe como arquivo, com o tipo declarado. Com uma cópia
+    // pronta (a foto sem o GPS, ou o arquivo sem o tamanho), a foto da câmera de onde ela veio sai.
     override fun preparar(anexo: AnexoEscolhido, pessoa: Long): Preparado? {
         if (anexo.tamanho > MAX_ARQUIVO) return null
         val endereco = Uri.parse(anexo.uri)
         val dito = tamanhoDito(anexo.tamanho)
-        abrir(endereco).use { entrada ->
+        var copiado = false
+        val preparado = abrir(endereco).use { entrada ->
             val comeco = lerOComeco(entrada)
             val foto = tipoDaFoto(comeco)
             // O arquivo inteiro: o começo que já foi lido e o resto do fluxo.
             val inteiro = SequenceInputStream(ByteArrayInputStream(comeco), entrada)
-            return when {
-                foto != null -> prepararAFoto(anexo.nome, foto, inteiro, pessoa)
+            when {
+                foto != null -> prepararAFoto(anexo.nome, foto, inteiro, pessoa).also { copiado = true }
                 // Com o tamanho que o app diz, cada tentativa lê de novo do app (e ele abriu agora); um fluxo maior ou
                 // menor que ele falha no upload, e nunca sobe cortado.
                 dito != null -> Preparado(anexo.nome, anexo.tipo, dito, { abrir(endereco) }, null) {}
-                else -> copiarOArquivo(anexo, inteiro, pessoa)
+                else -> copiarOArquivo(anexo, inteiro, pessoa).also { copiado = true }
             }
         }
+        if (preparado != null && copiado) descartar(anexo, pessoa)
+        return preparado
     }
 
     // Os primeiros bytes do arquivo, os que bastam ao tipoDaFoto (menos, num arquivo menor que eles).

@@ -21,11 +21,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,13 +46,13 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import br.com.starsonic.phone.chat.Anexos
 import br.com.starsonic.phone.chat.ChatSessao
 import br.com.starsonic.phone.chat.ChatUi
+import br.com.starsonic.phone.chat.PastaDoChat
 import br.com.starsonic.phone.chat.Resultado
 import br.com.starsonic.phone.chat.SituacaoDoChat
 import br.com.starsonic.phone.chat.TipoDaConversa
-import br.com.starsonic.phone.chat.VOLTAR_PARA_AS_CONVERSAS
-import br.com.starsonic.phone.chat.nomeDaConversa
 import br.com.starsonic.phone.ui.Eyebrow
 import br.com.starsonic.phone.ui.LocalStarsonicColors
 import br.com.starsonic.phone.ui.PlusJakartaSans
@@ -153,14 +153,23 @@ fun ChatTela.valeCom(ui: ChatUi): Boolean {
 
 /**
  * A [tela] do chat da [sessao], por cima da principal. [irPara] troca de tela (null: a lista); o voltar do Android leva
- * à [anterior]. [onLigar] liga para um ramal (o Ligar de um colega, pelo caminho do Ligar de um contato).
+ * à [anterior]. [onLigar] liga para um ramal (o Ligar de um colega, pelo caminho do Ligar de um contato). Os [anexos] e
+ * a [pasta] do chat são os da conversa: o que a pessoa escolhe nos apps do Android, e a pasta da foto da câmera.
  * - A tela que não vale mais ([valeCom]: a conversa saiu da lista, o grupo de que a pessoa saiu) volta à lista. Todas
  *   voltam quando a pessoa do chat sai dele ou troca (a memória dela some): nenhuma mostra o que era da de antes.
  * - A conversa fica aberta na sessão enquanto a tela dela, ou a foto grande dela, aparece ([conversaAberta]): a sessão
- *   a abre ao aparecer e a fecha ao sair. Ela tem, por agora, o alto com o nome e o voltar.
+ *   a abre ao aparecer e a fecha ao sair. A foto grande vem por cima da conversa ([Conversa]): o que estava escrito, os
+ *   anexos e o lugar da lista ficam para a volta. Outra conversa começa do zero (o que estava escrito é de uma só).
  */
 @Composable
-fun ChatPorCima(tela: ChatTela, sessao: ChatSessao, irPara: (ChatTela?) -> Unit, onLigar: (ramal: String) -> Unit) {
+fun ChatPorCima(
+    tela: ChatTela,
+    sessao: ChatSessao,
+    anexos: Anexos,
+    pasta: PastaDoChat,
+    irPara: (ChatTela?) -> Unit,
+    onLigar: (ramal: String) -> Unit,
+) {
     val ui by sessao.ui.collectAsState()
     val voltar = { irPara(tela.anterior()) }
     BackHandler(onBack = voltar)
@@ -176,7 +185,18 @@ fun ChatPorCima(tela: ChatTela, sessao: ChatSessao, irPara: (ChatTela?) -> Unit,
     }
     val aberta = tela.conversaAberta()
     if (aberta != null) {
-        ConversaNaTela(sessao, aberta, ui, voltar)
+        key(aberta) {
+            Conversa(
+                sessao,
+                anexos,
+                pasta,
+                conversa = aberta,
+                foto = (tela as? ChatTela.Foto)?.mensagem,
+                irPara = irPara,
+                onVoltar = voltar,
+                onLigar = onLigar,
+            )
+        }
         return
     }
     when (tela) {
@@ -251,22 +271,30 @@ internal fun TelaDoChat(
             if (!conectado) FaixaSemConexao()
             Column(Modifier.fillMaxWidth().weight(1f).navigationBarsPadding().imePadding(), content = conteudo)
         }
-        val vez = toast.vez
-        LaunchedEffect(vez) {
-            if (vez == 0) return@LaunchedEffect
-            delay(TOAST_MS)
-            toast.acabou(vez)
-        }
-        Toast(
-            toast.texto,
-            tag = "aviso-chat",
-            modifier = Modifier
+        AvisoDoChat(
+            toast,
+            Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         )
     }
+}
+
+/**
+ * O aviso de 2 s de uma tela do chat (o toast do PC, R31; etiqueta `aviso-chat`), no lugar que o [modifier] dá: o texto
+ * de agora do [toast], que some 2 s depois, se outro não veio depois dele.
+ */
+@Composable
+internal fun AvisoDoChat(toast: ToastDoChat, modifier: Modifier = Modifier) {
+    val vez = toast.vez
+    LaunchedEffect(vez) {
+        if (vez == 0) return@LaunchedEffect
+        delay(TOAST_MS)
+        toast.acabou(vez)
+    }
+    Toast(toast.texto, tag = "aviso-chat", modifier = modifier)
 }
 
 // O alto das telas (o .topo do quadro): o voltar redondo de 40 dp (o toque tem 48) e, ao lado, a sobrancelha (o
@@ -301,18 +329,6 @@ private fun Topo(titulo: String, sobrancelha: String?, voltar: String, onVoltar:
             Text(titulo, style = Titulo, color = colors.textStrong, modifier = Modifier.semantics { heading() })
         }
     }
-}
-
-// A conversa [conversa], aberta na sessão enquanto aparece (o que chega nela é lido com o app na frente), com o alto e
-// o voltar.
-@Composable
-private fun ConversaNaTela(sessao: ChatSessao, conversa: Long, ui: ChatUi, onVoltar: () -> Unit) {
-    DisposableEffect(conversa) {
-        sessao.abrir(conversa)
-        onDispose { sessao.fechar() }
-    }
-    val nome = ui.conversas.find { it.id == conversa }?.let(::nomeDaConversa).orEmpty()
-    TelaDoChat(nome, VOLTAR_PARA_AS_CONVERSAS, onVoltar, ui.conectado, rememberToastDoChat()) {}
 }
 
 /**

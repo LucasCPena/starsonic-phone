@@ -263,6 +263,20 @@ object StarsonicIcons {
     /** A seta para baixo na bandeja: Salvar, nos arquivos e na foto grande. */
     val Download: ImageVector by lazy { lineIcon("Download", path("M12 4v11M7 10l5 5 5-5M5 20h14")) }
 
+    /** A divisa para a esquerda (o "voltar" do quadro do chat): Voltar para as conversas, no alto da conversa. */
+    val ChevronLeft: ImageVector by lazy { lineIcon("ChevronLeft", path("M15 18l-6-6 6-6")) }
+
+    /** Os três pontos ligados: Compartilhar, na foto grande. */
+    val ShareNodes: ImageVector by lazy {
+        lineIcon(
+            "ShareNodes",
+            circle(18f, 5f, 2.5f),
+            circle(6f, 12f, 2.5f),
+            circle(18f, 19f, 2.5f),
+            path("M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"),
+        )
+    }
+
     /** A seta saindo da caixa: o arquivo que abre com o app que o Android escolher. */
     val OpenExternal: ImageVector by lazy {
         lineIcon("OpenExternal", path("M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"))
