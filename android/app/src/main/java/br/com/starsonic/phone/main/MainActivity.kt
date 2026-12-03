@@ -116,12 +116,12 @@ import kotlinx.coroutines.withContext
  *   junto com a aba quando tomam a tela ([ScrollAwayHeader], F3).
  * - O chat: as telas dele (a conversa, a nova conversa, o novo grupo, o pôr pessoas, os membros e a foto grande) ficam
  *   por cima da tela principal, sem o cabeçalho e sem a navegação de baixo ([chatTela], com o voltar do Android dentro
- *   delas, [ChatPorCima]). A notificação de uma conversa ([ACTION_CONVERSA]) abre a aba Chat e a conversa, e a de uma
- *   ligação perdida tira a tela do chat; a conversa que ficava aberta atrás fecha antes de o app voltar para a frente
- *   ([chatAfterTap]). O "Ligar ao chat" da aba abre a ligação ao chat (Configurações → Chat da empresa), que volta para
- *   a aba. A sessão do chat sabe quando o app está na frente (onResume e onPause, para ler a conversa aberta) e confere
- *   a conta e a ligação gravadas (o agora dela) a cada volta ao app, no fim do Entrar e do Editar e depois de ligar ao
- *   chat.
+ *   delas, [ChatPorCima]). Com conta, o toque numa notificação leva à tela principal: o de uma conversa
+ *   ([ACTION_CONVERSA]) à aba Chat com a conversa, e o de uma ligação perdida aos Recentes, sem a tela do chat; a
+ *   conversa que ficava aberta atrás fecha antes de o app voltar para a frente ([chatAfterTap]). O "Ligar ao chat" da
+ *   aba abre a ligação ao chat (Configurações → Chat da empresa), que volta para a aba. A sessão do chat sabe quando o
+ *   app está na frente (onResume e onPause, para ler a conversa aberta) e confere a conta e a ligação gravadas (o agora
+ *   dela) a cada volta ao app, no fim do Entrar e do Editar e depois de ligar ao chat.
  * - Configurações (spec 8): a Conta, com o Editar conta e o Sair da conta; as Ligações (o bipe no fim da ligação, o
  *   Atender automático e o tempo dele); e o Celular, com Permissões e bateria, que abre a tela Permissões (que daqui
  *   não segue sozinha, e o voltar volta às Configurações).
@@ -158,8 +158,8 @@ class MainActivity : ComponentActivity() {
     private val app: App
         get() = application as App
 
-    /** As telas. */
-    private enum class Screen { ENTRAR, PERMISSIONS, MAIN, EDIT, ABOUT, SETTINGS, CHAT, EXPLAIN }
+    /** As telas (o toque numa notificação, [chatAfterTap], também as vê). */
+    internal enum class Screen { ENTRAR, PERMISSIONS, MAIN, EDIT, ABOUT, SETTINGS, CHAT, EXPLAIN }
 
     // A tela de agora (null enquanto o app lê a conta gravada: a tela de abertura fica na frente). Só na thread
     // principal; sobrevive às recriações.
@@ -191,6 +191,10 @@ class MainActivity : ComponentActivity() {
     // sobrevive às recriações (o texto dela, paraTexto).
     private var chatTela by mutableStateOf<ChatTela?>(null)
 
+    // O toque numa notificação que chegou com a conta ainda sendo lida (a tela de abertura na frente: o app recriado
+    // depois de o Android parar o processo): ele vale quando a tela se decide ([applyTap]). Só na thread principal.
+    private var pendingTap: Intent? = null
+
     // Há conta gravada (a de quando o app abriu, ou a do Entrar). Só na thread principal.
     private var signedIn = false
 
@@ -221,16 +225,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         logins = ViewModelProvider(this)[LoginSessions::class.java]
         // A aba e a tela sobrevivem a uma recriação (girar não acontece: retrato; mas o tema e o idioma, sim). Sem uma,
-        // a notificação que abriu o app escolhe a aba (e a conversa do chat).
-        tab = savedInstanceState?.getInt(STATE_TAB, TAB_KEYPAD) ?: when (intent?.action) {
-            ACTION_RECENTS -> TAB_RECENTS
-            ACTION_CONVERSA -> TAB_CHAT
-            else -> TAB_KEYPAD
-        }
-        chatTela = if (savedInstanceState != null) {
-            chatTelaDe(savedInstanceState.getString(STATE_CHAT_SCREEN))
+        // a notificação que abriu o app escolhe a aba e a conversa do chat, como um toque com a principal aberta.
+        if (savedInstanceState != null) {
+            tab = savedInstanceState.getInt(STATE_TAB, TAB_KEYPAD)
+            chatTela = chatTelaDe(savedInstanceState.getString(STATE_CHAT_SCREEN))
         } else {
-            tapOn(current = null, intent).screen
+            val opened = tapOn(Screen.MAIN, intent)
+            tab = opened.tab
+            chatTela = opened.chatScreen
         }
         val restored = savedInstanceState?.getString(STATE_SCREEN)?.let { name -> Screen.entries.firstOrNull { it.name == name } }
         editMessage = savedInstanceState?.getString(STATE_EDIT_MESSAGE).orEmpty()
@@ -258,13 +260,15 @@ class MainActivity : ComponentActivity() {
                     }
                     else -> Screen.MAIN
                 }
+                pendingTap?.let(::applyTap)   // o toque da notificação que esperava a conta
             } else {
                 // O motor sobe enquanto a pessoa preenche a tela Entrar (uma vez por processo).
                 launch(Dispatchers.IO) { app.connection.ensureStarted() }
                 newAccountTransport = transport
                 if (restored != Screen.ENTRAR) endLogin()   // um Editar de uma conta que já não existe
-                screen = Screen.ENTRAR
+                screen = Screen.ENTRAR        // e o toque que esperava a conta não muda nada
             }
+            pendingTap = null
         }
         // A senha recusada pelo servidor, só com o app na frente: na volta ao app, a recusa que chegou enquanto ele
         // estava em segundo plano; com uma ligação, quando ela acaba.
@@ -358,17 +362,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // O toque numa notificação com o app aberto (NOTIFICATION_FLAGS). Com a conta ainda sendo lida, ele espera por ela.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        when (intent.action) {
-            ACTION_RECENTS -> tab = TAB_RECENTS
-            ACTION_CONVERSA -> tab = TAB_CHAT
-        }
-        // A tela do chat depois do toque (a ligação perdida tira a dela). A conversa que ficava aberta atrás fecha
-        // aqui, antes do naFrente do onResume, que a leria sem ela aparecer; a nova abre quando a tela dela aparecer.
-        val tap = tapOn(chatTela, intent)
-        if (tap.closeConversation) app.chat.fechar()
-        chatTela = tap.screen
+        if (screen == null) pendingTap = intent else applyTap(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -690,9 +687,23 @@ class MainActivity : ComponentActivity() {
         screen = Screen.CHAT
     }
 
-    // O toque na notificação [intent] com a tela do chat [current] ([chatAfterTap]: a conversa do EXTRA_CONVERSA).
-    private fun tapOn(current: ChatTela?, intent: Intent?): ChatAfterTap =
-        chatAfterTap(current, intent?.action, intent?.getLongExtra(EXTRA_CONVERSA, 0L) ?: 0L)
+    // O toque na notificação [intent] com a tela [from] e a aba e a tela do chat de agora ([chatAfterTap]; a conversa é
+    // a do EXTRA_CONVERSA).
+    private fun tapOn(from: Screen, intent: Intent?): ChatAfterTap =
+        chatAfterTap(from, tab, chatTela, intent?.action, intent?.getLongExtra(EXTRA_CONVERSA, 0L) ?: 0L)
+
+    // O toque na notificação [intent], com a tela já decidida ([chatAfterTap]): com conta, a principal, com a aba e a
+    // tela do chat do toque; a tela de dentro sai como no voltar ([leave]). A conversa que ficava aberta atrás fecha
+    // aqui, antes do naFrente do onResume, que a leria sem ela aparecer; a nova abre quando a tela dela aparecer.
+    private fun applyTap(intent: Intent) {
+        val from = screen ?: return
+        val tap = tapOn(from, intent)
+        if (tap.screen != from) leave(from)
+        if (tap.closeConversation) app.chat.fechar()
+        screen = tap.screen
+        tab = tap.tab
+        chatTela = tap.chatScreen
+    }
 
     // O celular manda a posição: a empresa ligou, ele está ligado ao chat e manda ([LocationUi]).
     private fun sends(ui: LocationUi): Boolean = ui.empresa != null && ui.ligada && ui.manda
@@ -712,21 +723,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // O voltar (o do Android e o da barra escura): do Editar, para onde ele abriu (sair no meio de uma tentativa a
-    // desfaz); da tela Permissões (também o Continuar), da explicação e da ligação ao chat, para onde elas levam; das
-    // Configurações e do Sobre, a tela principal.
+    // O voltar (o do Android e o da barra escura): do Editar, para onde ele abriu; da tela Permissões (também o
+    // Continuar), da explicação e da ligação ao chat, para onde elas levam; das Configurações e do Sobre, a tela
+    // principal.
     private fun back() {
-        if (screen == Screen.EXPLAIN) explanationDismissed = true
-        screen = when (screen) {
-            Screen.EDIT -> {
-                endLogin()
-                editReturn
-            }
+        val from = screen
+        leave(from)
+        screen = when (from) {
+            Screen.EDIT -> editReturn
             Screen.PERMISSIONS -> permissionsReturn
             Screen.EXPLAIN -> explainReturn
             Screen.CHAT -> chatReturn
             else -> Screen.MAIN
         }
+    }
+
+    // A tela [from] sai sem acabar (o voltar, ou o toque numa notificação): a explicação sem o Continuar volta só na
+    // próxima abertura do app, e o Editar desfaz uma tentativa no meio.
+    private fun leave(from: Screen?) {
+        if (from == Screen.EXPLAIN) explanationDismissed = true
+        if (from == Screen.EDIT) endLogin()
     }
 
     // Sair da conta (spec 7.1.6), depois da confirmação. Tudo aqui volta na hora, na thread principal: nenhuma volta
@@ -859,10 +875,10 @@ class MainActivity : ComponentActivity() {
             setOf(Screen.EDIT, Screen.ABOUT, Screen.SETTINGS, Screen.PERMISSIONS, Screen.CHAT, Screen.EXPLAIN)
 
         // As abas, na ordem da navegação de baixo (BottomNav).
-        private const val TAB_KEYPAD = 0
-        private const val TAB_RECENTS = 1
-        private const val TAB_CONTACTS = 2
-        private const val TAB_CHAT = 3
+        internal const val TAB_KEYPAD = 0
+        internal const val TAB_RECENTS = 1
+        internal const val TAB_CONTACTS = 2
+        internal const val TAB_CHAT = 3
         private const val RETURN_TO_CALL = "Ligação em andamento. Toque para voltar."
         private const val DO_NOT_DISTURB = "Não perturbe"
         private const val AUTO_ANSWER = "Atender automático"
