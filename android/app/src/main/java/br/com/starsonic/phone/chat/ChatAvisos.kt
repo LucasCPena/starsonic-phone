@@ -21,6 +21,9 @@ private const val MAXIMO_DE_LINHAS = 5
 
 internal fun tagDaConversa(conversa: Long): String = "chat-$conversa"
 
+/** Das [tags] das notificações ativas do app, as do chat: "chat-<id>" e [TAG_DO_COMPUTADOR]. */
+internal fun tagsDoChat(tags: List<String?>): List<String> = tags.filterNotNull().filter { it.startsWith("chat-") }
+
 /** As 5 linhas mais novas do aviso da conversa, a [nova] por último. */
 internal fun linhasDoAviso(anteriores: List<String>, nova: String): List<String> =
     (anteriores + nova).takeLast(MAXIMO_DE_LINHAS)
@@ -48,6 +51,7 @@ class AndroidChatAvisos(
             manager?.createNotificationChannel(
                 NotificationChannel(CANAL_DAS_MENSAGENS_ID, CANAL_DAS_MENSAGENS, NotificationManager.IMPORTANCE_HIGH),
             )
+            varrer()
         }
     }
 
@@ -94,6 +98,19 @@ class AndroidChatAvisos(
         val saidas = tags.toList()
         tags.clear()
         for (tag in saidas) runCatching { manager?.cancel(tag, ID_DA_NOTIFICACAO) }
+        seguro { varrer() }
+    }
+
+    /**
+     * Cancela toda notificação ativa do chat, também a de um processo que morreu: ela ainda mostra o texto da pessoa
+     * de antes. As do app que não são do chat (a conexão, as ligações, as atualizações) ficam.
+     */
+    private fun varrer() {
+        val ativas = manager?.activeNotifications ?: return
+        for (n in ativas) {
+            val tag = n.tag
+            if (tagsDoChat(listOf(tag)).isNotEmpty()) runCatching { manager?.cancel(tag, n.id) }
+        }
     }
 
     private fun postarConversa(c: Conversa, titulo: String, texto: String, lista: List<String>, comSom: Boolean) {

@@ -62,4 +62,11 @@ class ChatAvisosTest {
         assertEquals("Nova mensagem", AVISO_PUBLICO_TEXTO)
         assertEquals("Mensagens do chat", CANAL_DAS_MENSAGENS)
     }
+
+    @Test
+    fun tagsDoChatSoMantemAsDoChat() {
+        val tags = listOf("chat-7", null, "conexao", "chat-12", "chat-computador", "ligacoes", "outro-chat-3", "chat")
+        assertEquals(listOf("chat-7", "chat-12", "chat-computador"), tagsDoChat(tags))
+        assertEquals(emptyList<String>(), tagsDoChat(listOf(null, "conexao")))
+    }
 }
