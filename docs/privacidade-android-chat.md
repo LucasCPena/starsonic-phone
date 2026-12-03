@@ -46,7 +46,14 @@ Outro app não lê essa pasta. O app só entrega um arquivo dela a outro app qua
 
 ### A ligação ao chat
 
-É a da 0.2.1: a chave do aparelho, cifrada pelo Keystore do Android, o nome da empresa e o id da pessoa, no arquivo "chat" do app. O código da empresa nunca fica guardado.
+Ela fica no arquivo "chat" do app (as preferências dele, na área privada), com o que a 0.2.1 já guardava:
+
+- a chave do aparelho, cifrada pelo Keystore do Android;
+- o nome da empresa;
+- o ramal e o nome com que o aparelho entrou no chat (o `entrou-como`), que são os da conta;
+- a marca de que essa pessoa já viu a explicação da localização.
+
+A 0.2.2 guarda ali também o id dessa pessoa no chat. Quando o celular entra no chat com outra conta, o ramal, o nome e o id passam a ser os dela, e a marca sai se o ramal mudou. O código da empresa nunca fica guardado.
 
 ### Nada vai para a cópia do Android
 
@@ -55,7 +62,7 @@ Como o resto do app, nada do chat vai para o backup na nuvem nem passa para outr
 ## O que some, e quando
 
 - **Na troca de pessoa** (o Editar com outro ramal, ou o Sair e o Entrar com outro), na hora, antes de o app entrar no chat como a pessoa nova: o que estava na memória, as notificações do chat e a pasta do chat no cache (a de todas as pessoas). Uma resposta do servidor a um pedido da pessoa de antes (uma página, um envio, um download) que chega depois não entra em nada da pessoa nova, e o que ela deixaria na pasta sai. Mudar só o nome, com o mesmo ramal, não apaga nada.
-- **No Sair:** o chat para, e o mesmo some. A ligação ao chat fica: o celular continua ligado à empresa (quem o tira do chat é o técnico da Starsonic).
+- **No Sair:** o chat para, e o mesmo some. A ligação ao chat fica, com o ramal, o nome e o id da última pessoa que entrou: o celular continua ligado à empresa (quem o tira do chat é o técnico da Starsonic).
 - **Com o celular tirado do chat** (pelo técnico, ou com a pessoa tirada): a ligação é esquecida, e a memória, as notificações e a pasta somem.
 - **A notificação de uma conversa** sai quando a conversa é lida, aqui ou em outro aparelho da mesma pessoa.
 - **A foto da câmera** (com o GPS, se a câmera põe) sai da pasta do envio assim que a cópia sem o GPS fica pronta, ou quando a pessoa a tira com o "×" antes de mandar. A cópia sai quando a mensagem chega ao servidor.
@@ -76,7 +83,7 @@ Antes de mandar, o celular tira da foto os dados do lugar onde ela foi tirada. S
   - **no WebP:** o `EXIF` e o `XMP`, com as marcas deles, e o que passa do tamanho que o próprio arquivo declara.
 
   A imagem em si não muda: o app não a codifica de novo.
-- **Uma foto em GIF** vai como está: o GIF não traz o GPS do Exif. Ela ganha a miniatura, como as outras fotos.
+- **Uma foto em GIF** vai como está, com o que tiver dentro: o GIF não tem o Exif, mas pode ter um bloco XMP, que vai junto. Ela ganha a miniatura, como as outras fotos.
 - **Um arquivo que não é foto** vai como está, com o que tiver dentro: um PDF, um vídeo, uma foto em HEIC ou em RAW (o HEIC não está entre as fotos do chat).
 - **Por quê:** a localização do motorista só vai pelo mapa, no expediente, e só a última. Uma foto com o GPS ficaria 365 dias no servidor e nas cópias de segurança, à vista dos colegas da conversa, a qualquer hora (a spec do chat no celular, seção 4.2).
 
@@ -92,8 +99,8 @@ Antes de mandar, o celular tira da foto os dados do lugar onde ela foi tirada. S
 
 1. Dados tratados pelo chat, só nas empresas que o usam: as mensagens, as fotos e os arquivos que a pessoa manda e recebe, os grupos e as leituras; o nome e o ramal da conta, que os colegas veem; o nome do aparelho, ao ligar o celular ao chat.
 2. Finalidade: a conversa entre as pessoas da mesma empresa. Quem conversa é decidido pela empresa.
-3. Onde ficam: no servidor do chat da Starsonic, como no PC (com o tempo de cada coisa, como na parte do chat da política). No celular, só na memória do app e, os arquivos abertos, as miniaturas e as fotos da câmera, no cache privado do app, até a troca de conta ou o Sair.
-4. As fotos mandadas pelo celular saem sem o lugar onde foram tiradas (veja "A foto sai sem o GPS").
+3. Onde ficam: no servidor do chat da Starsonic, como no PC (com o tempo de cada coisa, como na parte do chat da política). No celular, as conversas e as mensagens ficam só na memória do app; os arquivos abertos, as miniaturas e as fotos da câmera, no cache privado do app, até a troca de conta ou o Sair. A ligação do celular ao chat, com o ramal e o nome da última conta que entrou nele, fica nas preferências privadas do app até o celular sair do chat.
+4. A foto da câmera (um JPEG) e as fotos em JPEG, PNG e WebP da galeria ou do "Arquivo" saem sem o lugar onde foram tiradas. Os outros arquivos vão como estão, com o que tiverem dentro, também uma foto em GIF ou em HEIC (veja "A foto sai sem o GPS").
 5. Quem vê: as pessoas da mesma empresa que estão na conversa. A Starsonic guarda e repassa, e no servidor consegue ler, como no PC.
 6. Nada vai a terceiros: o app não tem anúncios nem analytics, e os avisos não passam pelo Google.
 
