@@ -42,8 +42,6 @@ import br.com.starsonic.phone.main.MainActivity
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
-import java.util.regex.Pattern
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -129,12 +127,12 @@ class ChatFlowTest {
     @After
     fun fechar() {
         if (toquesRepetidos > 0) emulator.note("ChatFlowTest: $toquesRepetidos toque(s) repetido(s) numa notificação")
-        limpar(
+        emulator.cleanUp(
             { if (gravandoIntents) Intents.release() },
             ::fecharAGaveta,
             { scenario?.close() },
             { emulator.waitUntil("as telas do app fecharem") { emulator.finishMainActivities() == 0 } },
-            ::esquecerOChat,
+            emulator::forgetTheChat,
             { File(app.cacheDir, PASTA_DA_FOTO).deleteRecursively() },
             { configuracoesAntes?.let { antes -> app.callSettings.update { antes } } },
         )
@@ -460,7 +458,7 @@ class ChatFlowTest {
     }
 
     // Os textos da tela e as notificações do chat de agora, para as falhas da gaveta.
-    private fun gavetaAgora(): String = "Na tela: ${textosNaTela()}\n${avisosAgora()}"
+    private fun gavetaAgora(): String = "Na tela: ${emulator.visibleTexts()}\n${avisosAgora()}"
 
     // A gaveta de notificações fechada (sem o voltar, que voltaria uma tela do app).
     private fun fecharAGaveta() {
@@ -551,30 +549,6 @@ class ChatFlowTest {
 
     private fun nomesDe(pessoas: List<JSONObject>): List<String> = pessoas.map { it.getString("nome") }
 
-    // A ligação ao chat (e a marca da explicação) sai do celular, também do disco (o arquivo "chat" fica sem nada): um
-    // processo novo do app, sem o chat de teste, falaria com o chat de verdade.
-    private fun esquecerOChat() {
-        app.chatStore.clear()
-        val arquivo = File(app.dataDir, "shared_prefs/chat.xml")
-        emulator.waitUntil("a ligação ao chat fora do disco") { textoDe(arquivo)?.contains("name=") != true }
-    }
-
-    private fun textoDe(arquivo: File): String? =
-        try {
-            arquivo.readText()
-        } catch (e: IOException) {
-            null
-        }
-
-    // Os textos da tela agora (do app, ou de uma janela do Android por cima dele), para as falhas.
-    private fun textosNaTela(): String =
-        try {
-            device.findObjects(By.text(QUALQUER_TEXTO)).mapNotNull { runCatching { it.text }.getOrNull() }
-                .joinToString(" | ").take(TEXTOS_CHARS)
-        } catch (e: RuntimeException) {
-            "(sem os textos: $e)"
-        }
-
     // Um passo do teste. A falha diz o passo e traz, antes do resto da mensagem, o chat no app (só ids e tipos), as
     // notificações do chat e os textos da tela (o run-emulator-tests.sh mostra só o começo da falha); a foto da tela
     // vai para a pasta telas.
@@ -583,7 +557,7 @@ class ChatFlowTest {
             bloco()
         } catch (e: Throwable) {
             val mensagem = e.message ?: e.toString()
-            val textos = textosNaTela()
+            val textos = emulator.visibleTexts()
             try {
                 emulator.saveScreen(FOTO_DA_FALHA)
             } catch (x: Throwable) {
@@ -596,19 +570,6 @@ class ChatFlowTest {
                 e,
             )
         }
-
-    // Roda cada parte da limpeza, mesmo que uma anterior falhe; a primeira falha sobe no fim.
-    private fun limpar(vararg partes: () -> Unit) {
-        var falha: Throwable? = null
-        for (parte in partes) {
-            try {
-                parte()
-            } catch (e: Throwable) {
-                if (falha == null) falha = e
-            }
-        }
-        falha?.let { throw it }
-    }
 
     private companion object {
         // Os dados inventados: a empresa, as pessoas, os ramais e o grupo.
@@ -669,9 +630,7 @@ class ChatFlowTest {
         const val OLHADA_NO_CHAT_MS = 500L
         const val TOQUES = 3
 
-        // A foto e os textos de uma falha.
+        // A foto da tela de uma falha.
         const val FOTO_DA_FALHA = "chat-falha.png"
-        const val TEXTOS_CHARS = 1_000
-        val QUALQUER_TEXTO: Pattern = Pattern.compile(".+", Pattern.DOTALL)
     }
 }

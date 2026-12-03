@@ -19,14 +19,12 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import br.com.starsonic.phone.data.Account
 import br.com.starsonic.phone.engine.Transport
 import br.com.starsonic.phone.location.AndroidLocationAccess
 import br.com.starsonic.phone.main.MainActivity
 import br.com.starsonic.phone.service.SipService
-import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -38,7 +36,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
-import java.util.regex.Pattern
 import kotlin.math.abs
 import org.json.JSONObject
 import org.junit.After
@@ -115,9 +112,9 @@ class LocationFlowTest {
 
     @After
     fun close() {
-        cleanUp(
+        emulator.cleanUp(
             { scenario?.close() },
-            ::forgetTheChat,
+            emulator::forgetTheChat,
             ::removeTheTestProviders,
             { emulator.restoreBattery() },
             { if (locationTurnedOn) emulator.shell("cmd location set-location-enabled false") },
@@ -352,7 +349,7 @@ class LocationFlowTest {
         val providers = testProviders.toList()
         testProviders.clear()
         val removals = providers.map { provider -> { locationManager.removeTestProvider(provider) } }
-        cleanUp(*removals.toTypedArray(), ::denyTheMock)
+        emulator.cleanUp(*removals.toTypedArray(), ::denyTheMock)
     }
 
     private fun denyTheMock() {
@@ -360,23 +357,6 @@ class LocationFlowTest {
         mockLocationAllowed = false
         emulator.shell("appops set ${app.packageName} ${AppOpsManager.OPSTR_MOCK_LOCATION} deny")
     }
-
-    // A ligação ao chat (e a marca da explicação) sai do celular, também do disco (o arquivo "chat" fica sem nada): um
-    // processo novo do app, sem o chat de teste, falaria com o chat de verdade.
-    private fun forgetTheChat() {
-        app.chatStore.clear()
-        val file = File(app.dataDir, "shared_prefs/chat.xml")
-        emulator.waitUntil("a ligação ao chat fora do disco", details = { "O arquivo: ${textOf(file)}" }) {
-            textOf(file)?.contains("name=") != true
-        }
-    }
-
-    private fun textOf(file: File): String? =
-        try {
-            file.readText()
-        } catch (e: IOException) {
-            null
-        }
 
     // O chat falso de volta ao começo (o estado padrão, sem chaves, PUTs nem pedidos), ou a falha diz que ele não
     // respondeu.
@@ -490,15 +470,6 @@ class LocationFlowTest {
             null
         }
 
-    // Os textos da tela agora (do app, ou de uma janela do Android por cima dele), para as falhas.
-    private fun visibleTexts(): String =
-        try {
-            device.findObjects(By.text(ANY_TEXT)).mapNotNull { runCatching { it.text }.getOrNull() }
-                .joinToString(" | ").take(TEXTS_CHARS)
-        } catch (e: RuntimeException) {
-            "(sem os textos: $e)"
-        }
-
     // Um passo do teste. A falha diz o passo e traz, antes do resto da mensagem, o que o chat falso recebeu e os textos
     // da tela (o run-emulator-tests.sh mostra só o começo da falha), e a foto da tela vai para a pasta telas.
     private fun <T> step(name: String, block: () -> T): T =
@@ -506,7 +477,7 @@ class LocationFlowTest {
             block()
         } catch (e: Throwable) {
             val message = e.message ?: e.toString()
-            val texts = visibleTexts()
+            val texts = emulator.visibleTexts()
             try {
                 emulator.saveScreen(FAILURE_SCREEN)
             } catch (x: Throwable) {
@@ -525,19 +496,6 @@ class LocationFlowTest {
                 e,
             )
         }
-
-    // Roda cada parte da limpeza, mesmo que uma anterior falhe; a primeira falha sobe no fim.
-    private fun cleanUp(vararg parts: () -> Unit) {
-        var failure: Throwable? = null
-        for (part in parts) {
-            try {
-                part()
-            } catch (e: Throwable) {
-                if (failure == null) failure = e
-            }
-        }
-        failure?.let { throw it }
-    }
 
     private companion object {
         // Os dados inventados do quadro: o código, a empresa e o nome da conta.
@@ -591,10 +549,8 @@ class LocationFlowTest {
 
         // O tamanho do que vai para uma falha e o nome da foto dela.
         const val STATE_CHARS = 2_000
-        const val TEXTS_CHARS = 1_000
         const val DIAGNOSTIC_LINES = 20
         const val FAILURE_SCREEN = "localizacao-falha.png"
-        val ANY_TEXT: Pattern = Pattern.compile(".+", Pattern.DOTALL)
 
         // A data e a hora do começo de cada registro do log de diagnóstico (como o DiagnosticsLog as escreve).
         val STAMP: DateTimeFormatter =
