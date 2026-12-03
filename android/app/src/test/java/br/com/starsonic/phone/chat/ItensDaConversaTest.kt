@@ -20,7 +20,8 @@ import org.junit.Test
 /**
  * Os itens da lista da conversa, como o itensDa do Conversa.tsx do PC: o separador de cada dia, os avisos de grupo, as
  * minhas e as dos outros (com o nome de quem mandou, no grupo) e os pendentes no fim; as chaves da lista; o que falta
- * do texto; os anexos que entram com os limites (o useAnexos do PC); e a linha e a amostra da foto grande.
+ * do texto; os anexos que entram com os limites (o useAnexos do PC); a linha e a amostra da foto grande; e o texto
+ * (`toString`) de cada um, só com ids e tipos.
  */
 class ItensDaConversaTest {
     private val fuso = ZoneId.of("America/Sao_Paulo")
@@ -251,5 +252,27 @@ class ItensDaConversaTest {
         val nada = anexosCom(dez, listOf(anexo("11.jpg")))
         assertEquals(dez, nada.anexos)
         assertEquals("Mande até 10 arquivos de uma vez.", nada.aviso)
+    }
+
+    @Test
+    fun oTextoDeCadaItem_soIdsETipos() {
+        // Cada variante com nomes de pessoas, o texto de uma mensagem e o nome de um arquivo: o toString de nenhuma os
+        // mostra (restricoes.md: só ids e tipos), nem o dia do separador nem o aviso dos anexos.
+        val dela = texto(101, ana, "Bom dia. Você viu o pedido da ACME?", em(2026, 12, 5, 9, 12))
+        val pos = aviso(102, AcaoDoAviso.POS, carla, igor, em(2026, 12, 5, 9, 20))
+        val proposta = AnexoEscolhido("content://docs/Proposta%20ACME.pdf", "Proposta ACME.pdf", "application/pdf", -1)
+        val vai = Pendente("a1", 7, "Te mando o contrato.", proposta, EstadoDoEnvio.NAO_ENVIADA)
+        val itens = itensDa(aberta(dela, pos, pendentes = listOf(vai)), eu.id, grupo = true, agora, fuso)
+        assertEquals(
+            listOf("Dia", "DaMensagem", "AvisoDoGrupo", "DoPendente"),
+            itens.map { it.javaClass.simpleName },
+        )
+        val anexados = anexosCom(emptyList(), listOf(proposta, anexo("Foto da Ana.jpg", 26_214_401)))
+        val segredos = listOf(
+            "Ana", "Souza", "Carla", "Dias", "Igor", "Mendes", "Bom dia", "ACME", "contrato", "Proposta", "content",
+            "Foto", "Hoje", "25 MB",
+        )
+        val vazam = (itens + anexados).map { it.toString() }.filter { texto -> segredos.any { it in texto } }
+        assertEquals(emptyList<String>(), vazam)
     }
 }

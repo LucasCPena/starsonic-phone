@@ -24,22 +24,34 @@ import java.util.Locale
 // Escrever.tsx e do anexar do useAnexos do PC): os itens da lista, as chaves deles, o que falta do texto e os anexos
 // que entram.
 
-/** Uma linha da lista da conversa, da mais antiga para a mais nova. */
+/**
+ * Uma linha da lista da conversa, da mais antiga para a mais nova. O texto (`toString`) de cada uma mostra só ids e
+ * tipos: o nome de uma pessoa, o texto de uma mensagem e o dia nunca vão parar num log.
+ */
 sealed interface ItemDaConversa {
     /** O separador antes da primeira mensagem de um dia: "Hoje", "Ontem" ou a data ([dayGroup]). */
-    data class Dia(val texto: String) : ItemDaConversa
+    data class Dia(val texto: String) : ItemDaConversa {
+        override fun toString(): String = "Dia"
+    }
 
     /**
      * Um aviso de grupo ("Você pôs Igor Mendes no grupo", o [textoDoAvisoDeGrupo]), a mensagem [id]: o id é a chave
      * dele na lista, porque dois avisos podem ter o mesmo texto.
      */
-    data class AvisoDoGrupo(val texto: String, val id: Long) : ItemDaConversa
+    data class AvisoDoGrupo(val texto: String, val id: Long) : ItemDaConversa {
+        override fun toString(): String = "AvisoDoGrupo(id=$id)"
+    }
 
     /** Uma mensagem: a [minha] à direita; com [mostraAutor] (as dos outros, no grupo), o nome de quem mandou. */
-    data class DaMensagem(val mensagem: Mensagem, val minha: Boolean, val mostraAutor: Boolean) : ItemDaConversa
+    data class DaMensagem(val mensagem: Mensagem, val minha: Boolean, val mostraAutor: Boolean) : ItemDaConversa {
+        override fun toString(): String =
+            "DaMensagem(mensagem=${mensagem.id}, tipo=${mensagem.tipo}, minha=$minha, mostraAutor=$mostraAutor)"
+    }
 
     /** Uma minha que ainda não chegou ao servidor: "Enviando…" ou "Não enviada". */
-    data class DoPendente(val pendente: Pendente) : ItemDaConversa
+    data class DoPendente(val pendente: Pendente) : ItemDaConversa {
+        override fun toString(): String = "DoPendente(pendente=${pendente.idLocal}, estado=${pendente.estado})"
+    }
 }
 
 /**
@@ -102,8 +114,13 @@ fun restam(texto: String): Int = MAX_TEXTO - texto.codePointCount(0, texto.lengt
 fun noCampo(texto: String): String =
     if (restam(texto) >= 0) texto else texto.substring(0, texto.offsetByCodePoints(0, MAX_TEXTO))
 
-/** Os anexos em cima do campo depois de uma escolha, e o [aviso] do que ficou de fora (null: entraram todos). */
-data class Anexados(val anexos: List<AnexoEscolhido>, val aviso: String?)
+/**
+ * Os anexos em cima do campo depois de uma escolha, e o [aviso] do que ficou de fora (null: entraram todos). O texto
+ * (`toString`) só conta: nem o nome nem o endereço de um anexo.
+ */
+data class Anexados(val anexos: List<AnexoEscolhido>, val aviso: String?) {
+    override fun toString(): String = "Anexados(anexos=${anexos.size}, aviso=${aviso != null})"
+}
 
 /**
  * Os [atuais] com os [novos] escolhidos (o anexar do useAnexos do PC): o de mais de 25 MB fica de fora (o que não diz o
