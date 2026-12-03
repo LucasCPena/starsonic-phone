@@ -706,9 +706,16 @@ class ChatScreensTest {
         compose.waitForIdle()
         assertFalse("a lista ficou onde estava", aVista("mensagem-562"))
         assertFalse("sem pedir as anteriores", "mais antigas" in chamadas.lista)
-        // O alto à vista pede as anteriores.
+        // O alto à vista pede as anteriores, uma vez. A regra v2 roda a rolagem pedida e os efeitos da tela só quando o
+        // teste espera o Compose: a condição espera por ele a cada volta, como no noTema (a lista das chamadas sozinha
+        // não o faz andar).
         compose.onNodeWithTag("conversa-mensagens").performScrollToIndex(62)
-        emulator.waitUntil("o pedido das anteriores") { "mais antigas" in chamadas.lista }
+        emulator.waitUntil("o pedido das anteriores") {
+            compose.waitForIdle()
+            "mais antigas" in chamadas.lista
+        }
+        assertTrue("a mais antiga à vista", aVista("mensagem-501"))
+        assertEquals("um pedido só", 1, chamadas.lista.count { it == "mais antigas" })
     }
 
     @Test
