@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -50,10 +51,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -82,6 +85,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import br.com.starsonic.phone.R
+import br.com.starsonic.phone.chat.CHAT
+import br.com.starsonic.phone.chat.numeroDaAba
+import br.com.starsonic.phone.chat.rotuloDaAba
 import br.com.starsonic.phone.service.Dot
 import br.com.starsonic.phone.service.Status
 import kotlin.math.sqrt
@@ -285,6 +291,9 @@ enum class ButtonSize(internal val height: Dp, internal val fontSize: TextUnit, 
 
     /** O .btn-call do Ligar: 58 dp, tudo maior. */
     Call(58.dp, 16.sp, 20.dp, 22.dp),
+
+    /** A .pilula do quadro do chat (o Tirar dos membros): 32 dp, a letra de 12,5 e 14 dp dos lados. */
+    Pill(32.dp, 12.5.sp, 14.dp, 14.dp),
 }
 
 /**
@@ -405,11 +414,17 @@ fun RowIconButton(icon: ImageVector, label: String, tag: String, modifier: Modif
 }
 
 /**
- * O avatar de um contato (o .avatar do canvas): o círculo de [size] no gradiente da marca, com as [initials] em branco.
- * É enfeite: o nome do contato vem ao lado.
+ * O avatar de um contato (o .avatar do canvas): o círculo de [size] no gradiente da marca, com as [initials] em branco,
+ * na letra de [letters] (os do chat seguem o quadro dele: 14 no de 44 dp, 12 no de 36, 9,5 no de 24). É enfeite: o nome
+ * do contato vem ao lado.
  */
 @Composable
-fun Avatar(initials: String, modifier: Modifier = Modifier, size: Dp = 36.dp) {
+fun Avatar(
+    initials: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 36.dp,
+    letters: TextUnit = AvatarLetters.fontSize,
+) {
     Box(
         modifier
             .size(size)
@@ -418,8 +433,48 @@ fun Avatar(initials: String, modifier: Modifier = Modifier, size: Dp = 36.dp) {
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
-        Text(initials, style = AvatarLetters, color = Color.White, maxLines = 1)
+        Text(initials, style = AvatarLetters.copy(fontSize = letters), color = Color.White, maxLines = 1)
     }
+}
+
+/**
+ * O número de não lidas (o .contador do quadro do chat): a pílula ciano de [height] de altura e pelo menos essa
+ * largura (o círculo, que cresce com o "9+"), com o [number] escuro, em extranegrito de [fontSize]. Com o [ring], um
+ * anel de 2 dp dessa cor em volta (o da aba Chat, que separa o número da pílula dela). O leitor de tela lê [readAs] no
+ * lugar do número; sem ele, nada (quem está em volta já diz o número).
+ */
+@Composable
+fun CountBadge(
+    number: String,
+    modifier: Modifier = Modifier,
+    readAs: String? = null,
+    height: Dp = 22.dp,
+    fontSize: TextUnit = 12.sp,
+    ring: Color? = null,
+) {
+    Box(
+        modifier
+            .then(if (ring != null) Modifier.drawBehind { drawRing(ring) } else Modifier)
+            .heightIn(min = height)
+            .widthIn(min = height)
+            .background(Starsonic.Cyan, CircleShape)
+            .clearAndSetSemantics { if (readAs != null) this.text = AnnotatedString(readAs) }
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(number, style = BadgeLabel.copy(fontSize = fontSize), color = Starsonic.OnCyan, maxLines = 1)
+    }
+}
+
+// O anel de 2 dp em volta do número (o box-shadow 0 0 0 2px do quadro), por baixo dele.
+private fun DrawScope.drawRing(color: Color) {
+    val ring = 2.dp.toPx()
+    drawRoundRect(
+        color,
+        topLeft = Offset(-ring, -ring),
+        size = Size(size.width + 2 * ring, size.height + 2 * ring),
+        cornerRadius = CornerRadius(size.height / 2 + ring),
+    )
 }
 
 /**
@@ -725,12 +780,14 @@ fun DarkBar(title: String, modifier: Modifier = Modifier, onBack: () -> Unit) {
 }
 
 /**
- * A navegação de baixo (o .nav do canvas): Teclado (0), Recentes (1) e Contatos (2), com as etiquetas aba-teclado,
- * aba-recentes e aba-contatos. A aba [selected] fica na pílula ciano clara e é a escolhida para o leitor de tela;
- * [onSelect] recebe a tocada. Embaixo, o respiro da barra de gestos do Android.
+ * A navegação de baixo (o .nav do canvas): Teclado (0), Recentes (1), Contatos (2) e Chat (3, a aba do quadro do chat),
+ * com as etiquetas aba-teclado, aba-recentes, aba-contatos e aba-chat. A aba [selected] fica na pílula ciano clara e é
+ * a escolhida para o leitor de tela; [onSelect] recebe a tocada. Com [naoLidas], a do Chat tem o número (de 1 a 9, e
+ * "9+", como o ícone do PC) num círculo ciano no canto da pílula, e o nome dela é "Chat, N mensagens não lidas".
+ * Embaixo, o respiro da barra de gestos do Android.
  */
 @Composable
-fun BottomNav(selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
+fun BottomNav(selected: Int, modifier: Modifier = Modifier, naoLidas: Int = 0, onSelect: (Int) -> Unit) {
     val colors = LocalStarsonicColors.current
     Row(
         modifier
@@ -744,33 +801,71 @@ fun BottomNav(selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> U
         NavTab(KEYPAD, StarsonicIcons.Keypad, "aba-teclado", selected == 0, Modifier.weight(1f)) { onSelect(0) }
         NavTab(RECENTS, StarsonicIcons.Recents, "aba-recentes", selected == 1, Modifier.weight(1f)) { onSelect(1) }
         NavTab(CONTACTS, StarsonicIcons.Contacts, "aba-contatos", selected == 2, Modifier.weight(1f)) { onSelect(2) }
+        NavTab(
+            CHAT,
+            StarsonicIcons.Chat,
+            "aba-chat",
+            selected == 3,
+            Modifier.weight(1f),
+            badge = if (naoLidas > 0) numeroDaAba(naoLidas) else null,
+            description = rotuloDaAba(naoLidas),
+        ) { onSelect(3) }
     }
 }
 
 // Uma aba da navegação de baixo (o .tab do canvas): o ícone na pílula de 60 × 32 dp (o toque mostra a onda nela) e o
 // nome embaixo, numa linha só (com a letra grande do celular, ele encolhe até caber, em vez de quebrar no meio da
-// palavra); a ativa ([on]) em negrito, com a pílula ciano clara.
+// palavra); a ativa ([on]) em negrito, com a pílula ciano clara. O [badge] (o número de não lidas) fica no canto de
+// cima da pílula, 6 dp acima dela e a 2 dp da borda direita (o .aba .contador do quadro do chat). Com a [description],
+// ela é o nome da aba para o leitor de tela, no lugar do nome e do número.
 @Composable
-private fun NavTab(label: String, icon: ImageVector, tag: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun NavTab(
+    label: String,
+    icon: ImageVector,
+    tag: String,
+    on: Boolean,
+    modifier: Modifier,
+    badge: String? = null,
+    description: String? = null,
+    onClick: () -> Unit,
+) {
     val colors = LocalStarsonicColors.current
     val interactions = remember { MutableInteractionSource() }
+    val named = description?.let { Modifier.clearAndSetSemantics { contentDescription = it } } ?: Modifier
     Column(
         modifier
             .selectable(selected = on, interactionSource = interactions, indication = null, role = Role.Tab, onClick = onClick)
             .testTag(tag)
+            .then(named)
             .padding(vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            Modifier
-                .size(width = 60.dp, height = 32.dp)
-                .clip(CircleShape)
-                .background(if (on) colors.iconTile else Color.Transparent)
-                .indication(interactions, LocalIndication.current),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = if (on) colors.icon else colors.textMuted, modifier = Modifier.size(20.dp))
+        Box {
+            Box(
+                Modifier
+                    .size(width = 60.dp, height = 32.dp)
+                    .clip(CircleShape)
+                    .background(if (on) colors.iconTile else Color.Transparent)
+                    .indication(interactions, LocalIndication.current),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = if (on) colors.icon else colors.textMuted,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            if (badge != null) {
+                CountBadge(
+                    badge,
+                    Modifier.align(Alignment.TopEnd).offset(x = (-2).dp, y = (-6).dp),
+                    height = 20.dp,
+                    fontSize = 11.5.sp,
+                    ring = colors.surface,
+                )
+            }
         }
         Text(
             label,
@@ -873,6 +968,9 @@ private val EyebrowLabel = Base.copy(fontSize = 12.sp, fontWeight = FontWeight.B
 
 // .avatar, .group, .empty e .toast-box
 private val AvatarLetters = Base.copy(fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 1.em)
+
+// .contador (o tamanho vem de quem usa)
+private val BadgeLabel = Base.copy(fontWeight = FontWeight.ExtraBold, lineHeight = 1.em)
 private val GroupLabel = Base.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.14.em)
 private val EmptyLabel = Base.copy(fontSize = 13.5.sp, lineHeight = 1.4.em)
 private val ToastLabel = Base.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 1.4.em)
@@ -908,8 +1006,8 @@ private val Hairline = 1.dp
 /** A opacidade de um controle desligado (a do Windows: .btn-blue:disabled, .btn-redial:disabled, .ctrl:disabled). */
 internal const val DISABLED_ALPHA = 0.45f
 
-// A sombra do botão ciano (--shadow-cyan: 0 14px 30px -12px rgba(0, 194, 203, 0.7)).
-private val CyanShadow = Shadow(
+// A sombra do botão ciano (--shadow-cyan: 0 14px 30px -12px rgba(0, 194, 203, 0.7)); também a do + da aba Chat.
+internal val CyanShadow = Shadow(
     radius = 30.dp,
     color = Starsonic.Cyan.copy(alpha = 0.7f),
     spread = (-12).dp,
@@ -926,3 +1024,4 @@ private const val BACK = "Voltar"
 private const val KEYPAD = "Teclado"
 private const val RECENTS = "Recentes"
 private const val CONTACTS = "Contatos"
+// O nome da quarta aba, o "Chat" do PC, é o CHAT dos textos do chat.

@@ -145,6 +145,12 @@ const val SAIR_DO_GRUPO = "Sair do grupo"
 const val SAIR_DO_GRUPO_PERGUNTA = "Sair do grupo?"
 const val PARA_VOLTAR = "Para voltar, quem cuida do grupo precisa pôr você de novo."
 
+/** O voltar do Novo grupo e do Pôr pessoas: o "Voltar" do BackBar do PC. */
+const val VOLTAR = "Voltar"
+
+/** O outro botão das perguntas do Sair e do Tirar: o "Cancelar" do Confirm do PC. */
+const val CANCELAR = "Cancelar"
+
 /** O título da escolha: "Pessoas · 2 escolhidas" (com uma, "Pessoas · 1 escolhida"). */
 fun pessoasEscolhidas(n: Int): String = "Pessoas · ${if (n == 1) "1 escolhida" else "$n escolhidas"}"
 

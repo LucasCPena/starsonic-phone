@@ -331,13 +331,16 @@ jobs:
       # (o atualizador, com o canal de teste que o run-update-test.sh serve neste computador por um
       # `python3 -m http.server`, de pé só durante a classe) e, por último, o LocationFlowTest (a localização do
       # motorista, com o chat falso; o último porque deixa as permissões da localização dadas): cada um começa parando o
-      # serviço que a reinstalação (MY_PACKAGE_REPLACED) iniciou com a conta gravada e registra a dele por TCP. Antes de
-      # tudo, o set-locale.sh põe o emulador em pt-BR (com o adb como root, e o Android reinicia): os botões da
-      # notificação de ligação (Atender e Recusar) são do Android, no idioma do celular, como nos clientes. As fotos das
-      # telas que os testes do visual tiram (o CallFlowTest, o MainScreenTest, o SettingsFlowTest e o UpdatePromptTest;
-      # do LocationFlowTest, só a do passo que falhou; a pasta telas do app junta as das classes) vêm do emulador logo
-      # depois da classe, para $RUNNER_TEMP/telas, também quando ela falha: a linha guarda o resultado da classe (s),
-      # copia as fotos (build/android/pull-telas.sh, que nunca falha: sem elas, só um aviso) e sai com ele.
+      # serviço que a reinstalação (MY_PACKAGE_REPLACED) iniciou com a conta gravada e registra a dele por TCP. Entre o
+      # SettingsFlowTest e o UpdatePromptTest, o ChatScreensTest desenha as telas da aba Chat, cada uma sozinha na
+      # activity vazia do teste, com os dados inventados do quadro, sem o motor e sem o chat. Antes de tudo, o
+      # set-locale.sh põe o emulador em pt-BR (com o adb como root, e o Android reinicia): os botões da notificação de
+      # ligação (Atender e Recusar) são do Android, no idioma do celular, como nos clientes. As fotos das telas que os
+      # testes do visual tiram (o CallFlowTest, o MainScreenTest, o SettingsFlowTest, o ChatScreensTest e o
+      # UpdatePromptTest; do LocationFlowTest, só a do passo que falhou; a pasta telas do app junta as das classes)
+      # vêm do emulador logo depois da classe, para $RUNNER_TEMP/telas, também quando ela falha: a linha guarda o
+      # resultado da classe (s), copia as fotos (build/android/pull-telas.sh, que nunca falha: sem elas, só um aviso)
+      # e sai com ele.
       - name: Testes no emulador
         id: emulador
         if: ${{ !cancelled() && steps.gradle.outputs.apks == 'true' }}
@@ -357,6 +360,7 @@ jobs:
             bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.ContactsFlowTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa
             bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.MainScreenTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa; s=$?; bash build/android/pull-telas.sh; exit $s
             bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.SettingsFlowTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa; s=$?; bash build/android/pull-telas.sh; exit $s
+            bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.ChatScreensTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa; s=$?; bash build/android/pull-telas.sh; exit $s
             bash build/android/run-update-test.sh "$APK" "$TEST_APK" -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa; s=$?; bash build/android/pull-telas.sh; exit $s
             bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.LocationFlowTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa -e chat http://10.0.2.2:8090; s=$?; bash build/android/pull-telas.sh; exit $s
 
