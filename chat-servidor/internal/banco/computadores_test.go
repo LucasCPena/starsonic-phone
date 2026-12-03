@@ -2,6 +2,7 @@ package banco
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -168,5 +169,48 @@ func TestTirarComputador(t *testing.T) {
 	}
 	if _, _, err := b.ComputadorPorChave(ctx, h3); err != nil {
 		t.Fatalf("o da outra empresa saiu: %v", err)
+	}
+}
+
+func TestMarcarChat(t *testing.T) {
+	b := abrirTeste(t)
+	ctx := context.Background()
+	e, _ := b.CriarEmpresa(ctx, "ACME Comércio Ltda")
+	cel := celularTeste(t, b, e.ID, "CEL")
+	chatEm := func(id int64) (v sql.NullInt64) {
+		if err := b.db.QueryRow(`SELECT chat_em FROM computadores WHERE id = ?`, id).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if ok, err := b.MarcarChat(ctx, cel.ID, 1000); err != nil || !ok {
+		t.Fatalf("primeira vez = %v, %v", ok, err)
+	}
+	if ok, err := b.MarcarChat(ctx, cel.ID, 2000); err != nil || ok {
+		t.Fatalf("segunda vez = %v, %v", ok, err)
+	}
+	if v := chatEm(cel.ID); !v.Valid || v.Int64 != 1000 {
+		t.Fatalf("chat_em = %+v; queria 1000", v)
+	}
+	// Um computador não tem a marca.
+	pc := computadorTeste(t, b, e.ID, "PC")
+	if ok, err := b.MarcarChat(ctx, pc.ID, 1000); err != nil || ok {
+		t.Fatalf("PC = %v, %v", ok, err)
+	}
+	if v := chatEm(pc.ID); v.Valid {
+		t.Fatalf("o PC ficou com chat_em = %+v", v)
+	}
+	// Um celular tirado também não.
+	tirado := celularTeste(t, b, e.ID, "CEL-TIRADO")
+	exec(t, b, `UPDATE computadores SET saiu_em = 1 WHERE id = ?`, tirado.ID)
+	if ok, err := b.MarcarChat(ctx, tirado.ID, 1000); err != nil || ok {
+		t.Fatalf("celular tirado = %v, %v", ok, err)
+	}
+	if v := chatEm(tirado.ID); v.Valid {
+		t.Fatalf("o celular tirado ficou com chat_em = %+v", v)
+	}
+	// Um id que não existe não é erro.
+	if ok, err := b.MarcarChat(ctx, 9999, 1000); err != nil || ok {
+		t.Fatalf("id inexistente = %v, %v", ok, err)
 	}
 }

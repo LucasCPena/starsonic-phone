@@ -88,11 +88,31 @@ func (b *Banco) EntrarComoPessoa(ctx context.Context, computadorID, empresaID in
 	return p, outros, nil
 }
 
-// Colegas são as pessoas ativas da empresa menos a da vez, sem quem só tem celular (pelo menos um
-// celular ativo e nenhum computador ativo entre os ligados a ela), na ordem do nome sem acento e
-// sem caixa (o nome_busca) e, no empate, do id. Sem ninguém, a lista vem vazia, não nil.
+// Colegas é a lista do chat: as pessoas ativas da empresa menos a da vez, sem quem só tem celular que ainda não
+// abriu o canal de eventos (spec 4.3). Fica de fora quem tem pelo menos um celular ativo e nenhum computador ativo
+// entre os ligados a ela, e nenhum desses celulares ativos com chat_em. Com um computador ativo, com um celular
+// ativo marcado ou sem aparelho ativo, a pessoa aparece. Vem na ordem do nome sem acento e sem caixa (o
+// nome_busca) e, no empate, do id. Sem ninguém, a lista vem vazia, não nil.
 func (b *Banco) Colegas(ctx context.Context, empresaID, excetoPessoaID int64) ([]Pessoa, error) {
-	linhas, err := b.db.QueryContext(ctx,
+	return b.listarColegas(ctx,
+		`SELECT id, ramal, nome FROM pessoas
+		  WHERE empresa_id = ? AND saiu_em IS NULL AND id <> ?
+		    AND NOT (EXISTS (SELECT 1 FROM computador_pessoas x JOIN computadores c ON c.id = x.computador_id
+		                      WHERE x.pessoa_id = pessoas.id AND c.saiu_em IS NULL AND c.tipo = 'celular')
+		             AND NOT EXISTS (SELECT 1 FROM computador_pessoas x JOIN computadores c ON c.id = x.computador_id
+		                      WHERE x.pessoa_id = pessoas.id AND c.saiu_em IS NULL AND c.tipo = 'computador')
+		             AND NOT EXISTS (SELECT 1 FROM computador_pessoas x JOIN computadores c ON c.id = x.computador_id
+		                      WHERE x.pessoa_id = pessoas.id AND c.saiu_em IS NULL AND c.tipo = 'celular'
+		                        AND c.chat_em IS NOT NULL))
+		  ORDER BY nome_busca, id`, empresaID, excetoPessoaID)
+}
+
+// ColegasDaReuniao são as pessoas ativas da empresa menos a da vez, sem quem só tem celular (pelo menos um
+// celular ativo e nenhum computador ativo entre os ligados a ela), na ordem do nome sem acento e
+// sem caixa (o nome_busca) e, no empate, do id. Sem ninguém, a lista vem vazia, não nil. É a regra da
+// reunião, que não olha o chat_em do celular.
+func (b *Banco) ColegasDaReuniao(ctx context.Context, empresaID, excetoPessoaID int64) ([]Pessoa, error) {
+	return b.listarColegas(ctx,
 		`SELECT id, ramal, nome FROM pessoas
 		  WHERE empresa_id = ? AND saiu_em IS NULL AND id <> ?
 		    AND NOT (EXISTS (SELECT 1 FROM computador_pessoas x JOIN computadores c ON c.id = x.computador_id
@@ -100,6 +120,11 @@ func (b *Banco) Colegas(ctx context.Context, empresaID, excetoPessoaID int64) ([
 		             AND NOT EXISTS (SELECT 1 FROM computador_pessoas x JOIN computadores c ON c.id = x.computador_id
 		                      WHERE x.pessoa_id = pessoas.id AND c.saiu_em IS NULL AND c.tipo = 'computador'))
 		  ORDER BY nome_busca, id`, empresaID, excetoPessoaID)
+}
+
+// listarColegas roda a consulta de colegas (empresa, pessoa da vez) e monta a lista, vazia e não nil.
+func (b *Banco) listarColegas(ctx context.Context, consulta string, empresaID, excetoPessoaID int64) ([]Pessoa, error) {
+	linhas, err := b.db.QueryContext(ctx, consulta, empresaID, excetoPessoaID)
 	if err != nil {
 		return nil, err
 	}

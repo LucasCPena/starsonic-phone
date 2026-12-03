@@ -3,6 +3,7 @@ package api_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -220,5 +221,120 @@ func TestDesligar_FechaWebSocket(t *testing.T) {
 	a.Hub.ParaComputadores([]int64{computadorID(t, a, outro)}, map[string]string{"tipo": "teste"})
 	if ev := apitest.LerEvento[map[string]string](t, connOutro); ev["tipo"] != "teste" {
 		t.Fatalf("o outro recebeu %v", ev)
+	}
+}
+
+// pessoasVistasPor devolve os ramais da lista de colegas (GET /api/v1/pessoas) da chave.
+func pessoasVistasPor(t *testing.T, a *apitest.Ambiente, chave string) []string {
+	t.Helper()
+	resp := a.Pedir(chave, "GET", "/api/v1/pessoas", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /pessoas: status %d", resp.StatusCode)
+	}
+	var ramais []string
+	for _, p := range apitest.LerJSON[struct {
+		Pessoas []apitest.Pessoa `json:"pessoas"`
+	}](t, resp).Pessoas {
+		ramais = append(ramais, p.Ramal)
+	}
+	return ramais
+}
+
+func chatEmDe(a *apitest.Ambiente, id int64) int {
+	a.T.Helper()
+	return a.Contar(`SELECT COUNT(chat_em) FROM computadores WHERE id = ?`, id)
+}
+
+// esperarMarca espera, por até 5 s, o servidor marcar o chat do computador: o Conectar volta no 101,
+// que o servidor escreve antes de marcar.
+func esperarMarca(t *testing.T, a *apitest.Ambiente, id int64) {
+	t.Helper()
+	fim := time.Now().Add(5 * time.Second)
+	for chatEmDe(a, id) == 0 {
+		if time.Now().After(fim) {
+			t.Fatal("o servidor não marcou chat_em em 5 s depois de abrir o canal")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// esperarServindo prova que o handler da conexão já passou da marca e começou a servir: um evento
+// da pessoa só sai da fila pelo Servir, que roda depois do MarcarChat.
+func esperarServindo(t *testing.T, a *apitest.Ambiente, conn *websocket.Conn, pessoa int64) {
+	t.Helper()
+	a.Hub.ParaPessoas([]int64{pessoa}, map[string]string{"tipo": "sincronia"})
+	if ev := apitest.LerEvento[map[string]string](t, conn); ev["tipo"] != "sincronia" {
+		t.Fatalf("recebeu %v; queria o evento de sincronia", ev)
+	}
+}
+
+// A primeira abertura do canal por um celular é "o celular tem o chat": a pessoa dele, sem PC,
+// passa a aparecer para os colegas.
+func TestEventos_CelularGanhaOChat(t *testing.T) {
+	a := apitest.Novo(t)
+	emp := a.Empresa("ACME Comércio Ltda")
+	kPC, _ := computadorNoCanal(a, emp.Codigo, "RECEPCAO-01", "2001", "Ana Souza")
+	kCel, idCel := ligarCelular(a, emp, "CELULAR-01")
+	motorista := a.Entrar(kCel, "2005", "Motorista Cinco")
+
+	if slices.Contains(pessoasVistasPor(t, a, kPC), "2005") {
+		t.Fatal("o celular sem o chat já aparece")
+	}
+
+	// Uma origem recusada responde 403 antes de gastar o bilhete, e não marca.
+	conn, resp, err := a.Discar(a.Bilhete(kCel), a.Servidor.URL)
+	esperarRecusa(t, conn, resp, err, 403, "proibido")
+	// Um bilhete gasto sem o WebSocket abrir (um GET comum, sem o upgrade) também não marca.
+	resp = a.Pedir(kCel, "GET", "/api/v1/eventos?bilhete="+a.Bilhete(kCel), nil)
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		t.Fatal("o GET sem upgrade abriu o WebSocket")
+	}
+	if n := chatEmDe(a, idCel); n != 0 {
+		t.Fatalf("chat_em marcado sem o canal abrir (%d)", n)
+	}
+	if slices.Contains(pessoasVistasPor(t, a, kPC), "2005") {
+		t.Fatal("o celular sem o canal aberto aparece")
+	}
+
+	canal := a.Conectar(kCel)
+	esperarMarca(t, a, idCel)
+	esperarServindo(t, a, canal, motorista.ID)
+	if n := chatEmDe(a, idCel); n != 1 {
+		t.Fatalf("chat_em depois de abrir o canal: %d; queria marcado", n)
+	}
+	if !slices.Contains(pessoasVistasPor(t, a, kPC), "2005") {
+		t.Fatal("o celular com o chat não aparece para o colega do PC")
+	}
+}
+
+func TestEventos_PCNaoGanhaOChat(t *testing.T) {
+	a := apitest.Novo(t)
+	emp := a.Empresa("ACME Comércio Ltda")
+	chave := a.Ligar(emp.Codigo, "RECEPCAO-01")
+	ana := a.Entrar(chave, "2001", "Ana Souza")
+	conn := a.Conectar(chave)
+	esperarServindo(t, a, conn, ana.ID)
+	id := idDoComputador(a, "RECEPCAO-01")
+	if n := chatEmDe(a, id); n != 0 {
+		t.Fatalf("o PC ficou com chat_em marcado (%d)", n)
+	}
+}
+
+func TestEventos_ReconectarNaoReescreve(t *testing.T) {
+	a := apitest.Novo(t)
+	emp := a.Empresa("ACME Comércio Ltda")
+	kCel, id := ligarCelular(a, emp, "CELULAR-01")
+	motorista := a.Entrar(kCel, "2005", "Motorista Cinco")
+	a.Conectar(kCel)
+	esperarMarca(t, a, id)
+	chatEm := func() int {
+		return a.Contar(`SELECT COALESCE(chat_em, 0) FROM computadores WHERE id = ?`, id)
+	}
+	primeira := chatEm()
+	a.Relogio.Avancar(time.Hour)
+	conn := a.Conectar(kCel)
+	esperarServindo(t, a, conn, motorista.ID)
+	if segunda := chatEm(); segunda != primeira {
+		t.Fatalf("chat_em = %d depois de reconectar; queria o da primeira abertura (%d)", segunda, primeira)
 	}
 }
