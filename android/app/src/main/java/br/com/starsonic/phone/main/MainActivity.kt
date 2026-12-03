@@ -116,10 +116,12 @@ import kotlinx.coroutines.withContext
  *   junto com a aba quando tomam a tela ([ScrollAwayHeader], F3).
  * - O chat: as telas dele (a conversa, a nova conversa, o novo grupo, o pôr pessoas, os membros e a foto grande) ficam
  *   por cima da tela principal, sem o cabeçalho e sem a navegação de baixo ([chatTela], com o voltar do Android dentro
- *   delas, [ChatPorCima]). A notificação de uma conversa ([ACTION_CONVERSA]) abre a aba Chat e a conversa. O "Ligar ao
- *   chat" da aba abre a ligação ao chat (Configurações → Chat da empresa), que volta para a aba. A sessão do chat sabe
- *   quando o app está na frente (onResume e onPause, para ler a conversa aberta) e confere a conta e a ligação gravadas
- *   (o agora dela) a cada volta ao app, no fim do Entrar e do Editar e depois de ligar ao chat.
+ *   delas, [ChatPorCima]). A notificação de uma conversa ([ACTION_CONVERSA]) abre a aba Chat e a conversa, e a de uma
+ *   ligação perdida tira a tela do chat; a conversa que ficava aberta atrás fecha antes de o app voltar para a frente
+ *   ([chatAfterTap]). O "Ligar ao chat" da aba abre a ligação ao chat (Configurações → Chat da empresa), que volta para
+ *   a aba. A sessão do chat sabe quando o app está na frente (onResume e onPause, para ler a conversa aberta) e confere
+ *   a conta e a ligação gravadas (o agora dela) a cada volta ao app, no fim do Entrar e do Editar e depois de ligar ao
+ *   chat.
  * - Configurações (spec 8): a Conta, com o Editar conta e o Sair da conta; as Ligações (o bipe no fim da ligação, o
  *   Atender automático e o tempo dele); e o Celular, com Permissões e bateria, que abre a tela Permissões (que daqui
  *   não segue sozinha, e o voltar volta às Configurações).
@@ -228,7 +230,7 @@ class MainActivity : ComponentActivity() {
         chatTela = if (savedInstanceState != null) {
             chatTelaDe(savedInstanceState.getString(STATE_CHAT_SCREEN))
         } else {
-            conversationOf(intent)
+            tapOn(current = null, intent).screen
         }
         val restored = savedInstanceState?.getString(STATE_SCREEN)?.let { name -> Screen.entries.firstOrNull { it.name == name } }
         editMessage = savedInstanceState?.getString(STATE_EDIT_MESSAGE).orEmpty()
@@ -360,11 +362,13 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         when (intent.action) {
             ACTION_RECENTS -> tab = TAB_RECENTS
-            ACTION_CONVERSA -> {
-                tab = TAB_CHAT
-                chatTela = conversationOf(intent)
-            }
+            ACTION_CONVERSA -> tab = TAB_CHAT
         }
+        // A tela do chat depois do toque (a ligação perdida tira a dela). A conversa que ficava aberta atrás fecha
+        // aqui, antes do naFrente do onResume, que a leria sem ela aparecer; a nova abre quando a tela dela aparecer.
+        val tap = tapOn(chatTela, intent)
+        if (tap.closeConversation) app.chat.fechar()
+        chatTela = tap.screen
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -686,12 +690,9 @@ class MainActivity : ComponentActivity() {
         screen = Screen.CHAT
     }
 
-    // A conversa da notificação do chat ([ACTION_CONVERSA]); sem o id dela, nenhuma (a lista).
-    private fun conversationOf(intent: Intent?): ChatTela? {
-        if (intent?.action != ACTION_CONVERSA) return null
-        val id = intent.getLongExtra(EXTRA_CONVERSA, 0L)
-        return if (id > 0) ChatTela.Conversa(id) else null
-    }
+    // O toque na notificação [intent] com a tela do chat [current] ([chatAfterTap]: a conversa do EXTRA_CONVERSA).
+    private fun tapOn(current: ChatTela?, intent: Intent?): ChatAfterTap =
+        chatAfterTap(current, intent?.action, intent?.getLongExtra(EXTRA_CONVERSA, 0L) ?: 0L)
 
     // O celular manda a posição: a empresa ligou, ele está ligado ao chat e manda ([LocationUi]).
     private fun sends(ui: LocationUi): Boolean = ui.empresa != null && ui.ligada && ui.manda

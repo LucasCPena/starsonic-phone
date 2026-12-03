@@ -126,6 +126,16 @@ fun ChatTela.anterior(): ChatTela? = when (this) {
 }
 
 /**
+ * A conversa que a tela deixa aberta na sessão enquanto aparece: a da conversa e a da foto grande dela. As outras
+ * telas, e nenhuma tela (a lista), não deixam nenhuma (null).
+ */
+fun ChatTela?.conversaAberta(): Long? = when (this) {
+    is ChatTela.Conversa -> id
+    is ChatTela.Foto -> conversa
+    else -> null
+}
+
+/**
  * A tela ainda vale com o chat [ui] (o R26 do PC): a de uma conversa precisa dela na lista, e os membros e o pôr
  * pessoas, de um grupo. Antes de a lista chegar ([SituacaoDoChat.PRONTO]), todas valem: a conversa de um aviso tocado
  * com o app abrindo espera por ela.
@@ -146,8 +156,8 @@ fun ChatTela.valeCom(ui: ChatUi): Boolean {
  * à [anterior]. [onLigar] liga para um ramal (o Ligar de um colega, pelo caminho do Ligar de um contato).
  * - A tela que não vale mais ([valeCom]: a conversa saiu da lista, o grupo de que a pessoa saiu) volta à lista. Todas
  *   voltam quando a pessoa do chat sai dele ou troca (a memória dela some): nenhuma mostra o que era da de antes.
- * - A conversa fica aberta na sessão enquanto a tela dela, ou a foto grande dela, aparece: a sessão a abre ao aparecer
- *   e a fecha ao sair. Ela tem, por agora, o alto com o nome e o voltar.
+ * - A conversa fica aberta na sessão enquanto a tela dela, ou a foto grande dela, aparece ([conversaAberta]): a sessão
+ *   a abre ao aparecer e a fecha ao sair. Ela tem, por agora, o alto com o nome e o voltar.
  */
 @Composable
 fun ChatPorCima(tela: ChatTela, sessao: ChatSessao, irPara: (ChatTela?) -> Unit, onLigar: (ramal: String) -> Unit) {
@@ -164,11 +174,7 @@ fun ChatPorCima(tela: ChatTela, sessao: ChatSessao, irPara: (ChatTela?) -> Unit,
         if (pessoa != null && ui.eu != pessoa) irPara(null)
         pessoa = ui.eu
     }
-    val aberta = when (tela) {
-        is ChatTela.Conversa -> tela.id
-        is ChatTela.Foto -> tela.conversa
-        else -> null
-    }
+    val aberta = tela.conversaAberta()
     if (aberta != null) {
         ConversaNaTela(sessao, aberta, ui, voltar)
         return
