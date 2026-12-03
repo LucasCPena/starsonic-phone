@@ -237,6 +237,13 @@ class ChatSessaoTest {
         api, canal, linker, store, contas, avisos, clock, rede, { 0.5 },
         emLigacao = { emLigacao },
         naoPerturbe = { naoPerturbe },
+        // Os anexos e a pasta não são usados aqui (os testes deles são o ChatAnexosTest e o ChatDownloadsTest).
+        anexos = object : Anexos {
+            override fun descrever(uri: String): AnexoEscolhido? = error("não usado")
+
+            override fun preparar(anexo: AnexoEscolhido, pessoa: Long): Preparado? = error("não usado")
+        },
+        pasta = PastaDoChat(File("nao-usada")),
         limparArquivos = { arquivosLimpos++ },
         note = { notas += it },
     )

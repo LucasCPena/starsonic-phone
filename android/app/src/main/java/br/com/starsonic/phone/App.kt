@@ -13,6 +13,8 @@ import br.com.starsonic.phone.call.CallLog
 import br.com.starsonic.phone.call.CallManager
 import br.com.starsonic.phone.call.CallUi
 import br.com.starsonic.phone.call.IncomingCallNotifier
+import br.com.starsonic.phone.chat.Anexos
+import br.com.starsonic.phone.chat.AndroidAnexos
 import br.com.starsonic.phone.chat.AvisosDoChat
 import br.com.starsonic.phone.chat.ChatApi
 import br.com.starsonic.phone.chat.ChatLinker
@@ -23,6 +25,7 @@ import br.com.starsonic.phone.chat.ENDERECO_DO_CHAT
 import br.com.starsonic.phone.chat.HttpChatApi
 import br.com.starsonic.phone.chat.OkCanalDeEventos
 import br.com.starsonic.phone.chat.OkConversasApi
+import br.com.starsonic.phone.chat.PastaDoChat
 import br.com.starsonic.phone.chat.PreferencesChatStore
 import br.com.starsonic.phone.chat.clienteDoChat
 import br.com.starsonic.phone.chat.nomeDoAparelho
@@ -286,11 +289,20 @@ class App : Application() {
     }
 
     /**
+     * A pasta do chat no cache (cacheDir/chat), separada por pessoa: as miniaturas, os arquivos abertos, as fotos da
+     * câmera e os temporários do envio. Ela some na troca de pessoa e no Sair ([PastaDoChat.limparTudo]).
+     */
+    val pastaDoChat: PastaDoChat by lazy { PastaDoChat(File(cacheDir, "chat")) }
+
+    /** Os anexos do chat: o que a pessoa escolhe nos apps do Android, descrito e preparado para subir. */
+    val anexosDoChat: Anexos by lazy { AndroidAnexos(this, pastaDoChat) }
+
+    /**
      * O chat da pessoa da conta, só na memória: o serviço do ramal o começa e o para, e o monitor da rede dele diz
      * quando ela sai e volta. Ele tem um relógio só dele (o estado, numa thread própria) e três threads para a rede
      * ("starsonic-chat-rede"): um pedido ao chat, que pode esperar a rede por segundos, não segura os avisos das
-     * ligações nem a localização. A ligação em andamento tira o som dos avisos, e o Não perturbe os cala. Por ora,
-     * sem notificações ([AvisosDoChat.NENHUM]) e sem arquivos a limpar.
+     * ligações nem a localização. A ligação em andamento tira o som dos avisos, e o Não perturbe os cala. Os arquivos
+     * ficam na [pastaDoChat], que a troca de pessoa e o Sair apagam. Por ora, sem notificações ([AvisosDoChat.NENHUM]).
      */
     val chat: ChatSessao by lazy {
         val userAgent = "$USER_AGENT/${BuildConfig.VERSION_NAME}"
@@ -309,7 +321,9 @@ class App : Application() {
             aleatorio = { Math.random() },
             emLigacao = { calls.state.value != null },
             naoPerturbe = { callSettings.settings.value.doNotDisturb },
-            limparArquivos = {},
+            anexos = anexosDoChat,
+            pasta = pastaDoChat,
+            limparArquivos = pastaDoChat::limparTudo,
             note = ::note,
         )
     }

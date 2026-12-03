@@ -51,25 +51,31 @@ sealed interface Resposta<out T> {
     data class Ok<T>(val valor: T) : Resposta<T>
 
     /**
-     * O servidor respondeu com outro status; [erro] é o "erro" do corpo, ou "" sem ele, e [esperarSegundos] é o
-     * "esperarSegundos" do 429 (null sem ele).
+     * O servidor respondeu com outro status; [erro] é o "erro" do corpo, ou "" sem ele, [esperarSegundos] é o
+     * "esperarSegundos" do 429 (null sem ele), e [campo] é o "campo" do 400 `invalido` (null sem ele).
      */
-    data class Recusa(val status: Int, val erro: String, val esperarSegundos: Int? = null) : Resposta<Nothing>
+    data class Recusa(
+        val status: Int,
+        val erro: String,
+        val esperarSegundos: Int? = null,
+        val campo: String? = null,
+    ) : Resposta<Nothing>
 
     /** Falha de rede, de tempo ou de TLS. Não leva o texto da exceção, que pode trazer o endereço. */
     data object SemRede : Resposta<Nothing>
 }
 
 /**
- * A recusa de um [status] com o "erro" e o "esperarSegundos" do corpo [texto]; "" e null se o corpo não é um JSON com
- * eles. Só os valores do tipo certo valem (o org.json do Android converte um número em texto).
+ * A recusa de um [status] com o "erro", o "esperarSegundos" e o "campo" do corpo [texto]; "", null e null se o corpo
+ * não é um JSON com eles. Só os valores do tipo certo valem, como no api.ts do PC (o org.json do Android converte um
+ * número em texto).
  */
 internal fun recusaDoCorpo(status: Int, texto: String): Resposta.Recusa =
     try {
         val json = JSONObject(texto)
         val erro = json.opt("erro") as? String ?: ""
         val esperar = (json.opt("esperarSegundos") as? Int)?.takeIf { it >= 0 }
-        Resposta.Recusa(status, erro, esperar)
+        Resposta.Recusa(status, erro, esperar, json.opt("campo") as? String)
     } catch (e: JSONException) {
         Resposta.Recusa(status, "")
     }

@@ -135,7 +135,7 @@ fun tamanhoDoArquivo(bytes: Long): String {
 private val TIPOS_DE_FOTO = setOf("image/jpeg", "image/png", "image/gif", "image/webp")
 
 /** O tipo MIME sem os parâmetros e sem caixa ("image/PNG; x=1" é "image/png"), como o servidor o lê. */
-private fun tipoSemParametros(tipo: String): String = tipo.substringBefore(';').trim().lowercase(Locale.ROOT)
+internal fun tipoSemParametros(tipo: String): String = tipo.substringBefore(';').trim().lowercase(Locale.ROOT)
 
 /** O tipo do envio é o de uma foto: a mesma regra com que o servidor decide o `foto` do arquivo. */
 fun ehFoto(tipo: String): Boolean = tipoSemParametros(tipo) in TIPOS_DE_FOTO

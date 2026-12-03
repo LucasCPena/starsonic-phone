@@ -232,7 +232,20 @@ class OkConversasApiTest {
         val lixo = server { Reply(500, "não é JSON".toByteArray()) }
         assertEquals(Resposta.Recusa(500, ""), api(lixo).pessoas(CHAVE))
         val invalido = server { Reply(400, """{"erro":"invalido","campo":"com"}""".toByteArray()) }
-        assertEquals(Resposta.Recusa(400, "invalido"), api(invalido).criarDupla(CHAVE, 1))
+        assertEquals(Resposta.Recusa(400, "invalido", campo = "com"), api(invalido).criarDupla(CHAVE, 1))
+    }
+
+    @Test
+    fun `a 400 brings the field, and only a text is a field`() {
+        val arquivo = server { Reply(400, """{"erro":"invalido","campo":"arquivo"}""".toByteArray()) }
+        assertEquals(
+            Resposta.Recusa(400, "invalido", campo = "arquivo"),
+            api(arquivo).enviarArquivo(CHAVE, 7, "local-2", ARQUIVO_ID),
+        )
+        val numero = server { Reply(400, """{"erro":"invalido","campo":7}""".toByteArray()) }
+        assertEquals(Resposta.Recusa(400, "invalido"), api(numero).enviarArquivo(CHAVE, 7, "local-2", ARQUIVO_ID))
+        val semCampo = server { Reply(400, """{"erro":"invalido"}""".toByteArray()) }
+        assertEquals(Resposta.Recusa(400, "invalido"), api(semCampo).enviarArquivo(CHAVE, 7, "local-2", ARQUIVO_ID))
     }
 
     @Test

@@ -7,6 +7,7 @@ import br.com.starsonic.phone.data.AccountStore
 import br.com.starsonic.phone.engine.Transport
 import java.io.File
 import java.io.InputStream
+import java.nio.file.Files
 import java.util.concurrent.Executor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -18,10 +19,11 @@ import org.junit.After
 import org.junit.Assert.assertTrue
 
 /**
- * A base dos testes da conversa aberta, dos envios e das ações do chat: a sessão com o relógio falso, a rede direta (o
- * pedido roda na hora, e a resposta volta pela thread do relógio) e o servidor, o canal, as gravações e os avisos
- * falsos, que anotam as chamadas. A ligação ao chat ([ChatLinker]) é a de verdade, sobre a entrada falsa: o servidor
- * de verdade nunca é chamado.
+ * A base dos testes da conversa aberta, dos envios, dos anexos, dos downloads e das ações do chat: a sessão com o
+ * relógio falso, a rede direta (o pedido roda na hora, e a resposta volta pela thread do relógio) e o servidor, o
+ * canal, as gravações, os avisos e os anexos falsos, que anotam as chamadas; a pasta do chat fica numa pasta
+ * temporária. A ligação ao chat ([ChatLinker]) é a de verdade, sobre a entrada falsa: o servidor de verdade nunca é
+ * chamado.
  */
 abstract class SessaoDeTeste {
     /**
@@ -126,12 +128,23 @@ abstract class SessaoDeTeste {
             return mudancas.removeFirstOrNull() ?: Ok(Unit)
         }
 
-        override fun enviarArquivo(
-            chave: String,
-            conversa: Long,
-            idLocal: String,
-            arquivo: String,
-        ): Resposta<Mensagem> = error("não usado")
+        /**
+         * Os arquivos: o upload anota "subirArquivo:<nome>:<tipo>:<tamanho>" e lê o fluxo inteiro ([subidos]); sem
+         * nada em [falhasDoUpload] para o nome, ele grava o arquivo, com o id [idDoArquivo] da vez (foto pelo tipo).
+         */
+        val falhasDoUpload = mutableMapOf<String, Resposta<Arquivo>>()
+        val subidos = mutableListOf<ByteArray>()
+        private val arquivos = mutableMapOf<String, Arquivo>()
+
+        /** As respostas das próximas miniaturas ("subirMiniatura:<id>:<bytes>"); sem nenhuma, Ok. */
+        val miniaturas = ArrayDeque<Resposta<Unit>>()
+
+        /**
+         * As respostas dos próximos downloads ("baixarArquivo:<id>" ou "baixarMiniatura:<id>"); sem nenhuma, o
+         * [conteudo] gravado no destino. Como no de verdade, o destino só aparece quando dá certo.
+         */
+        val downloads = ArrayDeque<Resposta<Unit>>()
+        val conteudo = "%PDF-1.4 teste".toByteArray()
 
         override fun subirArquivo(
             chave: String,
@@ -139,14 +152,78 @@ abstract class SessaoDeTeste {
             tipo: String,
             tamanho: Long,
             abrir: () -> InputStream,
-        ): Resposta<Arquivo> = error("não usado")
+        ): Resposta<Arquivo> {
+            subidos += abrir().use { it.readBytes() }
+            pedido("subirArquivo:$nome:$tipo:$tamanho")
+            falhasDoUpload.remove(nome)?.let { return it }
+            val a = Arquivo(idDoArquivo(arquivos.size + 1), nome, tipo, tamanho, ehFoto(tipo), false, false)
+            arquivos[a.id] = a
+            return Ok(a)
+        }
 
-        override fun subirMiniatura(chave: String, arquivo: String, jpeg: ByteArray): Resposta<Unit> =
-            error("não usado")
+        override fun subirMiniatura(chave: String, arquivo: String, jpeg: ByteArray): Resposta<Unit> {
+            pedido("subirMiniatura:$arquivo:${jpeg.size}")
+            return miniaturas.removeFirstOrNull() ?: Ok(Unit)
+        }
 
-        override fun baixarArquivo(chave: String, arquivo: String, destino: File): Resposta<Unit> = error("não usado")
+        /** O envio de um arquivo: a resposta é a dos [envios]; sem nenhuma, a mensagem gravada com o idLocal. */
+        override fun enviarArquivo(
+            chave: String,
+            conversa: Long,
+            idLocal: String,
+            arquivo: String,
+        ): Resposta<Mensagem> {
+            idsLocais += idLocal
+            pedido("enviarArquivo:$conversa:$arquivo")
+            envios.removeFirstOrNull()?.let { return it }
+            val gravada = gravadas.getOrPut(idLocal) {
+                val id = proximaId++
+                val a = arquivos[arquivo] ?: Arquivo(arquivo, "arquivo", "application/zip", 0, false, false, false)
+                Mensagem(id, conversa, BRUNO, TipoDaMensagem.ARQUIVO, null, a, null, idLocal, id * 1000)
+            }
+            return Ok(gravada)
+        }
 
-        override fun baixarMiniatura(chave: String, arquivo: String, destino: File): Resposta<Unit> = error("não usado")
+        override fun baixarArquivo(chave: String, arquivo: String, destino: File): Resposta<Unit> {
+            pedido("baixarArquivo:$arquivo")
+            return baixar(destino)
+        }
+
+        override fun baixarMiniatura(chave: String, arquivo: String, destino: File): Resposta<Unit> {
+            pedido("baixarMiniatura:$arquivo")
+            return baixar(destino)
+        }
+
+        private fun baixar(destino: File): Resposta<Unit> {
+            val r = downloads.removeFirstOrNull() ?: Ok(Unit)
+            if (r is Ok) destino.writeBytes(conteudo)
+            return r
+        }
+    }
+
+    /**
+     * Os anexos: cada preparo fica anotado ("<nome>:<pessoa>") e devolve 1.234 bytes, com a [MINIATURA] se o tipo é de
+     * foto; um endereço em [naoLe] devolve null (não lê, ou passa de 25 MB). Os descartes são contados. O [durante]
+     * roda uma vez, no meio do próximo preparo.
+     */
+    class FakeAnexos : Anexos {
+        val preparos = mutableListOf<String>()
+        val naoLe = mutableSetOf<String>()
+        var descartes = 0
+        var durante: (() -> Unit)? = null
+
+        override fun descrever(uri: String): AnexoEscolhido? = error("não usado")
+
+        override fun preparar(anexo: AnexoEscolhido, pessoa: Long): Preparado? {
+            preparos += "${anexo.nome}:$pessoa"
+            durante?.also { durante = null }?.invoke()
+            if (anexo.uri in naoLe) return null
+            val bytes = ByteArray(1_234) { it.toByte() }
+            val miniatura = if (ehFoto(anexo.tipo)) MINIATURA else null
+            return Preparado(anexo.nome, anexo.tipo, bytes.size.toLong(), { bytes.inputStream() }, miniatura) {
+                descartes++
+            }
+        }
     }
 
     /** O canal: cada abertura fica anotada, com o ouvinte; o teste dá os avisos à mão. */
@@ -272,11 +349,19 @@ abstract class SessaoDeTeste {
     protected val avisos = FakeAvisos()
     protected val rede = FakeRede()
     protected val notas = mutableListOf<String>()
+    protected val anexos = FakeAnexos()
+
+    // A pasta do chat numa pasta temporária. A limpeza da troca de pessoa (o limparArquivos) não a apaga: um arquivo
+    // que fica nela depois da troca é um que a sessão deixou.
+    private val raiz: File = Files.createTempDirectory("pasta-do-chat").toFile()
+    protected val pasta = PastaDoChat(raiz)
     protected val sessao = ChatSessao(
         api, canal, ChatLinker(chatApi, store, contas) { "Pixel de teste" }, store, contas, avisos, clock, rede,
         { 0.5 },
         emLigacao = { false },
         naoPerturbe = { false },
+        anexos = anexos,
+        pasta = pasta,
         limparArquivos = {},
         note = { notas += it },
     )
@@ -363,6 +448,11 @@ abstract class SessaoDeTeste {
         for (nota in notas) assertTrue("linha do diagnóstico fora da lista: $nota", PERMITIDAS.matches(nota))
     }
 
+    @After
+    fun apagarAPasta() {
+        raiz.deleteRecursively()
+    }
+
     companion object {
         const val INICIO = 1_796_000_000_000L
         const val CHAVE = "chave-secreta-de-teste"
@@ -374,6 +464,12 @@ abstract class SessaoDeTeste {
         val CONTA_DO_BRUNO = Account("sip.exemplo.com.br", Transport.UDP, "2001", "senha-de-teste", "Bruno Lima")
         val CONTA_DO_DIEGO = Account("sip.exemplo.com.br", Transport.UDP, "2009", "senha-de-teste", "Diego Rocha")
         private val PESSOAS = mapOf(BRUNO.ramal to BRUNO.id, DIEGO.ramal to DIEGO.id)
+
+        /** A miniatura JPEG dos preparos de foto do [FakeAnexos]. */
+        val MINIATURA = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1, 2, 3, 0xFF.toByte(), 0xD9.toByte())
+
+        /** O id (32 hexadecimais) do [n]-ésimo arquivo que o servidor falso grava. */
+        fun idDoArquivo(n: Int): String = "%032x".format(n)
 
         /** As únicas linhas que a sessão escreve no diagnóstico (só estados). */
         val PERMITIDAS =

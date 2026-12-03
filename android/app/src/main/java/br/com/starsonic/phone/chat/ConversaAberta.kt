@@ -162,6 +162,15 @@ internal class Abertura(val id: Long, private val ctx: ContextoDaAbertura) {
         ctx.ler()
     }
 
+    /** O [arquivo] saiu do servidor (o 410 de um download): a mensagem com ele passa a "Arquivo expirado". */
+    fun expirou(arquivo: String) {
+        if (solta) return
+        mensagens = mensagens.map { m ->
+            val a = m.arquivo
+            if (a != null && a.id == arquivo && !a.expirado) m.copy(arquivo = a.copy(expirado = true)) else m
+        }
+    }
+
     /** Fecha: as esperas dela acabam, e nada do que ainda chegar dela vale. */
     fun soltar() {
         solta = true

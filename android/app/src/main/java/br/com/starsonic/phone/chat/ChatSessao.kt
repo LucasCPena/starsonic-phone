@@ -3,6 +3,7 @@ package br.com.starsonic.phone.chat
 import br.com.starsonic.phone.core.Clock
 import br.com.starsonic.phone.core.Scheduled
 import br.com.starsonic.phone.data.AccountStore
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
@@ -44,15 +45,26 @@ import kotlinx.coroutines.suspendCancellableCoroutine
  *   conversa fechada e sai quando chega a mensagem com o mesmo idLocal (pela resposta, pelo evento ou numa página). A
  *   falha deixa "Não enviada", e o [tentarDeNovo] manda o mesmo idLocal. Uma conversa que sai da lista leva os
  *   pendentes dela.
+ * - **Os anexos** ([enviarAnexos]) são pendentes como o texto. Eles sobem um de cada vez, na ordem em que foram
+ *   mandados, também os de envios diferentes (um upload ocupa uma thread da rede só): o preparo ([Anexos.preparar]: a
+ *   foto sem o GPS, a miniatura), o upload, a miniatura (a que falha não segura a mensagem) e a mensagem com o
+ *   arquivo. Como no envios.ts do PC, um que falha deixa "Não enviada" também os do mesmo envio que esperavam depois
+ *   dele, e o [tentarDeNovo] manda só o que falta: depois do upload, só a mensagem; depois do 400 do campo
+ *   "arquivo", o upload de novo. O arquivo preparado sai quando a mensagem chega, quando a conversa sai da lista e na
+ *   troca de pessoa.
+ * - **Os downloads** ([arquivo], [miniatura]) vão para a pasta da pessoa da vez ([PastaDoChat]): o que já está lá não
+ *   baixa de novo, e o mesmo arquivo pedido de novo espera o download que já vai. O 410 é "Arquivo expirado", e a
+ *   mensagem dele na conversa aberta passa a expirada.
  * - **As ações das telas** ([colegas], [criarDupla]…) vão uma vez cada e devolvem o [Resultado], com o texto da falha
  *   ([textoDaFalha]). A conversa que uma tela cria entra na lista na hora, e o grupo de que a pessoa sai sai dela.
  *
  * Threads: o estado vive na thread do [relogio] (um relógio só do chat), e os métodos públicos pulam para ela e voltam
  * na hora. A rede, que bloqueia, vai para o executor [rede]; cada resposta volta à thread do estado e só vale se a vez
  * ainda é a mesma (ela sobe a cada troca de pessoa, [stop], e conexão nova ou que acaba). Os avisos do canal também
- * pulam para ela, e só valem os da conexão da vez. Os pedidos da pessoa (os envios, as páginas, a leitura e as ações)
- * não dependem da conexão: a resposta deles vale enquanto a pessoa for a mesma ([vezDaPessoa]), também depois de uma
- * volta do canal. O 409 "pessoa" neles entra de novo e pede mais uma vez.
+ * pulam para ela, e só valem os da conexão da vez. Os pedidos da pessoa (os envios, os anexos, os downloads, as
+ * páginas, a leitura e as ações) não dependem da conexão: a resposta deles vale enquanto a pessoa for a mesma
+ * ([vezDaPessoa]), também depois de uma volta do canal. O 409 "pessoa" neles entra de novo e pede mais uma vez. O que
+ * um preparo ou um download de outra pessoa deixa na pasta sai quando a resposta volta.
  */
 class ChatSessao(
     private val api: ConversasApi,
@@ -66,6 +78,8 @@ class ChatSessao(
     private val aleatorio: () -> Double,
     private val emLigacao: () -> Boolean,
     private val naoPerturbe: () -> Boolean,
+    private val anexos: Anexos,
+    private val pasta: PastaDoChat,
     private val limparArquivos: () -> Unit,
     private val note: (String) -> Unit,
 ) {
@@ -134,6 +148,16 @@ class ChatSessao(
     // agora de cada envio, pelo idLocal.
     private val pendentes = mutableListOf<Pendente>()
     private val tentativasDosEnvios = mutableMapOf<String, Int>()
+
+    // Os anexos: os que esperam a vez, na ordem (um sobe de cada vez); o da vez; o que cada um já preparou (o arquivo
+    // sem o GPS e a miniatura, até a mensagem dele chegar ou ele sair); e os anexos de cada envio, na ordem.
+    private val filaDosAnexos = mutableListOf<String>()
+    private var anexoDaVez: String? = null
+    private val preparados = mutableMapOf<String, Preparado>()
+    private val lotes = mutableMapOf<String, List<String>>()
+
+    // Os downloads em curso (cada arquivo, ou miniatura, de cada pessoa): quem pede o mesmo espera o que já vai.
+    private val downloads = mutableMapOf<Download, MutableList<(Resultado<File>) -> Unit>>()
 
     /** Começa: entra no chat e abre o canal. O serviço do ramal chama ao começar. */
     fun start() {
@@ -265,15 +289,51 @@ class ChatSessao(
         }
     }
 
-    /** O "Tentar de novo" de uma mensagem "Não enviada": o mesmo idLocal (o servidor grava uma mensagem só). */
+    /**
+     * O "Tentar de novo" de uma mensagem "Não enviada": o mesmo idLocal (o servidor grava uma mensagem só). Um anexo
+     * volta à fila, com os do mesmo envio que também ficaram "Não enviada" depois dele, e manda só o que falta.
+     */
     fun tentarDeNovo(idLocal: String) {
         naThread {
             val p = pendentes.find { it.idLocal == idLocal && it.estado == EstadoDoEnvio.NAO_ENVIADA }
                 ?: return@naThread
+            if (p.anexo != null) return@naThread anexoDeNovo(idLocal)
             trocarOPendente(idLocal) { it.copy(estado = EstadoDoEnvio.ENVIANDO) }
             mandar(p)
         }
     }
+
+    /**
+     * Manda os [anexos] na conversa aberta, cada um numa mensagem: um pendente "Enviando…" para cada um, com um idLocal
+     * novo, até os 10 primeiros. Eles sobem um de cada vez, na ordem, depois dos que já esperavam. Não vão na conversa
+     * a dois com quem saiu do chat.
+     */
+    fun enviarAnexos(anexos: List<AnexoEscolhido>) {
+        naThread {
+            val a = abertura ?: return@naThread
+            if (anexos.isEmpty() || !podeEscrever(a.id)) return@naThread
+            val novos = anexos.take(MAX_ANEXOS).map {
+                Pendente(UUID.randomUUID().toString(), a.id, null, it, EstadoDoEnvio.ENVIANDO)
+            }
+            val lote = novos.map { it.idLocal }
+            for (id in lote) lotes[id] = lote
+            pendentes += novos
+            filaDosAnexos += lote
+            mostrar()
+            andarAFila()
+        }
+    }
+
+    /**
+     * O arquivo [a] na pasta da pessoa da vez: o que já está lá, ou baixado agora (só um download de cada vez para o
+     * mesmo arquivo: quem pede de novo espera o que está indo). O 410 é "Arquivo expirado", sem arquivo pela metade, e
+     * a mensagem dele na conversa aberta passa a expirada; as outras falhas dizem o toast ([textoDaFalha]).
+     */
+    suspend fun arquivo(a: Arquivo): Resultado<File> = baixar(a, miniatura = false)
+
+    /** A miniatura da foto [a], como o [arquivo]: null sem ela (nada é pedido), ou se ela não veio. */
+    suspend fun miniatura(a: Arquivo): File? =
+        if (!a.miniatura) null else (baixar(a, miniatura = true) as? Resultado.Ok)?.valor
 
     /** Os colegas da empresa que já usam o chat (sem a pessoa da vez), em ordem de nome. */
     suspend fun colegas(): Resultado<List<Pessoa>> = acao(pedido = { chave, _ -> api.pessoas(chave) }) { it }
@@ -687,15 +747,20 @@ class ChatSessao(
         esquecer(SituacaoDoChat.SEM_LIGACAO, limpar = tinhaPessoa)
     }
 
-    // A memória da pessoa some: a lista, a conversa aberta, os pendentes, as leituras, a faixa e o que os avisos
-    // guardam, e nada do que ainda chegar dos pedidos dela vale. Com [limpar], também as notificações e os arquivos
-    // dela.
+    // A memória da pessoa some: a lista, a conversa aberta, os pendentes (com os arquivos preparados e a fila dos
+    // anexos), as leituras, a faixa e o que os avisos guardam, e nada do que ainda chegar dos pedidos dela vale. Com
+    // [limpar], também as notificações e os arquivos dela.
     private fun esquecer(situacao: SituacaoDoChat, limpar: Boolean) {
         vezDaPessoa++
         chaveDaPessoa = null
         fecharAAbertura()
         pendentes.clear()
         tentativasDosEnvios.clear()
+        for (p in preparados.values) p.descartar()
+        preparados.clear()
+        filaDosAnexos.clear()
+        anexoDaVez = null
+        lotes.clear()
         lidas.clear()
         semCanal = false
         primeiraLista = true
@@ -827,11 +892,13 @@ class ChatSessao(
         return !(c.tipo == TipoDaConversa.DUPLA && c.com?.saiu == true)
     }
 
-    // Uma tentativa do envio do [p], como a pessoa da vez. A mensagem que volta vale mesmo de uma tentativa anterior (o
-    // mesmo idLocal é a mesma mensagem); a falha só vale da tentativa de agora, e deixa "Não enviada".
+    // Uma tentativa do envio do [p], como a pessoa da vez: o texto, ou o anexo ([mandarOAnexo]). A mensagem que volta
+    // vale mesmo de uma tentativa anterior (o mesmo idLocal é a mesma mensagem); a falha só vale da tentativa de agora,
+    // e deixa "Não enviada".
     private fun mandar(p: Pendente) {
         val tentativa = (tentativasDosEnvios[p.idLocal] ?: 0) + 1
         tentativasDosEnvios[p.idLocal] = tentativa
+        if (p.anexo != null) return mandarOAnexo(p, tentativa)
         val falhou = { if (tentativasDosEnvios[p.idLocal] == tentativa) naoEnviada(p.idLocal) }
         comoAPessoa(
             { chave, _ -> api.enviarTexto(chave, p.conversa, p.idLocal, p.texto.orEmpty()) },
@@ -843,6 +910,149 @@ class ChatSessao(
                 else -> falhou()
             }
         }
+    }
+
+    // O "Tentar de novo" de um anexo: ele volta ao fim da fila, com os do mesmo envio que também ficaram "Não enviada"
+    // depois dele (a ordem do envio fica).
+    private fun anexoDeNovo(idLocal: String) {
+        val lote = lotes[idLocal] ?: listOf(idLocal)
+        for (id in lote.drop(lote.indexOf(idLocal))) {
+            if (pendentes.none { it.idLocal == id && it.estado == EstadoDoEnvio.NAO_ENVIADA }) continue
+            trocarOPendente(id) { it.copy(estado = EstadoDoEnvio.ENVIANDO) }
+            filaDosAnexos += id
+        }
+        andarAFila()
+    }
+
+    // Sem um anexo indo, sobe o primeiro da fila.
+    private fun andarAFila() {
+        if (anexoDaVez != null) return
+        val id = filaDosAnexos.removeFirstOrNull() ?: return
+        val p = pendentes.find { it.idLocal == id } ?: return andarAFila()
+        anexoDaVez = id
+        mandar(p)
+    }
+
+    // Uma tentativa do anexo da vez, do que falta: o preparo (na rede, porque ele lê o arquivo), o upload, a miniatura
+    // e a mensagem com o arquivo; com o id do upload no pendente, só a mensagem. Cada passo só começa se a tentativa
+    // ainda é a de agora.
+    private fun mandarOAnexo(p: Pendente, tentativa: Int) {
+        val arquivo = p.arquivo
+        val preparado = preparados[p.idLocal]
+        when {
+            arquivo != null -> mandarAMensagem(p, arquivo, tentativa)
+            preparado != null -> subir(p, preparado, tentativa)
+            else -> preparar(p, tentativa)
+        }
+    }
+
+    // O preparo do anexo, na rede: o arquivo sem o GPS e a miniatura, na pasta da pessoa (null: ele não lê, ou passa de
+    // 25 MB, e fica "Não enviada"). O que volta para outra pessoa, ou para uma tentativa que não é mais a de agora, é
+    // descartado: o temporário sai.
+    private fun preparar(p: Pendente, tentativa: Int) {
+        val anexo = p.anexo ?: return
+        val eu = ui.value.eu ?: return falhouOAnexo(p.idLocal, tentativa)
+        val dela = vezDaPessoa
+        rede.execute {
+            val preparado = try {
+                if (vezDaPessoa == dela) anexos.preparar(anexo, eu) else null
+            } catch (_: Exception) {
+                null
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+            naThread {
+                when {
+                    vezDaPessoa != dela || tentativasDosEnvios[p.idLocal] != tentativa -> preparado?.descartar()
+                    preparado == null -> falhouOAnexo(p.idLocal, tentativa)
+                    else -> {
+                        preparados[p.idLocal] = preparado
+                        subir(p, preparado, tentativa)
+                    }
+                }
+            }
+        }
+    }
+
+    // O upload do arquivo preparado, com o tamanho dele. O id que volta fica no pendente (o "Tentar de novo" depois
+    // dele só manda a mensagem); uma foto, para o servidor, com miniatura manda a miniatura antes da mensagem.
+    private fun subir(p: Pendente, preparado: Preparado, tentativa: Int) {
+        comoAPessoa(
+            { chave, _ -> api.subirArquivo(chave, preparado.nome, preparado.tipo, preparado.tamanho, preparado.abrir) },
+            outra = { falhouOAnexo(p.idLocal, tentativa) },
+        ) { r, chave ->
+            when {
+                ehChave(r) -> fora(chave)
+                tentativasDosEnvios[p.idLocal] != tentativa -> {}
+                r is Resposta.Ok -> {
+                    val arquivo = r.valor
+                    trocarOPendente(p.idLocal) { it.copy(arquivo = arquivo.id) }
+                    val jpeg = preparado.miniatura
+                    if (jpeg != null && arquivo.foto) {
+                        mandarAMiniatura(p, arquivo.id, jpeg, tentativa)
+                    } else {
+                        mandarAMensagem(p, arquivo.id, tentativa)
+                    }
+                }
+                else -> falhouOAnexo(p.idLocal, tentativa)
+            }
+        }
+    }
+
+    // A miniatura da foto: a que falha não segura a mensagem (só o 401 "chave" para tudo).
+    private fun mandarAMiniatura(p: Pendente, arquivo: String, jpeg: ByteArray, tentativa: Int) {
+        comoAPessoa(
+            { chave, _ -> api.subirMiniatura(chave, arquivo, jpeg) },
+            outra = { falhouOAnexo(p.idLocal, tentativa) },
+        ) { r, chave ->
+            when {
+                ehChave(r) -> fora(chave)
+                tentativasDosEnvios[p.idLocal] == tentativa -> mandarAMensagem(p, arquivo, tentativa)
+            }
+        }
+    }
+
+    // A mensagem com o [arquivo], com o idLocal do pendente; a que volta vale mesmo de uma tentativa anterior, como a
+    // do texto. O 400 "invalido" do campo "arquivo" (o upload expirou, ou saiu do servidor 24 horas depois sem
+    // mensagem) tira o id do pendente: a próxima tentativa sobe o arquivo de novo (o envios.ts do PC).
+    private fun mandarAMensagem(p: Pendente, arquivo: String, tentativa: Int) {
+        comoAPessoa(
+            { chave, _ -> api.enviarArquivo(chave, p.conversa, p.idLocal, arquivo) },
+            outra = { falhouOAnexo(p.idLocal, tentativa) },
+        ) { r, chave ->
+            when {
+                r is Resposta.Ok -> {
+                    chegouOEnvio(r.valor)
+                    acabouOAnexo(p.idLocal)
+                }
+                ehChave(r) -> fora(chave)
+                else -> {
+                    val semOArquivo = r is Resposta.Recusa && r.status == 400 && r.erro == "invalido" &&
+                        r.campo == "arquivo"
+                    if (semOArquivo && tentativasDosEnvios[p.idLocal] == tentativa) {
+                        trocarOPendente(p.idLocal) { it.copy(arquivo = null) }
+                    }
+                    falhouOAnexo(p.idLocal, tentativa)
+                }
+            }
+        }
+    }
+
+    // A tentativa de agora do anexo não foi: ele fica "Não enviada", e os do mesmo envio que esperavam a vez depois
+    // dele também (eles não passam na frente dele). A fila anda.
+    private fun falhouOAnexo(idLocal: String, tentativa: Int) {
+        if (tentativasDosEnvios[idLocal] != tentativa) return
+        naoEnviada(idLocal)
+        val lote = lotes[idLocal].orEmpty()
+        for (id in lote.drop(lote.indexOf(idLocal) + 1)) if (filaDosAnexos.remove(id)) naoEnviada(id)
+        acabouOAnexo(idLocal)
+    }
+
+    // O anexo [idLocal] deixou a vez (a mensagem dele chegou, ele falhou ou saiu): sobe o próximo da fila.
+    private fun acabouOAnexo(idLocal: String) {
+        if (anexoDaVez != idLocal) return
+        anexoDaVez = null
+        andarAFila()
     }
 
     // A mensagem de um envio meu, pela resposta: na lista (como a última da conversa), na conversa aberta e fora dos
@@ -862,7 +1072,17 @@ class ChatSessao(
         val minhas = mensagens.mapNotNullTo(HashSet()) { m -> m.idLocal.takeIf { m.autor?.id == eu } }
         if (minhas.isEmpty()) return
         pendentes.removeAll { it.idLocal in minhas }
-        tentativasDosEnvios.keys.removeAll(minhas)
+        soltarOsEnvios(minhas)
+    }
+
+    // Os envios [ids] acabaram (a mensagem chegou, ou a conversa saiu da lista): o que ainda chegar das tentativas
+    // deles não vale, os arquivos preparados deles saem, e a fila anda se um deles era o anexo da vez.
+    private fun soltarOsEnvios(ids: Set<String>) {
+        tentativasDosEnvios.keys.removeAll(ids)
+        for (id in ids) preparados.remove(id)?.descartar()
+        filaDosAnexos.removeAll(ids)
+        lotes.keys.removeAll(ids)
+        anexoDaVez?.let { if (it in ids) acabouOAnexo(it) }
     }
 
     private fun naoEnviada(idLocal: String) = trocarOPendente(idLocal) { it.copy(estado = EstadoDoEnvio.NAO_ENVIADA) }
@@ -879,7 +1099,7 @@ class ChatSessao(
         val sairam = pendentes.filter { it.conversa == conversa }.mapTo(HashSet()) { it.idLocal }
         if (sairam.isEmpty()) return
         pendentes.removeAll { it.idLocal in sairam }
-        tentativasDosEnvios.keys.removeAll(sairam)
+        soltarOsEnvios(sairam)
     }
 
     // Uma ação de uma tela: o [pedido] na rede como a pessoa da vez, e o [deu] na thread do estado com o que veio. Sem
@@ -913,6 +1133,76 @@ class ChatSessao(
     private fun naLista(c: Conversa): Conversa {
         aplicarNaLista(DaLista.Criada(c))
         return c
+    }
+
+    // O download do arquivo [a], ou da miniatura dele ([miniatura]), para a pasta da pessoa da vez.
+    private suspend fun baixar(a: Arquivo, miniatura: Boolean): Resultado<File> =
+        suspendCancellableCoroutine { continuacao ->
+            naThread { baixarAgora(a, miniatura) { continuacao.resume(it) } }
+        }
+
+    // O download, como a pessoa da vez ([comoAPessoa]), na thread do estado: o [pronto] recebe o resultado, e também
+    // quem pedir o mesmo enquanto ele vai. Um id que não é o do protocolo não vira caminho nem pedido. O que a resposta
+    // de outra pessoa deixou na pasta sai. O 401 "chave" é o celular fora do chat; o 410, o arquivo expirado.
+    private fun baixarAgora(a: Arquivo, miniatura: Boolean, pronto: (Resultado<File>) -> Unit) {
+        val download = Download(vezDaPessoa, a.id, miniatura)
+        val esperando = downloads[download]
+        if (esperando != null) {
+            esperando += pronto
+            return
+        }
+        if (!ehIdDeArquivo(a.id)) return pronto(Resultado.Falha(null))
+        downloads[download] = mutableListOf(pronto)
+        fun acabou(r: Resultado<File>) {
+            downloads.remove(download)?.forEach { it(r) }
+        }
+        // O destino, que o pedido acha com a pessoa dele, na rede (a resposta volta depois, na thread do estado).
+        var destino: File? = null
+        comoAPessoa(
+            { chave, eu ->
+                val f = if (miniatura) pasta.miniatura(eu, a.id) else pasta.arquivo(eu, a)
+                destino = f
+                baixarPara(f, chave, a.id, miniatura)
+            },
+            outra = {
+                destino?.let { apagarOBaixado(it, miniatura) }
+                acabou(Resultado.Falha(null))
+            },
+        ) { r, chave ->
+            val resultado = when {
+                r is Resposta.Ok -> Resultado.Ok(checkNotNull(destino))
+                ehChave(r) -> {
+                    fora(chave)
+                    Resultado.Falha(null)
+                }
+                r is Resposta.Recusa && r.status == 410 -> {
+                    abertura?.expirou(a.id)
+                    mostrar()
+                    Resultado.Falha(ARQUIVO_EXPIRADO)
+                }
+                else -> Resultado.Falha(textoDaFalha(r))
+            }
+            acabou(resultado)
+        }
+    }
+
+    // Na rede: o download para o [destino], se ele ainda não está lá. A pasta de um arquivo que não veio não fica.
+    private fun baixarPara(destino: File, chave: String, arquivo: String, miniatura: Boolean): Resposta<Unit> {
+        if (destino.isFile) return Resposta.Ok(Unit)
+        destino.parentFile?.mkdirs()
+        val r = if (miniatura) {
+            api.baixarMiniatura(chave, arquivo, destino)
+        } else {
+            api.baixarArquivo(chave, arquivo, destino)
+        }
+        if (r !is Resposta.Ok && !miniatura) destino.parentFile?.delete()
+        return r
+    }
+
+    // O que o download de outra pessoa deixou sai da pasta: o arquivo, e a pasta só dele.
+    private fun apagarOBaixado(destino: File, miniatura: Boolean) {
+        destino.delete()
+        if (!miniatura) destino.parentFile?.delete()
     }
 
     // Um pedido como a pessoa da vez (a chave e o id dela), na rede, com o 409 "pessoa" tratado ([comAPessoa]). A
@@ -964,6 +1254,9 @@ class ChatSessao(
         ABRINDO,      // o canal pedido, sem o abriu
         ABERTO,       // o canal aberto
     }
+
+    // Um download em curso: o arquivo, ou a miniatura dele, de uma pessoa (a [vezDaPessoa] em que ele começou).
+    private data class Download(val pessoa: Int, val arquivo: String, val miniatura: Boolean)
 
     // O que uma tentativa deu, na rede. A chave e o bilhete não vão para nenhum texto.
     private sealed interface Tentativa {

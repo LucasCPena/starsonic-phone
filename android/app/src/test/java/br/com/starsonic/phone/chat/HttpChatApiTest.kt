@@ -155,7 +155,7 @@ class HttpChatApiTest {
         val semCorpo = server { Reply(401) }
         assertEquals(Resposta.Recusa(401, ""), api(semCorpo).localizacao(CHAVE))
         val invalido = server { Reply(400, """{"erro":"invalido","campo":"lat"}""") }
-        assertEquals(Resposta.Recusa(400, "invalido"), api(invalido).ligar("STAR-TEST-0001", "Pixel"))
+        assertEquals(Resposta.Recusa(400, "invalido", campo = "lat"), api(invalido).ligar("STAR-TEST-0001", "Pixel"))
         val lixo = server { Reply(500, "não é JSON") }
         assertEquals(Resposta.Recusa(500, ""), api(lixo).entrar(CHAVE, "2001", "Recepção"))
     }
