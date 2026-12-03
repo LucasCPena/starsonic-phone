@@ -3,9 +3,12 @@ package br.com.starsonic.phone.chat
 import br.com.starsonic.phone.core.Clock
 import br.com.starsonic.phone.core.Scheduled
 import br.com.starsonic.phone.data.AccountStore
+import java.util.UUID
 import java.util.concurrent.Executor
+import kotlin.coroutines.resume
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
  * O chat da pessoa da conta, enquanto o serviço do ramal está de pé (spec 4.2 e 6.2): a sessão entra no chat como a
@@ -34,11 +37,22 @@ import kotlinx.coroutines.flow.StateFlow
  *   a pessoa nova. Só o nome mudou: nada limpa, e a entrada leva o nome novo ao servidor.
  * - **O diagnóstico** ([note]) recebe só os estados: "chat: conectado", "chat: caiu (código N)", "chat: nova tentativa
  *   em N s", "chat: fora do chat" e "chat: outra pessoa".
+ * - **A conversa aberta** ([abrir], a [Abertura] do ConversaAberta.kt) é a da tela: as páginas dela, a volta do canal e
+ *   a leitura. Com o app na frente ([naFrente]), ela é lida na hora: as não lidas dela ficam 0, o aviso dela sai, e a
+ *   leitura vai até a mais nova, uma vez por id ([lidas]). Uma conversa que sai da lista fecha a aberta.
+ * - **Os envios** ([enviarTexto]): cada texto é um [Pendente] da conversa, com um idLocal novo, que fica também com a
+ *   conversa fechada e sai quando chega a mensagem com o mesmo idLocal (pela resposta, pelo evento ou numa página). A
+ *   falha deixa "Não enviada", e o [tentarDeNovo] manda o mesmo idLocal. Uma conversa que sai da lista leva os
+ *   pendentes dela.
+ * - **As ações das telas** ([colegas], [criarDupla]…) vão uma vez cada e devolvem o [Resultado], com o texto da falha
+ *   ([textoDaFalha]). A conversa que uma tela cria entra na lista na hora, e o grupo de que a pessoa sai sai dela.
  *
  * Threads: o estado vive na thread do [relogio] (um relógio só do chat), e os métodos públicos pulam para ela e voltam
  * na hora. A rede, que bloqueia, vai para o executor [rede]; cada resposta volta à thread do estado e só vale se a vez
  * ainda é a mesma (ela sobe a cada troca de pessoa, [stop], e conexão nova ou que acaba). Os avisos do canal também
- * pulam para ela, e só valem os da conexão da vez.
+ * pulam para ela, e só valem os da conexão da vez. Os pedidos da pessoa (os envios, as páginas, a leitura e as ações)
+ * não dependem da conexão: a resposta deles vale enquanto a pessoa for a mesma ([vezDaPessoa]), também depois de uma
+ * volta do canal. O 409 "pessoa" neles entra de novo e pede mais uma vez.
  */
 class ChatSessao(
     private val api: ConversasApi,
@@ -98,6 +112,28 @@ class ChatSessao(
     private var primeiraLista = true
     private var queda: Map<Long, Long>? = null
     private var avisoDaVolta: MutableMap<Long, Long>? = null
+
+    // Sobe cada vez que a memória da pessoa some (a troca de pessoa, o stop, o celular fora do chat, a conta ou a
+    // ligação que saem): a resposta de um envio, de uma página, da leitura ou de uma ação de antes não vale mais. A
+    // rede também a lê: um pedido que ainda não saiu quando ela sobe não sai (ele iria como a pessoa nova).
+    @Volatile private var vezDaPessoa = 0
+
+    // A chave com que a pessoa da vez entrou (null: nenhuma pessoa no chat ainda). Ela fica entre as conexões: os
+    // pedidos da pessoa a usam também com o canal caído.
+    private var chaveDaPessoa: String? = null
+
+    // O app está na frente (a tela principal, entre o onResume e o onPause).
+    private var naFrente = false
+
+    // A conversa aberta (null: nenhuma), e até onde cada conversa já foi lida (mandada daqui, ou lida em outro aparelho
+    // meu): o mesmo id nunca vai de novo.
+    private var abertura: Abertura? = null
+    private val lidas = mutableMapOf<Long, Long>()
+
+    // As minhas mensagens que ainda não foram, de todas as conversas, na ordem em que foram escritas, e a tentativa de
+    // agora de cada envio, pelo idLocal.
+    private val pendentes = mutableListOf<Pendente>()
+    private val tentativasDosEnvios = mutableMapOf<String, Int>()
 
     /** Começa: entra no chat e abre o canal. O serviço do ramal chama ao começar. */
     fun start() {
@@ -170,6 +206,106 @@ class ChatSessao(
     fun fecharAvisoDoComputador() {
         naThread { mostrar { it.copy(computadorNovo = null) } }
     }
+
+    /**
+     * Abre a [conversa] na tela (a que estava aberta fecha): as 50 mais novas e, com o app na frente, a leitura. Sem a
+     * pessoa no chat ainda, as mensagens vêm quando ela entrar; uma conversa que não está na lista dela fecha.
+     */
+    fun abrir(conversa: Long) {
+        naThread {
+            fecharAAbertura()
+            val a = Abertura(conversa, DaAbertura())
+            abertura = a
+            // Com o app na frente, as não lidas dela saem, com o aviso; fora da lista da pessoa, ela fecha.
+            mudarALista(ui.value.conversas)
+            if (abertura === a && chaveDaPessoa != null) a.carregar()
+        }
+    }
+
+    /** Fecha a conversa aberta: o que ainda chegar das páginas dela não vale (os envios dela continuam). */
+    fun fechar() {
+        naThread {
+            fecharAAbertura()
+            mostrar()
+        }
+    }
+
+    /**
+     * O app foi para a frente ou saiu dela (o onResume e o onPause da tela principal). Na frente, a conversa aberta é
+     * lida na hora: as não lidas dela saem, com o aviso, e a leitura vai até a mais nova. Fora dela (outra tela, ou a
+     * tela apagada), o que chega na aberta conta e avisa.
+     */
+    fun naFrente(sim: Boolean) {
+        naThread {
+            if (sim == naFrente) return@naThread
+            naFrente = sim
+            if (!sim) return@naThread
+            mudarALista(ui.value.conversas)
+            lerAAberta()
+        }
+    }
+
+    /** As 50 anteriores à primeira da conversa aberta (o alto da lista apareceu), uma página de cada vez. */
+    fun maisAntigas() {
+        naThread { abertura?.maisAntigas() }
+    }
+
+    /**
+     * Manda o [texto] na conversa aberta: um pendente "Enviando…", com um idLocal novo (um UUID). Não vai o texto
+     * vazio, só de espaços ou com mais de 4.000 pontos de código, nem na conversa a dois com quem saiu do chat.
+     */
+    fun enviarTexto(texto: String) {
+        naThread {
+            val a = abertura ?: return@naThread
+            if (!textoQueVai(texto) || !podeEscrever(a.id)) return@naThread
+            val p = Pendente(UUID.randomUUID().toString(), a.id, texto, null, EstadoDoEnvio.ENVIANDO)
+            pendentes += p
+            mostrar()
+            mandar(p)
+        }
+    }
+
+    /** O "Tentar de novo" de uma mensagem "Não enviada": o mesmo idLocal (o servidor grava uma mensagem só). */
+    fun tentarDeNovo(idLocal: String) {
+        naThread {
+            val p = pendentes.find { it.idLocal == idLocal && it.estado == EstadoDoEnvio.NAO_ENVIADA }
+                ?: return@naThread
+            trocarOPendente(idLocal) { it.copy(estado = EstadoDoEnvio.ENVIANDO) }
+            mandar(p)
+        }
+    }
+
+    /** Os colegas da empresa que já usam o chat (sem a pessoa da vez), em ordem de nome. */
+    suspend fun colegas(): Resultado<List<Pessoa>> = acao(pedido = { chave, _ -> api.pessoas(chave) }) { it }
+
+    /** A conversa a dois com a pessoa [com] (a que já existe, ou uma nova), já na lista. */
+    suspend fun criarDupla(com: Long): Resultado<Conversa> =
+        acao(pedido = { chave, _ -> api.criarDupla(chave, com) }, deu = ::naLista)
+
+    /** O grupo novo, com quem cria cuidando dele, já na lista. */
+    suspend fun criarGrupo(nome: String, pessoas: List<Long>): Resultado<Conversa> =
+        acao(pedido = { chave, _ -> api.criarGrupo(chave, nome, pessoas) }, deu = ::naLista)
+
+    /** Os membros do grupo: quem cuida primeiro, e o resto em ordem de nome. */
+    suspend fun membros(conversa: Long): Resultado<List<Membro>> =
+        acao(conversa, { chave, _ -> api.membros(chave, conversa) }) { it }
+
+    /** Põe as [pessoas] no grupo (só quem cuida); a lista muda pelo evento `conversa`. */
+    suspend fun porPessoas(conversa: Long, pessoas: List<Long>): Resultado<Unit> =
+        acao(conversa, { chave, _ -> api.porPessoas(chave, conversa, pessoas) }) {}
+
+    /** Tira a [pessoa] do grupo (só quem cuida); a lista muda pelo evento `conversa`. */
+    suspend fun tirar(conversa: Long, pessoa: Long): Resultado<Unit> =
+        acao(conversa, { chave, _ -> api.tirar(chave, conversa, pessoa) }) {}
+
+    /**
+     * Sai do grupo (tira a pessoa da vez): ele sai da lista na hora, com a conversa aberta e os pendentes dele, sem
+     * esperar o `conversaSaiu`.
+     */
+    suspend fun sair(conversa: Long): Resultado<Unit> =
+        acao(conversa, { chave, eu -> api.tirar(chave, conversa, eu) }) {
+            aplicarNaLista(DaLista.DoEvento(Evento.ConversaSaiu(conversa)))
+        }
 
     /**
      * O teste do emulador: o canal cai como numa queda (a faixa, e o aviso da volta), e a próxima tentativa só sai
@@ -249,9 +385,12 @@ class ChatSessao(
                 // A conta mudou de ramal no meio da tentativa: a próxima confere e troca de pessoa.
                 if (r.ramal != ramalDaVez) return conectar()
                 chave = r.chave
+                chaveDaPessoa = r.chave
                 mostrar { it.copy(eu = r.pessoa) }
                 etapa = Etapa.ABRINDO
                 conexao = canal.abrir(r.bilhete, Ouvinte(vez))
+                // A conversa aberta antes de a pessoa entrar carrega agora.
+                abertura?.carregar()
             }
         }
     }
@@ -301,8 +440,8 @@ class ChatSessao(
         override fun fechou(codigo: Int?) = naThread { if (vez == dela) canalFechou(codigo) }
     }
 
-    // O canal abriu: a faixa sai, a conta das tentativas volta ao começo e a lista é relida. Depois de uma queda, a
-    // releitura da volta avisa o que chegou durante ela.
+    // O canal abriu: a faixa sai, a conta das tentativas volta ao começo, e a lista e a conversa aberta buscam o que
+    // pode ter ficado de fora. Depois de uma queda, a releitura da volta avisa o que chegou durante ela.
     private fun canalAbriu() {
         etapa = Etapa.ABERTO
         tentativa = 0
@@ -312,6 +451,7 @@ class ChatSessao(
         queda = null
         mostrar()
         reler()
+        abertura?.conectou()
     }
 
     // O canal fechou sozinho. O 4001 é o celular fora do chat; o resto (outra conexão deste aparelho, o servidor que
@@ -335,10 +475,18 @@ class ChatSessao(
                 val m = e.mensagem
                 val entrou = aplicarNaLista(DaLista.DoEvento(e))
                 avisoDaVolta?.let { it[m.conversa] = maxOf(it[m.conversa] ?: 0L, m.id) }
+                abertura?.takeIf { it.id == m.conversa }?.chegou(m, pelosEventos = true)
+                chegaram(listOf(m))
+                mostrar()
                 // Só a que entrou agora: a que a releitura já trouxe não avisa de novo.
                 if (entrou) avisarDaMensagem(m)
             }
-            is Evento.Lida, is Evento.ConversaMudou, is Evento.ConversaSaiu -> aplicarNaLista(DaLista.DoEvento(e))
+            is Evento.Lida -> {
+                // Lida em outro aparelho meu: a leitura daqui não vai até lá de novo.
+                lidas[e.conversa] = maxOf(lidas[e.conversa] ?: 0L, e.ate)
+                aplicarNaLista(DaLista.DoEvento(e))
+            }
+            is Evento.ConversaMudou, is Evento.ConversaSaiu -> aplicarNaLista(DaLista.DoEvento(e))
         }
     }
 
@@ -421,14 +569,21 @@ class ChatSessao(
         }
     }
 
-    // A lista nova (de um evento ou de uma releitura). A conversa que tinha não lidas e ficou sem nenhuma (lida em
-    // outro aparelho), ou que saiu da lista, perde o aviso.
+    // A lista nova (de um evento, de uma releitura, de uma ação, ou a de agora quando a conversa aberta vai para a
+    // frente). A conversa lida na hora fica sem não lidas, como no `mudar` do PC. A que tinha não lidas e ficou sem
+    // nenhuma (lida aqui ou em outro aparelho), ou que saiu da lista, perde o aviso; a que saiu leva os pendentes dela
+    // (o que ainda chegar dos envios dela não vale). Com a lista da pessoa, a conversa aberta que não está nela fecha.
     private fun mudarALista(conversas: List<Conversa>, situacao: SituacaoDoChat? = null) {
-        val novas = conversas.associateBy { it.id }
+        val lista = conversas.map { if (it.naoLidas > 0 && lidaNaHora(it.id)) it.copy(naoLidas = 0) else it }
+        val novas = lista.associateBy { it.id }
         for (c in ui.value.conversas) {
             if (c.naoLidas > 0 && (novas[c.id]?.naoLidas ?: 0) == 0) avisos.lida(c.id)
+            if (c.id !in novas) soltarOsPendentes(c.id)
         }
-        mostrar { it.copy(conversas = conversas, situacao = situacao ?: it.situacao) }
+        val agora = situacao ?: ui.value.situacao
+        val aberta = abertura
+        if (agora == SituacaoDoChat.PRONTO && aberta != null && aberta.id !in novas) fecharAAbertura()
+        mostrar { it.copy(conversas = lista, situacao = agora) }
     }
 
     // A mensagem conta nas não lidas: nem as minhas, nem os avisos de grupo (como no servidor), nem a da conversa lida
@@ -436,8 +591,8 @@ class ChatSessao(
     private fun contaComoNaoLida(m: Mensagem): Boolean =
         m.tipo != TipoDaMensagem.AVISO && m.autor?.id != ui.value.eu && !lidaNaHora(m.conversa)
 
-    // A conversa aberta com o app na frente, em que o que chega já é visto. A sessão ainda não abre conversas: nenhuma.
-    private fun lidaNaHora(conversa: Long): Boolean = false
+    // A conversa aberta com o app na frente: o que chega nela já é visto.
+    private fun lidaNaHora(conversa: Long): Boolean = naFrente && abertura?.id == conversa
 
     // O aviso de uma mensagem que entrou na lista: nunca das minhas (também as do meu outro aparelho), dos avisos de
     // grupo e da conversa lida na hora, e nunca no "Não perturbe".
@@ -488,9 +643,10 @@ class ChatSessao(
     }
 
     // A conexão da vez acaba: o canal fecha (sem esperar o fechou), a tentativa e a releitura dela param, e o que ainda
-    // vier delas não vale mais.
+    // vier delas não vale mais. Sem os eventos, a conversa aberta pode perder uma mensagem até a volta.
     private fun acabarAConexao() {
         vez++
+        abertura?.caiu()
         conexao?.fechar()
         conexao = null
         chave = null
@@ -531,9 +687,16 @@ class ChatSessao(
         esquecer(SituacaoDoChat.SEM_LIGACAO, limpar = tinhaPessoa)
     }
 
-    // A memória da pessoa some: a lista, a faixa e o que os avisos guardam. Com [limpar], também as notificações e os
-    // arquivos dela.
+    // A memória da pessoa some: a lista, a conversa aberta, os pendentes, as leituras, a faixa e o que os avisos
+    // guardam, e nada do que ainda chegar dos pedidos dela vale. Com [limpar], também as notificações e os arquivos
+    // dela.
     private fun esquecer(situacao: SituacaoDoChat, limpar: Boolean) {
+        vezDaPessoa++
+        chaveDaPessoa = null
+        fecharAAbertura()
+        pendentes.clear()
+        tentativasDosEnvios.clear()
+        lidas.clear()
         semCanal = false
         primeiraLista = true
         queda = null
@@ -569,14 +732,21 @@ class ChatSessao(
 
     private fun segundos(ms: Long): Long = (ms + 500) / 1000
 
-    // A ui nova: a faixa vem da queda e da falha da lista, e o número é a soma das não lidas.
+    // A ui nova: a faixa vem da queda, da falha da lista e da falha de uma página da conversa aberta; o número é a soma
+    // das não lidas; e a conversa aberta é a de agora, com os pendentes dela depois das mensagens.
     private fun mostrar(muda: (ChatUi) -> ChatUi = { it }) {
         val nova = muda(mutableUi.value)
+        val a = abertura
         mutableUi.value = nova.copy(
-            conectado = !(semCanal || falhaDaLista),
+            conectado = !(semCanal || falhaDaLista || a?.falhou == true),
             naoLidas = nova.conversas.sumOf { it.naoLidas },
+            aberta = a?.let {
+                ConversaAberta(it.id, it.mensagens, it.temMaisAntigas, it.carregando, pendentesDe(it.id))
+            },
         )
     }
+
+    private fun pendentesDe(conversa: Long): List<Pendente> = pendentes.filter { it.conversa == conversa }
 
     private fun naThread(acao: () -> Unit) {
         relogio.schedule(0, acao)
@@ -593,6 +763,195 @@ class ChatSessao(
                 falha
             }
             naThread { if (vez == dela) depois(r) }
+        }
+    }
+
+    // A conversa aberta sai da tela: as esperas dela acabam, e o que ainda chegar dela não vale.
+    private fun fecharAAbertura() {
+        abertura?.soltar()
+        abertura = null
+    }
+
+    // A leitura da conversa aberta, com o app na frente: até a mais nova, cada id uma vez só. A que não chega ao
+    // servidor fica para a próxima vez (a mensagem nova, a volta do app para a frente).
+    private fun lerAAberta() {
+        val a = abertura ?: return
+        val ate = a.mensagens.lastOrNull()?.id ?: return
+        if (!naFrente || chaveDaPessoa == null) return
+        val conversa = a.id
+        val antes = lidas[conversa] ?: 0L
+        if (ate <= antes) return
+        lidas[conversa] = ate
+        comoAPessoa({ chave, _ -> api.lida(chave, conversa, ate) }) { r, chave ->
+            when {
+                ehChave(r) -> fora(chave)
+                r !is Resposta.Ok && lidas[conversa] == ate -> lidas[conversa] = antes
+            }
+        }
+    }
+
+    // O que a conversa aberta usa da sessão.
+    private inner class DaAbertura : ContextoDaAbertura {
+        override val eventosNoAr: Boolean
+            get() = etapa == Etapa.ABERTO
+
+        override val conexao: Int
+            get() = vez
+
+        // Sem a pessoa no chat, ou com a resposta de outra, vale como uma falha: a abertura de outra pessoa já foi
+        // solta, e a desta tenta de novo.
+        override fun pedirPagina(conversa: Long, antes: Long?, depois: Long?, resposta: (Resposta<Pagina>) -> Unit) {
+            comoAPessoa(
+                { chave, _ -> api.mensagens(chave, conversa, antes, depois) },
+                outra = { resposta(Resposta.SemRede) },
+            ) { r, _ -> resposta(r) }
+        }
+
+        override fun depoisDaEspera(tentativa: Int, esperarSegundos: Int?, acao: () -> Unit): Scheduled =
+            relogio.schedule(esperaDaTentativa(tentativa, esperarSegundos)) { if (online) acao() }
+
+        override fun mudou() = mostrar()
+
+        override fun chegaram(mensagens: List<Mensagem>) = this@ChatSessao.chegaram(mensagens)
+
+        override fun ler() = lerAAberta()
+
+        override fun naoEMais() = reler()
+
+        override fun fora() = this@ChatSessao.fora(chaveDaPessoa)
+    }
+
+    // A conversa está na lista, e não é a conversa a dois com quem saiu do chat.
+    private fun podeEscrever(conversa: Long): Boolean {
+        val c = ui.value.conversas.find { it.id == conversa } ?: return false
+        return !(c.tipo == TipoDaConversa.DUPLA && c.com?.saiu == true)
+    }
+
+    // Uma tentativa do envio do [p], como a pessoa da vez. A mensagem que volta vale mesmo de uma tentativa anterior (o
+    // mesmo idLocal é a mesma mensagem); a falha só vale da tentativa de agora, e deixa "Não enviada".
+    private fun mandar(p: Pendente) {
+        val tentativa = (tentativasDosEnvios[p.idLocal] ?: 0) + 1
+        tentativasDosEnvios[p.idLocal] = tentativa
+        val falhou = { if (tentativasDosEnvios[p.idLocal] == tentativa) naoEnviada(p.idLocal) }
+        comoAPessoa(
+            { chave, _ -> api.enviarTexto(chave, p.conversa, p.idLocal, p.texto.orEmpty()) },
+            outra = falhou,
+        ) { r, chave ->
+            when {
+                r is Resposta.Ok -> chegouOEnvio(r.valor)
+                ehChave(r) -> fora(chave)
+                else -> falhou()
+            }
+        }
+    }
+
+    // A mensagem de um envio meu, pela resposta: na lista (como a última da conversa), na conversa aberta e fora dos
+    // pendentes. A de uma conversa que saiu da lista não vale.
+    private fun chegouOEnvio(m: Mensagem) {
+        if (ui.value.conversas.none { it.id == m.conversa }) return
+        aplicarNaLista(DaLista.DoEvento(Evento.NovaMensagem(m)))
+        abertura?.takeIf { it.id == m.conversa }?.chegou(m, pelosEventos = false)
+        chegaram(listOf(m))
+        mostrar()
+    }
+
+    // As mensagens que chegaram (pela resposta, pelo evento ou numa página): os meus pendentes que viraram uma delas
+    // saem. Quem chama mostra a ui nova.
+    private fun chegaram(mensagens: List<Mensagem>) {
+        val eu = ui.value.eu ?: return
+        val minhas = mensagens.mapNotNullTo(HashSet()) { m -> m.idLocal.takeIf { m.autor?.id == eu } }
+        if (minhas.isEmpty()) return
+        pendentes.removeAll { it.idLocal in minhas }
+        tentativasDosEnvios.keys.removeAll(minhas)
+    }
+
+    private fun naoEnviada(idLocal: String) = trocarOPendente(idLocal) { it.copy(estado = EstadoDoEnvio.NAO_ENVIADA) }
+
+    private fun trocarOPendente(idLocal: String, muda: (Pendente) -> Pendente) {
+        val i = pendentes.indexOfFirst { it.idLocal == idLocal }
+        if (i < 0) return
+        pendentes[i] = muda(pendentes[i])
+        mostrar()
+    }
+
+    // A conversa saiu da lista: os pendentes dela saem, e o que ainda chegar dos envios dela não vale.
+    private fun soltarOsPendentes(conversa: Long) {
+        val sairam = pendentes.filter { it.conversa == conversa }.mapTo(HashSet()) { it.idLocal }
+        if (sairam.isEmpty()) return
+        pendentes.removeAll { it.idLocal in sairam }
+        tentativasDosEnvios.keys.removeAll(sairam)
+    }
+
+    // Uma ação de uma tela: o [pedido] na rede como a pessoa da vez, e o [deu] na thread do estado com o que veio. Sem
+    // a pessoa no chat, ou com a resposta de outra pessoa, Falha(null). O 401 "chave" é o celular fora do chat, e o 404
+    // de uma [conversa] relê a lista (ela não é mais da pessoa); o resto segue o [textoDaFalha].
+    private suspend fun <T, R> acao(
+        conversa: Long? = null,
+        pedido: (chave: String, eu: Long) -> Resposta<T>,
+        deu: (T) -> R,
+    ): Resultado<R> = suspendCancellableCoroutine { continuacao ->
+        naThread {
+            comoAPessoa(pedido, outra = { continuacao.resume(Resultado.Falha(null)) }) { r, chave ->
+                val resultado = when {
+                    r is Resposta.Ok -> Resultado.Ok(deu(r.valor))
+                    ehChave(r) -> {
+                        fora(chave)
+                        Resultado.Falha(null)
+                    }
+                    else -> {
+                        if (conversa != null && r is Resposta.Recusa && r.status == 404) reler()
+                        Resultado.Falha(textoDaFalha(r))
+                    }
+                }
+                continuacao.resume(resultado)
+            }
+        }
+    }
+
+    // A conversa que uma tela criou (ou a dupla que já existia) entra na lista, se ainda não está nela: a tela da
+    // conversa abre uma conversa da lista.
+    private fun naLista(c: Conversa): Conversa {
+        aplicarNaLista(DaLista.Criada(c))
+        return c
+    }
+
+    // Um pedido como a pessoa da vez (a chave e o id dela), na rede, com o 409 "pessoa" tratado ([comAPessoa]). A
+    // resposta volta à thread do estado e vai para o [depois] só se a pessoa ainda é a mesma; sem a pessoa no chat, ou
+    // com outra, vai para o [outra]. Um pedido que ainda não saiu quando a pessoa troca não sai mais: ele iria como a
+    // pessoa nova.
+    private fun <T> comoAPessoa(
+        pedido: (chave: String, eu: Long) -> Resposta<T>,
+        outra: () -> Unit = {},
+        depois: (r: Resposta<T>, chave: String) -> Unit,
+    ) {
+        val chave = chaveDaPessoa
+        val eu = ui.value.eu
+        if (chave == null || eu == null) return outra()
+        val dela = vezDaPessoa
+        rede.execute {
+            val r = if (vezDaPessoa != dela) {
+                null
+            } else {
+                try {
+                    comAPessoa(eu) { pedido(chave, eu) }
+                } catch (_: Exception) {
+                    Resposta.SemRede
+                }
+            }
+            naThread { if (r != null && vezDaPessoa == dela) depois(r, chave) else outra() }
+        }
+    }
+
+    // Na rede: o [pedido] e, com o 409 "pessoa" (o servidor esqueceu quem está neste aparelho), a entrada de novo e o
+    // pedido mais uma vez, se o aparelho continua com a pessoa [eu]. A chave recusada na entrada vale como o 401
+    // "chave".
+    private fun <T> comAPessoa(eu: Long, pedido: () -> Resposta<T>): Resposta<T> {
+        val r = pedido()
+        if (r !is Resposta.Recusa || r.status != 409 || r.erro != "pessoa") return r
+        return when (linker.entrarDeNovo()) {
+            Entrada.Entrou, Entrada.JaEstava -> if (store.load()?.pessoa == eu) pedido() else r
+            Entrada.Tirado -> Resposta.Recusa(401, "chave")
+            Entrada.SemLigacao, Entrada.SemRede -> r
         }
     }
 
