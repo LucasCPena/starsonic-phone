@@ -66,9 +66,9 @@ interface Anexos {
  *   sobe com o tipo que os bytes mostram. A miniatura é um JPEG de até 480 px no lado maior e até 200 KiB, já de pé
  *   (girada pela orientação do Exif) e com fundo branco no lugar da transparência; a foto que não decodifica vai sem
  *   ela.
- * - **Outro arquivo** sobe com o tipo declarado e nunca fica inteiro na memória: com o tamanho que o app diz, cada
- *   tentativa lê de novo do app; sem ele, uma cópia vai para um temporário, medida no caminho (acima de 25 MB, nada
- *   fica).
+ * - **Outro arquivo** sobe com o tipo declarado e nunca fica inteiro na memória: com o tamanho que o app diz
+ *   ([tamanhoDito]: mais que 0), cada tentativa lê de novo do app; sem ele, uma cópia vai para um temporário, medida no
+ *   caminho (acima de 25 MB, nada fica).
  *
  * Nada vai a log: nem o nome, nem a imagem.
  */
@@ -110,6 +110,7 @@ class AndroidAnexos(context: Context, private val pasta: PastaDoChat) : Anexos {
     override fun preparar(anexo: AnexoEscolhido, pessoa: Long): Preparado? {
         if (anexo.tamanho > MAX_ARQUIVO) return null
         val endereco = Uri.parse(anexo.uri)
+        val dito = tamanhoDito(anexo.tamanho)
         abrir(endereco).use { entrada ->
             val comeco = lerOComeco(entrada)
             val foto = tipoDaFoto(comeco)
@@ -117,8 +118,9 @@ class AndroidAnexos(context: Context, private val pasta: PastaDoChat) : Anexos {
             val inteiro = SequenceInputStream(ByteArrayInputStream(comeco), entrada)
             return when {
                 foto != null -> prepararAFoto(anexo.nome, foto, inteiro, pessoa)
-                // Com o tamanho que o app diz, cada tentativa lê de novo do app (e ele abriu agora).
-                anexo.tamanho >= 0 -> Preparado(anexo.nome, anexo.tipo, anexo.tamanho, { abrir(endereco) }, null) {}
+                // Com o tamanho que o app diz, cada tentativa lê de novo do app (e ele abriu agora); um fluxo maior ou
+                // menor que ele falha no upload, e nunca sobe cortado.
+                dito != null -> Preparado(anexo.nome, anexo.tipo, dito, { abrir(endereco) }, null) {}
                 else -> copiarOArquivo(anexo, inteiro, pessoa)
             }
         }

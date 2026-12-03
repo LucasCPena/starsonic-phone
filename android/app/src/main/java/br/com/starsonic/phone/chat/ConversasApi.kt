@@ -67,7 +67,8 @@ interface ConversasApi {
 
     /**
      * `POST /api/v1/arquivos`, em streaming com o `Content-Length` igual a [tamanho]: o arquivo nunca vai inteiro
-     * para a memória. O [abrir] é chamado a cada tentativa e o fluxo que ele devolve é fechado no fim.
+     * para a memória. O [abrir] é chamado a cada tentativa e o fluxo que ele devolve é fechado no fim. Um fluxo menor
+     * ou maior que o [tamanho] é uma falha ([Resposta.SemRede]), antes de o corpo ficar completo: nada sobe cortado.
      */
     fun subirArquivo(
         chave: String,
@@ -178,18 +179,26 @@ class OkConversasApi(
             override fun contentLength() = tamanho
 
             // O fluxo é aberto a cada escrita (um pedido repetido volta ao começo do arquivo) e lido em blocos de
-            // 8 KiB: o arquivo nunca está inteiro na memória. Um arquivo que acaba antes do [tamanho] é uma falha.
+            // 8 KiB: o arquivo nunca está inteiro na memória. Um arquivo que acaba antes do [tamanho] é uma falha. O
+            // que tem mais que ele também: o último pedaço só vai depois de conferir que o arquivo acaba nele, então o
+            // corpo nunca fica completo e o servidor nunca guarda um arquivo cortado.
             override fun writeTo(sink: BufferedSink) {
                 abrir().use { entrada ->
                     val bloco = ByteArray(BLOCO)
                     var falta = tamanho
+                    if (falta == 0L) conferirOFim(entrada)
                     while (falta > 0) {
                         val lidos = entrada.read(bloco, 0, minOf(bloco.size.toLong(), falta).toInt())
                         if (lidos < 0) throw EOFException("o arquivo acabou antes do tamanho")
-                        sink.write(bloco, 0, lidos)
                         falta -= lidos
+                        if (falta == 0L) conferirOFim(entrada)
+                        sink.write(bloco, 0, lidos)
                     }
                 }
+            }
+
+            private fun conferirOFim(entrada: InputStream) {
+                if (entrada.read() >= 0) throw IOException("o arquivo passa do tamanho")
             }
         }
         val pedido = pedido("POST", "/api/v1/arquivos", chave, corpo, nomeDoArquivo = nome)

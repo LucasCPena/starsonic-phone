@@ -62,6 +62,18 @@ class PastaDoChatTest {
     }
 
     @Test
+    fun tamanhoDito_zeroOuMenosValeComoOQueOAppNaoDiz() {
+        // Um app que erra (ou não sabe) diz 0 para um arquivo que não está vazio: ele é copiado e medido (null), e
+        // nunca sobe vazio.
+        assertEquals(1_258_291L, tamanhoDito(1_258_291))
+        assertEquals(1L, tamanhoDito(1))
+        assertEquals(MAX_ARQUIVO, tamanhoDito(MAX_ARQUIVO))
+        assertNull(tamanhoDito(0))
+        assertNull(tamanhoDito(-1))
+        assertNull(tamanhoDito(Long.MIN_VALUE))
+    }
+
+    @Test
     fun copiarEMedir_umFluxoQueFalhaNoMeio_naoDeixaODestino() {
         val destino = File(temp.root, "anexo.tmp")
         val caiNoMeio = Bytes(1_000_000, falhaEm = 300_000)

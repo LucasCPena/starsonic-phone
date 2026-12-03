@@ -408,6 +408,33 @@ class OkConversasApiTest {
     }
 
     @Test
+    fun `a file longer than the told length fails before the body is complete, and never goes cut`() {
+        val server = server { Reply(201, """{"arquivo":$ARQUIVO}""".toByteArray()) }
+        // Um bloco e meio, dois blocos certos (o último pedaço é um bloco inteiro) e um byte só, cada um com um byte a
+        // mais; e um fluxo que entrega um byte por vez.
+        for (tamanho in listOf(12_288, 16_384, 1)) {
+            val longo = api(server).subirArquivo(CHAVE, "a.bin", "application/octet-stream", tamanho.toLong()) {
+                ByteArrayInputStream(ByteArray(tamanho + 1) { it.toByte() })
+            }
+            assertEquals(Resposta.SemRede, longo)
+        }
+        val aosPoucos = api(server).subirArquivo(CHAVE, "a.bin", "application/octet-stream", 3_000) {
+            object : ByteArrayInputStream(ByteArray(3_001)) {
+                override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, minOf(len, 1))
+            }
+        }
+        assertEquals(Resposta.SemRede, aosPoucos)
+        // O servidor nunca recebeu um corpo inteiro (o do tamanho que o pedido disse).
+        assertTrue(server.requests.none { it.body.size.toString() == it.header("Content-Length") })
+        // Do tamanho certo, ele sobe inteiro.
+        val certo = ByteArray(16_384) { it.toByte() }
+        assertTrue(api(server).subirArquivo(CHAVE, "a.bin", "application/octet-stream", 16_384) {
+            ByteArrayInputStream(certo)
+        } is Resposta.Ok)
+        assertTrue(server.requests.any { it.body.contentEquals(certo) })
+    }
+
+    @Test
     fun `an upload whose file cannot be opened or ends short is no network`() {
         val server = server { Reply(201, """{"arquivo":$ARQUIVO}""".toByteArray()) }
         val semArquivo = api(server).subirArquivo(CHAVE, "a", "text/plain", 3) { throw IOException("sumiu") }

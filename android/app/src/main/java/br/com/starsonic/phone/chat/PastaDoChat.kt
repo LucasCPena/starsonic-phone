@@ -111,6 +111,13 @@ private fun cortado(nome: String): String {
     return comeco.toString() + extensao
 }
 
+/**
+ * O [tamanho] que o app diz de um anexo, se ele vale para o upload; null: o anexo é copiado e medido ([copiarEMedir]).
+ * Um tamanho de 0 ou menos vale como o que o app não diz: um app que erra (ou não sabe) diz 0 para um arquivo que não
+ * está vazio, e ele subiria vazio, sem erro nenhum; a cópia de um arquivo vazio de verdade não custa nada.
+ */
+fun tamanhoDito(tamanho: Long): Long? = tamanho.takeIf { it > 0 }
+
 /** Os blocos da cópia: o arquivo nunca fica inteiro na memória. */
 private const val BLOCO = 8 * 1024
 
