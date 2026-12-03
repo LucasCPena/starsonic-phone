@@ -41,17 +41,20 @@ import kotlinx.coroutines.suspendCancellableCoroutine
  * - **A conversa aberta** ([abrir], a [Abertura] do ConversaAberta.kt) é a da tela: as páginas dela, a volta do canal e
  *   a leitura. Com o app na frente ([naFrente]), ela é lida na hora: as não lidas dela ficam 0, o aviso dela sai, e a
  *   leitura vai até a mais nova, uma vez por id ([lidas]). Uma conversa que sai da lista fecha a aberta.
- * - **Os envios** ([enviarTexto]): cada texto é um [Pendente] da conversa, com um idLocal novo, que fica também com a
- *   conversa fechada e sai quando chega a mensagem com o mesmo idLocal (pela resposta, pelo evento ou numa página). A
- *   falha deixa "Não enviada", e o [tentarDeNovo] manda o mesmo idLocal. Uma conversa que sai da lista leva os
- *   pendentes dela.
- * - **Os anexos** ([enviarAnexos]) são pendentes como o texto. Eles sobem um de cada vez, na ordem em que foram
- *   mandados, também os de envios diferentes (um upload ocupa uma thread da rede só): o preparo ([Anexos.preparar]: a
- *   foto sem o GPS, a miniatura), o upload, a miniatura (a que falha não segura a mensagem) e a mensagem com o
- *   arquivo. Como no envios.ts do PC, um que falha deixa "Não enviada" também os do mesmo envio que esperavam depois
- *   dele, e o [tentarDeNovo] manda só o que falta: depois do upload, só a mensagem; depois do 400 do campo
- *   "arquivo", o upload de novo. O arquivo preparado sai quando a mensagem chega, quando a conversa sai da lista e na
- *   troca de pessoa.
+ * - **Os envios** ([enviar]): cada anexo e o texto de um Enviar são um [Pendente] da conversa, com um idLocal novo,
+ *   que fica também com a conversa fechada e sai quando chega a mensagem com o mesmo idLocal (pela resposta, pelo
+ *   evento ou numa página). Uma conversa que sai da lista leva os pendentes dela.
+ * - **O lote** (o R38 do envios.ts do PC): um Enviar manda os anexos na ordem e o texto por último, um de cada vez (o
+ *   servidor dá os ids na ordem em que as mensagens chegam a ele): o pedido de um só sai quando o do anterior acabou.
+ *   Uma falha que o [tentarDeNovo] resolve (sem rede, um 5xx, um 429, uma recusa) deixa "Não enviada" o da vez e os
+ *   que esperavam depois dele; o anexo que não prepara (não lê, ou passa de 25 MB) fica "Não enviada" sozinho, e o
+ *   lote segue. O [tentarDeNovo] põe o item de volta a esperar, com os que não foram depois dele, e manda o mesmo
+ *   idLocal (o servidor grava uma mensagem só). Enviares diferentes não esperam um pelo outro.
+ * - **Os anexos** sobem um de cada vez, também os de Enviares diferentes (um upload ocupa uma thread da rede só), na
+ *   ordem em que a vez deles chega: o preparo ([Anexos.preparar]: a foto sem o GPS, a miniatura), o upload, a
+ *   miniatura (a que falha não segura a mensagem) e a mensagem com o arquivo. O [tentarDeNovo] manda só o que falta:
+ *   depois do upload, só a mensagem; depois do 400 do campo "arquivo", o upload de novo. O arquivo preparado sai
+ *   quando a mensagem chega, quando a conversa sai da lista e na troca de pessoa.
  * - **Os downloads** ([arquivo], [miniatura]) vão para a pasta da pessoa da vez ([PastaDoChat]), pela rede só deles
  *   ([redeDosDownloads]): um arquivo grande numa rede lenta não segura a volta do canal, a lista nem os envios. O que
  *   já está na pasta não baixa de novo, e o mesmo arquivo pedido de novo espera o download que já vai. O 410 é
@@ -151,12 +154,14 @@ class ChatSessao(
     private val pendentes = mutableListOf<Pendente>()
     private val tentativasDosEnvios = mutableMapOf<String, Int>()
 
-    // Os anexos: os que esperam a vez, na ordem (um sobe de cada vez); o da vez; o que cada um já preparou (o arquivo
-    // sem o GPS e a miniatura, até a mensagem dele chegar ou ele sair); e os anexos de cada envio, na ordem.
+    // O lote (o Enviar) de cada envio, pelo idLocal, até a mensagem dele chegar ou ele sair.
+    private val lotes = mutableMapOf<String, Lote>()
+
+    // Os anexos: os que esperam a vez de subir, na ordem (um sobe de cada vez, também os de Enviares diferentes); o da
+    // vez; e o que cada um já preparou (o arquivo sem o GPS e a miniatura, até a mensagem dele chegar ou ele sair).
     private val filaDosAnexos = mutableListOf<String>()
     private var anexoDaVez: String? = null
     private val preparados = mutableMapOf<String, Preparado>()
-    private val lotes = mutableMapOf<String, List<String>>()
 
     // Os downloads em curso (cada arquivo, ou miniatura, de cada pessoa): quem pede o mesmo espera o que já vai.
     private val downloads = mutableMapOf<Download, MutableList<(Resultado<File>) -> Unit>>()
@@ -277,52 +282,51 @@ class ChatSessao(
     }
 
     /**
-     * Manda o [texto] na conversa aberta: um pendente "Enviando…", com um idLocal novo (um UUID). Não vai o texto
-     * vazio, só de espaços ou com mais de 4.000 pontos de código, nem na conversa a dois com quem saiu do chat.
+     * O Enviar da conversa aberta (a tela chama uma vez por Enviar): os [anexos], até os 10 primeiros, cada um numa
+     * mensagem, e o [texto] por último, se ele vai ([textoQueVai]: não vai o vazio, o só de espaços, nem o de mais de
+     * 4.000 pontos de código). Cada um é um pendente "Enviando…", com um idLocal novo (um UUID), e o lote os manda um
+     * de cada vez, na ordem. Nada vai na conversa a dois com quem saiu do chat.
      */
-    fun enviarTexto(texto: String) {
+    fun enviar(texto: String, anexos: List<AnexoEscolhido>) {
         naThread {
             val a = abertura ?: return@naThread
-            if (!textoQueVai(texto) || !podeEscrever(a.id)) return@naThread
-            val p = Pendente(UUID.randomUUID().toString(), a.id, texto, null, EstadoDoEnvio.ENVIANDO)
-            pendentes += p
+            if (!podeEscrever(a.id)) return@naThread
+            val novos = anexos.take(MAX_ANEXOS).mapTo(mutableListOf()) {
+                Pendente(UUID.randomUUID().toString(), a.id, null, it, EstadoDoEnvio.ENVIANDO)
+            }
+            if (textoQueVai(texto)) {
+                novos += Pendente(UUID.randomUUID().toString(), a.id, texto, null, EstadoDoEnvio.ENVIANDO)
+            }
+            if (novos.isEmpty()) return@naThread
+            val lote = Lote(novos.mapTo(mutableListOf()) { it.idLocal })
+            for (id in lote.itens) lotes[id] = lote
+            pendentes += novos
             mostrar()
-            mandar(p)
+            andarOLote(lote)
         }
     }
 
+    /** Um Enviar só com o [texto] (um lote só dele): ele não espera os anexos de outro Enviar. */
+    fun enviarTexto(texto: String) = enviar(texto, emptyList())
+
+    /** Um Enviar só com os [anexos], até os 10 primeiros, cada um numa mensagem, na ordem. */
+    fun enviarAnexos(anexos: List<AnexoEscolhido>) = enviar("", anexos)
+
     /**
-     * O "Tentar de novo" de uma mensagem "Não enviada": o mesmo idLocal (o servidor grava uma mensagem só). Um anexo
-     * volta à fila, com os do mesmo envio que também ficaram "Não enviada" depois dele, e manda só o que falta.
+     * O "Tentar de novo" de uma mensagem "Não enviada": ela volta a esperar a vez no lote dela, com as do lote depois
+     * dela que também não foram, e o lote anda, na ordem. Cada uma vai com o mesmo idLocal (o servidor grava uma
+     * mensagem só), e um anexo manda só o que falta.
      */
     fun tentarDeNovo(idLocal: String) {
         naThread {
-            val p = pendentes.find { it.idLocal == idLocal && it.estado == EstadoDoEnvio.NAO_ENVIADA }
-                ?: return@naThread
-            if (p.anexo != null) return@naThread anexoDeNovo(idLocal)
-            trocarOPendente(idLocal) { it.copy(estado = EstadoDoEnvio.ENVIANDO) }
-            mandar(p)
-        }
-    }
-
-    /**
-     * Manda os [anexos] na conversa aberta, cada um numa mensagem: um pendente "Enviando…" para cada um, com um idLocal
-     * novo, até os 10 primeiros. Eles sobem um de cada vez, na ordem, depois dos que já esperavam. Não vão na conversa
-     * a dois com quem saiu do chat.
-     */
-    fun enviarAnexos(anexos: List<AnexoEscolhido>) {
-        naThread {
-            val a = abertura ?: return@naThread
-            if (anexos.isEmpty() || !podeEscrever(a.id)) return@naThread
-            val novos = anexos.take(MAX_ANEXOS).map {
-                Pendente(UUID.randomUUID().toString(), a.id, null, it, EstadoDoEnvio.ENVIANDO)
+            val lote = lotes[idLocal] ?: return@naThread
+            if (!naoFoi(idLocal)) return@naThread
+            for (id in lote.itens.drop(lote.itens.indexOf(idLocal))) {
+                if (id == lote.daVez || id in lote.esperando || !naoFoi(id)) continue
+                lote.esperando += id
+                trocarOPendente(id) { it.copy(estado = EstadoDoEnvio.ENVIANDO) }
             }
-            val lote = novos.map { it.idLocal }
-            for (id in lote) lotes[id] = lote
-            pendentes += novos
-            filaDosAnexos += lote
-            mostrar()
-            andarAFila()
+            andarOLote(lote)
         }
     }
 
@@ -894,36 +898,36 @@ class ChatSessao(
         return !(c.tipo == TipoDaConversa.DUPLA && c.com?.saiu == true)
     }
 
+    // Sem um item do lote indo, sai o primeiro que espera, na ordem do Enviar: o texto vai na hora, e o anexo entra na
+    // fila dos anexos (ele sobe quando os de outros Enviares que já esperavam acabarem).
+    private fun andarOLote(lote: Lote) {
+        if (lote.daVez != null) return
+        val p = lote.itens.firstNotNullOfOrNull { id ->
+            if (lote.esperando.remove(id)) pendentes.find { it.idLocal == id } else null
+        } ?: return
+        lote.daVez = p.idLocal
+        if (p.anexo == null) return mandar(p)
+        filaDosAnexos += p.idLocal
+        andarAFila()
+    }
+
     // Uma tentativa do envio do [p], como a pessoa da vez: o texto, ou o anexo ([mandarOAnexo]). A mensagem que volta
     // vale mesmo de uma tentativa anterior (o mesmo idLocal é a mesma mensagem); a falha só vale da tentativa de agora,
-    // e deixa "Não enviada".
+    // e deixa "Não enviada" ([falhouOEnvio]).
     private fun mandar(p: Pendente) {
         val tentativa = (tentativasDosEnvios[p.idLocal] ?: 0) + 1
         tentativasDosEnvios[p.idLocal] = tentativa
         if (p.anexo != null) return mandarOAnexo(p, tentativa)
-        val falhou = { if (tentativasDosEnvios[p.idLocal] == tentativa) naoEnviada(p.idLocal) }
         comoAPessoa(
             { chave, _ -> api.enviarTexto(chave, p.conversa, p.idLocal, p.texto.orEmpty()) },
-            outra = falhou,
+            outra = { falhouOEnvio(p.idLocal, tentativa) },
         ) { r, chave ->
             when {
-                r is Resposta.Ok -> chegouOEnvio(r.valor)
+                r is Resposta.Ok -> enviou(p.idLocal, r.valor)
                 ehChave(r) -> fora(chave)
-                else -> falhou()
+                else -> falhouOEnvio(p.idLocal, tentativa)
             }
         }
-    }
-
-    // O "Tentar de novo" de um anexo: ele volta ao fim da fila, com os do mesmo envio que também ficaram "Não enviada"
-    // depois dele (a ordem do envio fica).
-    private fun anexoDeNovo(idLocal: String) {
-        val lote = lotes[idLocal] ?: listOf(idLocal)
-        for (id in lote.drop(lote.indexOf(idLocal))) {
-            if (pendentes.none { it.idLocal == id && it.estado == EstadoDoEnvio.NAO_ENVIADA }) continue
-            trocarOPendente(id) { it.copy(estado = EstadoDoEnvio.ENVIANDO) }
-            filaDosAnexos += id
-        }
-        andarAFila()
     }
 
     // Sem um anexo indo, sobe o primeiro da fila.
@@ -949,11 +953,11 @@ class ChatSessao(
     }
 
     // O preparo do anexo, na rede: o arquivo sem o GPS e a miniatura, na pasta da pessoa (null: ele não lê, ou passa de
-    // 25 MB, e fica "Não enviada"). O que volta para outra pessoa, ou para uma tentativa que não é mais a de agora, é
-    // descartado: o temporário sai.
+    // 25 MB, e fica "Não enviada" sozinho, porque o "Tentar de novo" não resolve: o lote segue). O que volta para outra
+    // pessoa, ou para uma tentativa que não é mais a de agora, é descartado: o temporário sai.
     private fun preparar(p: Pendente, tentativa: Int) {
         val anexo = p.anexo ?: return
-        val eu = ui.value.eu ?: return falhouOAnexo(p.idLocal, tentativa)
+        val eu = ui.value.eu ?: return falhouOEnvio(p.idLocal, tentativa)
         val dela = vezDaPessoa
         rede.execute {
             val preparado = try {
@@ -966,7 +970,7 @@ class ChatSessao(
             naThread {
                 when {
                     vezDaPessoa != dela || tentativasDosEnvios[p.idLocal] != tentativa -> preparado?.descartar()
-                    preparado == null -> falhouOAnexo(p.idLocal, tentativa)
+                    preparado == null -> falhouOEnvio(p.idLocal, tentativa, paraOLote = false)
                     else -> {
                         preparados[p.idLocal] = preparado
                         subir(p, preparado, tentativa)
@@ -981,7 +985,7 @@ class ChatSessao(
     private fun subir(p: Pendente, preparado: Preparado, tentativa: Int) {
         comoAPessoa(
             { chave, _ -> api.subirArquivo(chave, preparado.nome, preparado.tipo, preparado.tamanho, preparado.abrir) },
-            outra = { falhouOAnexo(p.idLocal, tentativa) },
+            outra = { falhouOEnvio(p.idLocal, tentativa) },
         ) { r, chave ->
             when {
                 ehChave(r) -> fora(chave)
@@ -996,7 +1000,7 @@ class ChatSessao(
                         mandarAMensagem(p, arquivo.id, tentativa)
                     }
                 }
-                else -> falhouOAnexo(p.idLocal, tentativa)
+                else -> falhouOEnvio(p.idLocal, tentativa)
             }
         }
     }
@@ -1005,7 +1009,7 @@ class ChatSessao(
     private fun mandarAMiniatura(p: Pendente, arquivo: String, jpeg: ByteArray, tentativa: Int) {
         comoAPessoa(
             { chave, _ -> api.subirMiniatura(chave, arquivo, jpeg) },
-            outra = { falhouOAnexo(p.idLocal, tentativa) },
+            outra = { falhouOEnvio(p.idLocal, tentativa) },
         ) { r, chave ->
             when {
                 ehChave(r) -> fora(chave)
@@ -1016,17 +1020,15 @@ class ChatSessao(
 
     // A mensagem com o [arquivo], com o idLocal do pendente; a que volta vale mesmo de uma tentativa anterior, como a
     // do texto. O 400 "invalido" do campo "arquivo" (o upload expirou, ou saiu do servidor 24 horas depois sem
-    // mensagem) tira o id do pendente: a próxima tentativa sobe o arquivo de novo (o envios.ts do PC).
+    // mensagem) tira o id do pendente: a próxima tentativa sobe o arquivo de novo (o envios.ts do PC). Ele para o lote
+    // como as outras falhas que o "Tentar de novo" resolve.
     private fun mandarAMensagem(p: Pendente, arquivo: String, tentativa: Int) {
         comoAPessoa(
             { chave, _ -> api.enviarArquivo(chave, p.conversa, p.idLocal, arquivo) },
-            outra = { falhouOAnexo(p.idLocal, tentativa) },
+            outra = { falhouOEnvio(p.idLocal, tentativa) },
         ) { r, chave ->
             when {
-                r is Resposta.Ok -> {
-                    chegouOEnvio(r.valor)
-                    acabouOAnexo(p.idLocal)
-                }
+                r is Resposta.Ok -> enviou(p.idLocal, r.valor)
                 ehChave(r) -> fora(chave)
                 else -> {
                     val semOArquivo = r is Resposta.Recusa && r.status == 400 && r.erro == "invalido" &&
@@ -1034,23 +1036,43 @@ class ChatSessao(
                     if (semOArquivo && tentativasDosEnvios[p.idLocal] == tentativa) {
                         trocarOPendente(p.idLocal) { it.copy(arquivo = null) }
                     }
-                    falhouOAnexo(p.idLocal, tentativa)
+                    falhouOEnvio(p.idLocal, tentativa)
                 }
             }
         }
     }
 
-    // A tentativa de agora do anexo não foi: ele fica "Não enviada", e os do mesmo envio que esperavam a vez depois
-    // dele também (eles não passam na frente dele). A fila anda.
-    private fun falhouOAnexo(idLocal: String, tentativa: Int) {
-        if (tentativasDosEnvios[idLocal] != tentativa) return
-        naoEnviada(idLocal)
-        val lote = lotes[idLocal].orEmpty()
-        for (id in lote.drop(lote.indexOf(idLocal) + 1)) if (filaDosAnexos.remove(id)) naoEnviada(id)
-        acabouOAnexo(idLocal)
+    // A mensagem do envio [idLocal] voltou na resposta: ela entra ([chegouOEnvio]), e a vez dele passa, também se ela
+    // não o tirou dos pendentes (a fila dos anexos e o lote não ficam presos).
+    private fun enviou(idLocal: String, m: Mensagem) {
+        chegouOEnvio(m)
+        passouAVez(idLocal)
     }
 
-    // O anexo [idLocal] deixou a vez (a mensagem dele chegou, ele falhou ou saiu): sobe o próximo da fila.
+    // A tentativa de agora do envio [idLocal] não foi: ele fica "Não enviada", e a vez dele passa. Com [paraOLote] (uma
+    // falha que o "Tentar de novo" resolve), os do lote que esperavam depois dele também ficam "Não enviada" (eles não
+    // passam na frente dele); sem ela (o anexo que não prepara), o lote segue com o próximo.
+    private fun falhouOEnvio(idLocal: String, tentativa: Int, paraOLote: Boolean = true) {
+        if (tentativasDosEnvios[idLocal] != tentativa) return
+        naoEnviada(idLocal)
+        val lote = lotes[idLocal]
+        if (paraOLote && lote != null && lote.daVez == idLocal) {
+            for (id in lote.itens.drop(lote.itens.indexOf(idLocal) + 1)) if (lote.esperando.remove(id)) naoEnviada(id)
+        }
+        passouAVez(idLocal)
+    }
+
+    // O pedido do envio [idLocal] acabou (a mensagem voltou, ou ele falhou): a vez dele na fila dos anexos e no lote
+    // passa ao próximo que espera.
+    private fun passouAVez(idLocal: String) {
+        acabouOAnexo(idLocal)
+        val lote = lotes[idLocal] ?: return
+        if (lote.daVez != idLocal) return
+        lote.daVez = null
+        andarOLote(lote)
+    }
+
+    // O anexo [idLocal] deixou a vez de subir (a mensagem dele chegou, ele falhou ou saiu): sobe o próximo da fila.
     private fun acabouOAnexo(idLocal: String) {
         if (anexoDaVez != idLocal) return
         anexoDaVez = null
@@ -1078,16 +1100,29 @@ class ChatSessao(
     }
 
     // Os envios [ids] acabaram (a mensagem chegou, ou a conversa saiu da lista): o que ainda chegar das tentativas
-    // deles não vale, os arquivos preparados deles saem, e a fila anda se um deles era o anexo da vez.
+    // deles não vale, e os arquivos preparados deles saem. Eles saem dos lotes antes de a vez passar (o próximo de um
+    // lote nunca é um que está saindo): a fila dos anexos anda se um deles era o da vez, e o lote, se era a vez dele.
     private fun soltarOsEnvios(ids: Set<String>) {
         tentativasDosEnvios.keys.removeAll(ids)
         for (id in ids) preparados.remove(id)?.descartar()
         filaDosAnexos.removeAll(ids)
-        lotes.keys.removeAll(ids)
+        val andam = mutableListOf<Lote>()
+        for (id in ids) {
+            val lote = lotes.remove(id) ?: continue
+            lote.itens.remove(id)
+            lote.esperando.remove(id)
+            if (lote.daVez != id) continue
+            lote.daVez = null
+            andam += lote
+        }
         anexoDaVez?.let { if (it in ids) acabouOAnexo(it) }
+        for (lote in andam) andarOLote(lote)
     }
 
     private fun naoEnviada(idLocal: String) = trocarOPendente(idLocal) { it.copy(estado = EstadoDoEnvio.NAO_ENVIADA) }
+
+    private fun naoFoi(idLocal: String): Boolean =
+        pendentes.any { it.idLocal == idLocal && it.estado == EstadoDoEnvio.NAO_ENVIADA }
 
     private fun trocarOPendente(idLocal: String, muda: (Pendente) -> Pendente) {
         val i = pendentes.indexOfFirst { it.idLocal == idLocal }
@@ -1258,6 +1293,13 @@ class ChatSessao(
         TENTANDO,     // a entrada e o bilhete, na rede
         ABRINDO,      // o canal pedido, sem o abriu
         ABERTO,       // o canal aberto
+    }
+
+    // Um Enviar (o R38 do PC): os idLocal dos itens que ainda não chegaram, na ordem (os anexos, e o texto por último);
+    // os que esperam a vez; e o da vez (o pedido dele está indo, ou ele espera a fila dos anexos; null: nenhum).
+    private class Lote(val itens: MutableList<String>) {
+        val esperando: MutableSet<String> = itens.toMutableSet()
+        var daVez: String? = null
     }
 
     // Um download em curso: o arquivo, ou a miniatura dele, de uma pessoa (a [vezDaPessoa] em que ele começou).

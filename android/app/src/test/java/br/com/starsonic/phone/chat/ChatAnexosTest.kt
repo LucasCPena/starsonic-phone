@@ -36,6 +36,83 @@ class ChatAnexosTest : SessaoDeTeste() {
     // Os nomes dos anexos dos uploads, na ordem.
     private fun nomesDosUploads() = pedidosDe("subirArquivo").map { it.split(':')[1] }
 
+    // Os pedidos das mensagens (a do texto, "enviar:7", e a de um arquivo), na ordem em que chegaram ao servidor.
+    private fun mensagensPedidas() = api.pedidos.filter { it.substringBefore(':') in setOf("enviar", "enviarArquivo") }
+
+    // As mensagens novas da conversa aberta (depois da 105), pelo nome do arquivo ou pelo texto.
+    private fun mensagensNovas() = aberta.mensagens.filter { it.id > 105 }.map { it.arquivo?.nome ?: it.texto }
+
+    private fun fotos(n: Int) = (1..n).map { FOTO.copy(uri = "content://fotos/$it", nome = "IMG_$it.jpg") }
+
+    @Test
+    fun umEnviar_osAnexosVaoNaOrdem_eOTextoPorUltimo() {
+        comAConversaAberta()
+        val (a, b) = fotos(2)
+        rede.segurando = true
+        fazer { enviar(TEXTO, listOf(a, b)) }
+        // Os pendentes vêm na ordem do Enviar: os anexos, e o texto por último.
+        assertEquals(listOf(a, b, null), aberta.pendentes.map { it.anexo })
+        assertEquals(TEXTO, aberta.pendentes.last().texto)
+        rede.soltar()
+        clock.advance()
+        assertEquals(listOf(mensagem(1), mensagem(2), "enviar:7"), mensagensPedidas())
+        assertTrue(aberta.pendentes.isEmpty())
+        assertEquals(listOf("IMG_1.jpg", "IMG_2.jpg", TEXTO), mensagensNovas())
+    }
+
+    @Test
+    fun aFalhaDoPrimeiroAnexo_deixaOSegundoEOTextoNaoEnviada_eOTentarDeNovoMandaOsTresNaOrdem() {
+        comAConversaAberta()
+        val (a, b) = fotos(2)
+        api.falhasDoUpload[a.nome] = SemRede
+        fazer { enviar(TEXTO, listOf(a, b)) }
+        assertEquals(listOf(NAO_ENVIADA, NAO_ENVIADA, NAO_ENVIADA), aberta.pendentes.map { it.estado })
+        assertEquals(listOf(upload(a)), pedidosDe("subirArquivo"))
+        assertTrue(mensagensPedidas().isEmpty())
+        fazer { tentarDeNovo(aberta.pendentes.first().idLocal) }
+        assertEquals(listOf(upload(a), upload(a), upload(b)), pedidosDe("subirArquivo"))
+        assertEquals(listOf(mensagem(1), mensagem(2), "enviar:7"), mensagensPedidas())
+        assertTrue(aberta.pendentes.isEmpty())
+        assertEquals(listOf("IMG_1.jpg", "IMG_2.jpg", TEXTO), mensagensNovas())
+    }
+
+    @Test
+    fun umAnexoQueNaoPrepara_noMeio_soEleFicaNaoEnviada_eOProximoEOTextoVao() {
+        comAConversaAberta()
+        // O do meio não lê (ou passa de 25 MB): o "Tentar de novo" não resolve, e o lote não para por ele.
+        val (a, x, b) = fotos(3)
+        anexos.naoLe += x.uri
+        fazer { enviar(TEXTO, listOf(a, x, b)) }
+        assertEquals(listOf(mensagem(1), mensagem(2), "enviar:7"), mensagensPedidas())
+        assertEquals(listOf(x), aberta.pendentes.map { it.anexo })
+        assertEquals(NAO_ENVIADA, aberta.pendentes.single().estado)
+        assertEquals(listOf("IMG_1.jpg", "IMG_3.jpg", TEXTO), mensagensNovas())
+    }
+
+    @Test
+    fun umEnviarSoDeTexto_duranteOsUploadsDeOutroEnviar_saiNaHora() {
+        comAConversaAberta()
+        // No meio do upload da foto, a pessoa manda um texto sozinho: ele não espera a foto nem o texto dela.
+        api.durante["subirArquivo"] = {
+            sessao.enviar(RECEBI, emptyList())
+            clock.advance()
+        }
+        fazer { enviar(TEXTO, listOf(FOTO)) }
+        assertEquals(listOf("enviar:7", mensagem(1), "enviar:7"), mensagensPedidas())
+        assertEquals(listOf(RECEBI, "IMG_2031.jpg", TEXTO), mensagensNovas())
+        assertTrue(aberta.pendentes.isEmpty())
+    }
+
+    @Test
+    fun oEnviarSemTextoQueVai_soMandaOsAnexos_eSemNadaNaoFazNada() {
+        comAConversaAberta()
+        fazer { enviar("   ", listOf(FOTO)) }
+        assertEquals(listOf(mensagem(1)), mensagensPedidas())
+        fazer { enviar("", emptyList()) }
+        assertEquals(1, mensagensPedidas().size)
+        assertTrue(aberta.pendentes.isEmpty())
+    }
+
     @Test
     fun aFoto_sobeOArquivo_depoisAMiniatura_eAMensagem_eOPendenteSai() {
         comAConversaAberta()
@@ -231,6 +308,8 @@ class ChatAnexosTest : SessaoDeTeste() {
     }
 
     private companion object {
+        const val TEXTO = "Seguem as fotos da entrega."
+        const val RECEBI = "Recebi, obrigado."
         val FOTO = AnexoEscolhido("content://fotos/2031", "IMG_2031.jpg", "image/jpeg", 2_048_000)
         val PROPOSTA = AnexoEscolhido("content://arquivos/proposta", "Proposta ACME.pdf", "application/pdf", 1_258_291)
     }
