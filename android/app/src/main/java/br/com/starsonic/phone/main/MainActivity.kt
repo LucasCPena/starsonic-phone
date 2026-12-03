@@ -836,6 +836,16 @@ class MainActivity : ComponentActivity() {
         const val ACTION_CONVERSA = "br.com.starsonic.phone.action.CONVERSA"
         const val EXTRA_CONVERSA = "conversa"
 
+        /**
+         * As flags da intent das notificações que abrem esta tela ([ACTION_RECENTS] e [ACTION_CONVERSA]): a tarefa do
+         * app, sem o que estiver por cima desta tela, e a tela que já está aberta recebe o toque no [onNewIntent]
+         * ([chatAfterTap]). O launchMode dela é o padrão: sem o SINGLE_TOP, o Android a fecharia e criaria outra. As
+         * duas ficariam juntas por um momento: a nova leria a conversa que a de antes ainda deixava aberta, e a de
+         * antes, ao sair, fecharia a conversa da nova.
+         */
+        const val NOTIFICATION_FLAGS =
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+
         private const val STATE_TAB = "aba"
         private const val STATE_SCREEN = "tela"
         private const val STATE_EDIT_MESSAGE = "aviso-editar"

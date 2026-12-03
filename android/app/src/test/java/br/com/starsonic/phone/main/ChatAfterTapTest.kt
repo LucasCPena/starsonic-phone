@@ -1,11 +1,15 @@
 package br.com.starsonic.phone.main
 
+import android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+import android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+import android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
 import br.com.starsonic.phone.chat.telas.ChatTela
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 // O toque numa notificação com a tela do chat por cima da principal: a tela que fica e se a sessão fecha antes a
-// conversa que a tela de antes deixava aberta (a revisão da Task 8, Important 1 e Minor 2).
+// conversa que a tela de antes deixava aberta (a revisão da Task 8, Important 1 e Minor 2), e as flags que levam o
+// toque ao onNewIntent da tela principal aberta.
 class ChatAfterTapTest {
     private val conversation12 = ChatTela.Conversa(12)
     private val photo12 = ChatTela.Foto(12, 345)
@@ -52,6 +56,15 @@ class ChatAfterTapTest {
         assertEquals(ChatAfterTap(null, true), chatAfterTap(photo12, RECENTS, 0))
         // Sem conversa aberta (também sem tela do chat), só a tela sai.
         for (current in noneOpen) assertEquals("$current", ChatAfterTap(null, false), chatAfterTap(current, RECENTS, 0))
+    }
+
+    @Test
+    fun `the notification taps reach the open main screen`() {
+        // O launchMode da MainActivity é o padrão: sem o SINGLE_TOP, o CLEAR_TOP fecharia a tela aberta e criaria
+        // outra, e o onNewIntent (o chatAfterTap) não rodaria.
+        for (flag in listOf(FLAG_ACTIVITY_NEW_TASK, FLAG_ACTIVITY_CLEAR_TOP, FLAG_ACTIVITY_SINGLE_TOP)) {
+            assertEquals(Integer.toHexString(flag), flag, MainActivity.NOTIFICATION_FLAGS and flag)
+        }
     }
 
     @Test

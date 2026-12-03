@@ -264,7 +264,7 @@ class IncomingCallNotifier(
             REQUEST_RECENTS,
             Intent(context, MainActivity::class.java)
                 .setAction(MainActivity.ACTION_RECENTS)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                .addFlags(MainActivity.NOTIFICATION_FLAGS),   // a tela aberta recebe o toque, sem ser recriada
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = NotificationCompat.Builder(context, if (silent) CHANNEL_MISSED_SILENT else CHANNEL_MISSED)

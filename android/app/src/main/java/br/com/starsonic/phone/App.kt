@@ -315,7 +315,7 @@ class App : Application() {
             val intent = Intent(this, MainActivity::class.java)
                 .setAction(MainActivity.ACTION_CONVERSA)
                 .putExtra(MainActivity.EXTRA_CONVERSA, conversa)
-                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .setFlags(MainActivity.NOTIFICATION_FLAGS)   // a tela aberta recebe o toque, sem ser recriada
             PendingIntent.getActivity(
                 this, conversa.toInt(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
