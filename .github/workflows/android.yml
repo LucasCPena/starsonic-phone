@@ -331,10 +331,20 @@ jobs:
       # argumento do am instrument, e o add-mask o tira do log. O registro do chat tem só o método, a rota e o status de
       # cada pedido. Ele fica rodando nos passos seguintes. O workflow não roda a cada mudança do chat-servidor/ (é
       # caro; o chat.yml confere o servidor): uma mudança dele chega aqui na rodada seguinte do Android.
+      - name: Versão do Go do chat-servidor
+        id: go
+        if: ${{ !cancelled() && steps.gradle.outputs.apks == 'true' }}
+        # A linha "toolchain" do go.mod, e não a "go", como no chat.yml: com a segunda, o setup-go instala a versão
+        # dela, e o go build baixa o toolchain de novo em cada rodada.
+        run: |
+          versao=$(awk '$1 == "toolchain" { sub(/^go/, "", $2); print $2 }' "$GITHUB_WORKSPACE/chat-servidor/go.mod")
+          [ -n "$versao" ] || { echo "Sem a linha toolchain no chat-servidor/go.mod"; exit 1; }
+          echo "versao=$versao" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-go@v5
         if: ${{ !cancelled() && steps.gradle.outputs.apks == 'true' }}
         with:
-          go-version-file: chat-servidor/go.mod
+          go-version: ${{ steps.go.outputs.versao }}
           cache-dependency-path: chat-servidor/go.sum
 
       - name: Compilar o chat de teste
