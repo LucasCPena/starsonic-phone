@@ -1,6 +1,6 @@
 # Teste manual do Starsonic Phone (Android)
 
-Faça este roteiro antes de cada versão estável (spec §11.3), com a versão candidata (`android-vX.Y.Z-rc.N`). Use pelo menos dois celulares de marcas diferentes (ex.: Samsung e Motorola; um Xiaomi, se houver), com o Android 9 ou mais novo (de preferência um deles com o Android 14 ou mais novo), e dois ramais de teste: um num servidor por UDP e outro num servidor por TCP. Para as seções 11 a 17 (a 0.2, a 0.2.0-rc.2 e a 0.2.0-rc.3), mais dois ramais de teste na mesma central do ramal do celular (veja a seção 11). Para a seção 18 (a localização, 0.2.1-rc.1), um chat de teste e um PC com o mapa (veja o começo da seção). Ramais e senhas de teste ficam fora do repositório. Para as ligações, tenha à mão outro telefone (o outro ramal, o Starsonic Phone no PC ou um celular comum).
+Faça este roteiro antes de cada versão estável (spec §11.3), com a versão candidata (`android-vX.Y.Z-rc.N`). Use pelo menos dois celulares de marcas diferentes (ex.: Samsung e Motorola; um Xiaomi, se houver), com o Android 9 ou mais novo (de preferência um deles com o Android 14 ou mais novo), e dois ramais de teste: um num servidor por UDP e outro num servidor por TCP. Para as seções 11 a 17 (a 0.2, a 0.2.0-rc.2 e a 0.2.0-rc.3), mais dois ramais de teste na mesma central do ramal do celular (veja a seção 11). Para a seção 18 (a localização, 0.2.1-rc.1), um chat de teste e um PC com o mapa (veja o começo da seção). Para a seção 19 (o chat, 0.2.2-rc.1), dois celulares com esta versão e um PC com o app do Windows, ligados ao mesmo chat de teste (veja o começo da seção). Ramais e senhas de teste ficam fora do repositório. Para as ligações, tenha à mão outro telefone (o outro ramal, o Starsonic Phone no PC ou um celular comum).
 
 Marque cada linha nas colunas A1 e A2 (um celular em cada); na seção 3, faça cada linha no Wi-Fi e no 4G (desligue o Wi-Fi para o 4G). Se algo não sair como o esperado, anote a versão, o celular, o passo e o que apareceu (de preferência com um print da tela) e mande o diagnóstico (Menu → Sobre → Enviar diagnóstico).
 
@@ -503,6 +503,101 @@ Na página da empresa, mude o expediente de hoje e clique em "Guardar o expedien
 |---|-------|--------------------|----|----|
 | 18.36 | Duas ligações com o ramal `2003`, cada uma com o app em segundo plano (com a ligação em andamento, aperte o botão de início do Android) e com alguém falando dos dois lados o tempo todo. **A primeira, o começo e o fim:** ponha o início do expediente de hoje daqui a uns 3 minutos e o fim daqui a uns 8, guarde, abra o app, faça a ligação (ou receba uma e atenda) e fique nela até depois do fim. **A segunda, a pausa:** volte o expediente ao normal e abra o app (ele pergunta o expediente de novo ao abrir); com o celular localizando (a notificação diz "Localização ligada no expediente"), faça outra ligação e, no PC, pause "Bruno Lima"; fique nela uns 3 minutos. Retome "Bruno Lima" ao fim. | Nas duas, a ligação não cai e o áudio segue nos dois sentidos, também nos momentos em que o celular começa a localizar (no início do expediente) e para (no fim dele e na pausa). A notificação da ligação continua, e a fixa ganha ou perde o texto "Localização ligada no expediente" em até 2 minutos de cada mudança. Se o áudio de um lado sumir ou a ligação cair, anote a hora, o celular e o Android, e mande o diagnóstico. | ☐ | ☐ |
 
+## 19. O chat (0.2.2-rc.1)
+
+O chat da empresa no celular: a aba Chat, as conversas a dois e os grupos, as fotos e os arquivos, e o aviso de mensagem nova com o app fechado. Faça esta seção com **dois celulares** com esta versão e **um PC**. O A1 é o celular do Bruno Lima, e a Ana Souza tem o chat em dois aparelhos: o A2 e o PC. Assim o Bruno só tem celular, e a Ana confere a leitura entre os aparelhos dela. Marque, em cada linha, a coluna do celular que ela confere.
+
+O que você precisa, tudo fora do repositório:
+- **O chat de teste** (a versão `0.4.0` ou mais nova), com a empresa de teste **ACME Comércio Ltda**, o código de entrada dela (aqui, `STAR-TEST-0001`) e três ramais de teste do mesmo servidor SIP de teste (aqui, `sip.exemplo.com.br`): o `2001`, o `2003` e o `2009`. A localização da empresa pode ficar desligada.
+- **O A1** entrado com o ramal `2001` e o nome `Bruno Lima`, **sem** a ligação ao chat (um celular que nunca foi ligado, ou um que o técnico tirou do chat, como no 18.26).
+- **O A2** entrado com o ramal `2003` e o nome `Ana Souza`, já ligado ao chat da empresa (Configurações → Chat da empresa).
+- **O PC** com o app do Windows (0.6 ou mais novo), com o ramal `2003`, ligado ao chat da mesma empresa: o chat dele é o da Ana Souza.
+- **Os arquivos:** no A1, umas fotos na galeria tiradas com o lugar ligado na câmera (o GPS na foto: a Galeria mostra o lugar nos detalhes dela); e, no PC e no A1, um arquivo de uns 20 MB (um vídeo ou um PDF grande), um PDF pequeno e um `.apk` qualquer (pode ser o do próprio Starsonic Phone).
+- **Para a pasta do chat** (19.24 a 19.27): o APK de debug do mesmo commit (o artefato `StarsonicPhone-android-debug-<commit>` do run do CI), num celular com as opções do desenvolvedor ligadas, e o `adb` num computador. Só o app de debug deixa o `adb shell run-as` ver a pasta do app. A assinatura é outra: desinstale o app antes, e instale de novo a versão de teste depois.
+
+Os tempos abaixo são "até": com a internet de pé, uma mensagem chega ao outro aparelho em poucos segundos.
+
+### Ligar o celular ao chat
+
+| # | Passo | Resultado esperado | A1 | A2 |
+|---|-------|--------------------|----|----|
+| 19.1 | No A1, ainda sem a ligação ao chat, toque na aba Chat (a quarta, depois de Contatos). | A aba mostra "Ligue este celular ao chat da empresa para conversar com os colegas." e o botão "Ligar ao chat". A aba não tem número. | ☐ | |
+| 19.2 | No PC, abra a Nova conversa do chat e procure "Bruno". | O Bruno Lima não aparece: quem só tem celular só aparece depois de o celular abrir o chat. | ☐ | |
+| 19.3 | No A1, toque em "Ligar ao chat". Na tela Chat da empresa, escreva o código e toque em "Ligar ao chat". Depois, toque no voltar. | A tela diz "Ligado ao chat da ACME Comércio Ltda.", e o voltar leva de volta à aba Chat. A aba mostra "Nenhuma conversa ainda", com "Converse com os colegas da sua empresa, mande arquivos e fotos, e monte grupos." e o botão "Começar uma conversa" (ou as conversas que o Bruno já tinha no chat). | ☐ | |
+| 19.4 | No PC, feche e abra de novo a Nova conversa. | Em até 1 minuto, o Bruno Lima aparece, com o ramal 2001. | ☐ | |
+
+### As mensagens e a leitura
+
+| # | Passo | Resultado esperado | A1 | A2 |
+|---|-------|--------------------|----|----|
+| 19.5 | No A1, toque em "Começar uma conversa". Olhe a tela e toque em "Ana Souza". | A Nova conversa tem a busca "Procurar pelo nome ou pelo ramal", o atalho "Novo grupo", "COLEGAS NO CHAT", "Aparecem só os colegas da sua empresa que já usam o chat." e a Ana Souza com "Ramal 2003". O toque abre a conversa com ela: no alto, o nome, "Ramal 2003" e o botão de ligar; embaixo, o clipe, o campo "Escreva uma mensagem" e o Enviar. | ☐ | |
+| 19.6 | No A1, escreva `Bom dia. Você viu o pedido da ACME?`, aperte o Enter do teclado e escreva `Pode me ligar?`; toque no Enviar. | O Enter pula linha, e o Enviar manda: o balão do A1 tem as duas linhas, à direita, com a hora. Em poucos segundos, a mensagem chega ao PC e ao A2. No A2, a lista mostra o Bruno Lima com a prévia e o número 1, a aba Chat tem o número 1, e a notificação "Bruno Lima" mostra o começo do texto. O PC também mostra 1 não lida. | ☐ | ☐ |
+| 19.7 | No A2, abra a conversa com o Bruno. Olhe o PC. | A mensagem está lá. O número some no A2 e, em poucos segundos, **também no PC** (a leitura vale nos dois aparelhos da Ana). A notificação sai do A2. | | ☐ |
+| 19.8 | No PC, responda `Te mando o contrato em 5 minutos.`. | A mensagem chega ao A1, à esquerda, e o A2 a mostra como da Ana (na lista, "Você: Te mando o contrato em 5 minutos."), sem número. | ☐ | ☐ |
+| 19.9 | No A1, mande mais uma. Deixe o A2 na lista (sem abrir a conversa) e leia a mensagem no PC. | No A2, o número 1 aparece e, quando o PC lê, some sozinho, com a notificação. | | ☐ |
+
+### O grupo
+
+| # | Passo | Resultado esperado | A1 | A2 |
+|---|-------|--------------------|----|----|
+| 19.10 | No A1, na lista, toque no "+" → "Novo grupo". Escreva o nome `Entregas zona sul`, escolha a Ana Souza e toque em "Criar grupo com 2 pessoas". | O grupo abre, com "Você criou o grupo" e "Você pôs Ana Souza no grupo" e, no alto, "2 pessoas · ver os membros". O grupo aparece no PC e no A2. | ☐ | ☐ |
+| 19.11 | No A1, volte à lista. No A2, mande `Saiu a rota de hoje.` no grupo. No A1, toque na notificação. | O A1 avisa: a notificação diz "Ana Souza no Entregas zona sul", com "Saiu a rota de hoje.". O toque abre o grupo, e o balão da Ana tem o nome dela em cima. | ☐ | ☐ |
+| 19.12 | No A1, abra o grupo e toque no alto ("2 pessoas · ver os membros"). Toque em "Tirar" na Ana Souza e confirme. | Os membros: "Bruno Lima (você)" com "Ramal 2001 · criou o grupo", a Ana Souza com "Tirar", o texto de quem cuida do grupo, "Pôr pessoas no grupo" e "Sair do grupo". O "Tirar" pergunta "Tirar Ana Souza do grupo?", com "Ana Souza deixa de ver as mensagens novas do grupo.". Depois dele, o grupo sai do PC e do A2, e o A1 mostra "Você tirou Ana Souza do grupo". | ☐ | ☐ |
+| 19.13 | No A1, toque em "Pôr pessoas no grupo", escolha a Ana Souza e toque em "Pôr 1 pessoa no grupo". | O A1 mostra "Você pôs Ana Souza no grupo", e o grupo volta ao PC e ao A2. | ☐ | ☐ |
+| 19.14 | No A1, nos membros, toque em "Sair do grupo" e confirme. | A pergunta "Sair do grupo?" diz "Para voltar, quem cuida do grupo precisa pôr você de novo.". Depois dela, o grupo sai da lista do A1. No PC e no A2, o grupo mostra "Bruno Lima saiu do grupo", e a Ana passa a cuidar dele. | ☐ | ☐ |
+
+### As fotos e os arquivos
+
+| # | Passo | Resultado esperado | A1 | A2 |
+|---|-------|--------------------|----|----|
+| 19.15 | No A1, na conversa com a Ana, toque no clipe. | A folha de baixo tem "Foto da galeria", "Tirar foto" e "Arquivo". Nenhuma janela do Android pede permissão, nem aqui nem nas linhas seguintes. | ☐ | |
+| 19.16 | Toque em "Tirar foto", tire uma foto com o lugar ligado na câmera, confirme e toque no Enviar. No PC, abra a foto, toque em "Baixar" e, no arquivo baixado, abra Propriedades → Detalhes. | A foto aparece em cima do campo, com o "×", antes do Enviar. Depois, ela aparece pequena no A1, no PC e no A2. No PC, os detalhes do arquivo **não** têm a seção GPS (latitude e longitude). | ☐ | ☐ |
+| 19.17 | Toque em "Foto da galeria", escolha duas fotos tiradas com o lugar (as da lista do começo) e toque no Enviar. No PC, baixe uma delas e olhe os detalhes. | As duas chegam como fotos, cada uma numa mensagem. No PC, sem a seção GPS, também na que a Galeria do A1 mostra com o lugar. | ☐ | |
+| 19.18 | No A1, toque numa foto. Toque em "Salvar", escolha uma pasta e confirme. Depois, toque em "Compartilhar". | A foto grande abre no fundo preto, com o nome, quem mandou, o dia e a hora, "Salvar" e "Compartilhar". O "Salvar" pede ao Android onde guardar, e a foto aparece lá (no app de arquivos). O "Compartilhar" abre a lista de apps do Android. | ☐ | |
+| 19.19 | No PC, mande o arquivo de 20 MB ao Bruno. No A1, toque no balão dele e, depois, em "Salvar". | O balão mostra o nome, o tamanho e o tipo. O toque baixa o arquivo e o abre com o app que o Android escolher (ou pergunta qual). O "Salvar" pede onde guardar, e o arquivo aparece lá. | ☐ | |
+| 19.20 | No A1, toque no clipe → "Arquivo", escolha o arquivo de 20 MB e toque no Enviar. | O balão fica "Enviando…" enquanto o arquivo sobe e, depois, mostra a hora. O arquivo chega ao PC e abre lá. | ☐ | |
+| 19.21 | No PC, mande o `.apk` ao Bruno. No A1, olhe o balão e toque nele. | O balão do `.apk` só tem o "Salvar", sem o ícone de abrir. O toque também salva (pede onde guardar): o app nunca abre a instalação. | ☐ | |
+| 19.22 | Desative por um momento os apps que abrem PDF no A1 (Configurações → Apps → o app → Desativar; num celular sem nenhum, nada a fazer). No PC, mande o PDF pequeno, e toque nele no A1. Depois, ative os apps de novo. | O aviso "Nenhum app deste celular abre este arquivo." aparece por uns segundos, e nada abre. O "Salvar" continua funcionando. | ☐ | |
+| 19.23 | No A1, mande uma mensagem com o modo avião ligado. Desligue o modo avião e toque em "Tentar de novo". | Com o modo avião, a faixa "Sem conexão com o chat. Tentando de novo…" aparece, e a mensagem fica "Não enviada", com "Tentar de novo". Depois do toque, ela vai, uma vez só (o PC mostra uma mensagem, e não duas). | ☐ | |
+
+### A pasta do chat e a câmera (com o APK de debug)
+
+Com o app de debug instalado num celular (como no começo da seção), entrado, ligado ao chat e com uma conversa aberta. Para ver a pasta do chat no computador: `adb shell run-as br.com.starsonic.phone ls -R cache/chat` (cada pessoa tem uma pasta com o id dela; a `envio` guarda as fotos da câmera e as cópias que sobem).
+
+| # | Passo | Resultado esperado | A1 | A2 |
+|---|-------|--------------------|----|----|
+| 19.24 | Toque no clipe → "Tirar foto", tire uma foto e confirme. Com ela em cima do campo, gire o celular (deitado e de novo de pé) e rode o comando. | A foto continua em cima do campo depois de girar. A pasta `envio` tem a foto (`IMG_<data>_<hora>.jpg`). | ☐ | ☐ |
+| 19.25 | Tire a foto com o "×" dela e rode o comando de novo. | A pasta `envio` fica vazia: a foto, com o GPS, saiu do celular. | ☐ | ☐ |
+| 19.26 | Tire outra foto, mande-a e, depois que o balão mostrar a hora, rode o comando. | A pasta `envio` fica vazia: o original da câmera saiu quando a cópia sem o GPS ficou pronta, e a cópia, quando a mensagem chegou. A pasta `mini` tem a miniatura da foto. | ☐ | ☐ |
+| 19.27 | Ligue "Não manter atividades" (Configurações → Sistema → Opções do desenvolvedor). Toque no clipe → "Tirar foto", tire a foto e confirme. Mande-a. No fim, desligue a opção. | Na volta da câmera, a conversa abre de novo (o Android a recriou) com a foto em cima do campo. Ela vai e chega ao outro aparelho. | ☐ | ☐ |
+
+### O app fechado, a queda e a tela bloqueada
+
+| # | Passo | Resultado esperado | A1 | A2 |
+|---|-------|--------------------|----|----|
+| 19.28 | No A1, tire o app da lista de apps recentes e apague a tela. No PC, mande três mensagens ao Bruno. | Em poucos segundos, o A1 toca o som da notificação, e a gaveta tem **uma** notificação "Ana Souza", com as três mensagens (até as 5 mais novas). Em Configurações → Apps → Starsonic Phone → Notificações, o canal se chama "Mensagens do chat". O toque na notificação abre o app na conversa com a Ana. | ☐ | |
+| 19.29 | No A1, com o app aberto na aba Chat, ligue o modo avião por **5 minutos**. Nesse tempo, mande duas mensagens do PC. Depois, apague a tela do A1 e desligue o modo avião. | Com o modo avião, a aba mostra a faixa "Sem conexão com o chat. Tentando de novo…". Em até 1 minuto depois de a internet voltar, o A1 avisa com som, numa notificação "Ana Souza" com "2 mensagens não lidas". Com o app aberto de novo, a faixa sumiu e as duas mensagens estão na conversa. | ☐ | |
+| 19.30 | Mande uma mensagem do PC ao Bruno e não a leia no A1. Reinicie o A1, desbloqueie e não abra o app. Depois, mande mais uma do PC. | Sem abrir o app, a notificação "Ana Souza" volta **sem** som, com "1 mensagem não lida" (a conversa que ficou sem ler). A mensagem nova avisa com som, como no 19.28. | ☐ | |
+| 19.31 | No A1, ligue o ajuste do Android que esconde o conteúdo das notificações na tela bloqueada (em geral, Configurações → Notificações → Tela de bloqueio → conteúdo sensível; o nome muda com a marca). Bloqueie o A1 e mande uma mensagem do PC. Depois, desbloqueie. | Na tela bloqueada, a notificação diz só "Chat" e "Nova mensagem", sem o nome e sem o texto. Desbloqueado, ela mostra "Ana Souza" e o texto. | ☐ | ☐ |
+| 19.32 | Ligue o ajuste contrário (mostrar todo o conteúdo na tela bloqueada) e repita. | Na tela bloqueada, a notificação mostra "Ana Souza" e o começo do texto. Volte o ajuste ao que era. | ☐ | ☐ |
+| 19.33 | Do PC, ligue para o ramal `2001` e atenda no A1. Com a ligação em andamento, mande uma mensagem do A2 ao Bruno. | A ligação continua sem nenhum corte nem som do chat: a notificação chega **sem** som, e nada abre por cima da tela da ligação. Depois da ligação, a mensagem está na conversa. | ☐ | |
+| 19.34 | No A1, ligue o "Não perturbe" (a pílula do alto da tela principal). Mande duas mensagens do PC. Depois, desligue o "Não perturbe". | Nenhuma notificação do chat aparece, mas o número da aba Chat e o da conversa contam as duas mensagens. | ☐ | |
+
+### A troca de conta e o diagnóstico
+
+| # | Passo | Resultado esperado | A1 | A2 |
+|---|-------|--------------------|----|----|
+| 19.35 | No A1, deixe uma mensagem da Ana sem ler (com a notificação na gaveta) e abra uma foto antes. Depois, Menu → Configurações → o lápis de Editar conta: troque o ramal para `2009`, o nome para `Diego Rocha`, ponha a senha e toque em Entrar. | Logo depois de Entrar, a aba Chat não tem nenhuma conversa do Bruno ("Nenhuma conversa ainda"), e a notificação da Ana sai da gaveta. Nenhuma tela mostra o que era do Bruno. No PC, a Nova conversa passa a ter o Diego Rocha. | ☐ | |
+| 19.36 | Volte à conta do Bruno (o Editar com o ramal `2001` e o nome `Bruno Lima`). | As conversas do Bruno voltam, com as mensagens (elas vêm do servidor), e as fotos aparecem de novo, baixadas outra vez. | ☐ | |
+| 19.37 | Menu → Configurações → Sair da conta → "Sair". Mande uma mensagem do PC ao Bruno. Entre de novo com o ramal `2001`. | Depois do Sair, nenhuma notificação do chat aparece: sem conta, o chat para. Depois de Entrar, a mensagem está na conversa (o celular continua ligado ao chat, sem pedir o código). | ☐ | |
+| 19.38 | Menu → Sobre → Enviar diagnóstico (para o Gmail ou o WhatsApp) e abra o arquivo. Procure os textos mandados nas linhas acima, os nomes (Ana Souza, Bruno Lima, Entregas zona sul), o nome do PDF e do `.apk` e o código `STAR-TEST-0001`. | Nenhum deles está lá. Do chat, o arquivo só tem estados: "chat: conectado", "chat: caiu (código N)", "chat: nova tentativa em N s", "chat: fora do chat" e "chat: outra pessoa". | ☐ | |
+
+### A bateria num dia de trabalho
+
+| # | Passo | Resultado esperado | A1 | A2 |
+|---|-------|--------------------|----|----|
+| 19.39 | Com o A1 entrado, ligado ao chat e com tudo concedido, carregue até 100 % e use o celular num dia de trabalho (umas 9 horas), quase sempre com a tela apagada, recebendo umas 20 mensagens ao longo do dia (do PC ou do A2). Anote a carga no começo e no fim e o consumo do Starsonic Phone em Configurações → Bateria. Compare com a medida da seção 8. | A1: `____` % em `____` h (app: `____` %). O responsável aprova o consumo do canal do chat, que fica aberto com o app fechado (spec do chat no celular, §11). | ☐ | |
+
 ## Onde cada critério de sucesso é verificado
 
 | Critério (spec §3) | Automático (a cada build) | Neste roteiro |
@@ -564,3 +659,23 @@ Na página da empresa, mude o expediente de hoje e clique em "Guardar o expedien
 | Sem permissão, ou com a localização do celular desligada, vai o aviso (só no expediente, no máximo a cada 2 minutos) e o gerente vê "localização desligada no celular" | `LocationControllerTest` (`testSemPermissaoMandaSemLocalizacao`, `testSemLocalizacaoACadaDoisMinutosComOKeystoreLento`), `BannersTest` | 18.30 a 18.33 |
 | O serviço volta sozinho depois de reiniciar o celular; o diagnóstico diz se a localização está ligada, por que parou e quando mandou, e nunca a posição | `LocationControllerTest` (`testDiagnosticoSemPosicao`, `testDiagnosticoDizPorQueParou`, `testHoraDaPosicaoMandadaACadaDezMinutos`), `LocationFlowTest` (a conferência do diagnóstico), `ServiceTest` | 18.34, 18.35 |
 | Uma ligação em andamento, com o app em segundo plano, atravessa o começo e o fim do expediente e a pausa sem cair e com o áudio nos dois sentidos | `ForegroundReentryTest` (a volta da localização fica com os tipos da ligação), `ForegroundTypesTest`; o áudio, só no manual | 18.36 |
+
+### Critérios da 0.2.2-rc.1 (o chat no celular, spec do chat no celular, §2, §4 e §7)
+
+| Critério | Automático (a cada build) | Neste roteiro |
+|----------|---------------------------|---------------|
+| Ligar o celular ao chat pela aba Chat; a lista, mandar e receber, nos dois sentidos, o mesmo chat do PC | `ChatSessaoTest` (`semLigacao_mostraALigacao`, `conecta_releALista`, `mensagemNova_mudaALista_eAvisa`, `mensagemDuranteAReleitura_contaUmaVez`), `ListaTest`, `ChatEnviosTest`, `ChatScreensTest` (as telas, no claro e no escuro), `ChatFlowTest` (emulador, com o servidor de verdade: os passos 1, 3 e 4) | 19.1, 19.3, 19.5 a 19.8 |
+| A leitura vale nos aparelhos da mesma pessoa | `ChatSessaoTest` (`lida_zera_eTiraOAviso`), `ChatAbertaTest` (`leitura_comOAppNaFrente_leAteAUltima_umaVezPorId`, `leitura_comOAppForaDaFrente_naoLe_eAMensagemNovaAvisa`), `ListaTest` (`lidaAteAUltimaZera`) | 19.7, 19.9 |
+| Quem só tem celular aparece no PC depois de o celular abrir o chat | `TestColegas_SoCelularFicaDeFora` e `TestColegas_SoCelularComChat` (chat-servidor), `ChatFlowTest` (passo 2) | 19.2, 19.4 |
+| O grupo: criar, pôr, tirar e sair | `ChatAcoesTest` (`criarGrupo_poeNaLista_eOGrupoCheioDizOLimite`, `colegasMembrosPorETirar_devolvemOQueOServidorDeu`, `sair_tiraAPessoaDaVez_eAConversaDaLista`), `ChatScreensTest` (`oNovoGrupo`, `oPorPessoas`, `osMembrosParaQuemCuida`, `osMembrosParaQuemNaoCuida`) | 19.10 a 19.14 |
+| As fotos da câmera e da galeria saem sem o GPS, com a miniatura; a foto grande com o Salvar e o Compartilhar | `FotosTest`, `ChatAnexosTest` (`aFoto_sobeOArquivo_depoisAMiniatura_eAMensagem_eOPendenteSai`), `ChatScreensTest` (`aFotoGrande_oSalvarEOCompartilhar`), `ChatFlowTest` (passo 7: a foto com GPS chega sem ele, com a orientação e a miniatura) | 19.15 a 19.18 |
+| Os arquivos até 25 MB, para mandar e baixar; o "Abrir com" e o "Salvar"; o `.apk` só com o "Salvar" | `ChatDownloadsTest`, `PastaDoChatTest`, `FotosTest` (`ehPacote_oApkOApksEOXapk_semCaixaESemAsMarcasDeDirecao_ouOTipoDoAndroid`), `ItensDaConversaTest` (`anexosCom_ate25MBEAte10_comOAvisoDoPC`), `ChatScreensTest` (`osArquivosRecebidos_oExpiradoOAbrirEOSalvar`) | 19.19 a 19.22 |
+| A mensagem que não foi fica "Não enviada", e o "Tentar de novo" manda uma vez só | `ChatEnviosTest` (`falhas_deixamNaoEnviada_eOTentarDeNovoMandaOMesmoIdLocal`, `aRespostaQueSePerde_eAMensagemQueVemNaVolta_ficaUmaSo`), `ChatScreensTest` (`semConexao_aFaixaEANaoEnviadaComOTentarDeNovo`) | 19.23 |
+| A foto da câmera não fica no celular: o "×", o envio, a tela girada e a recriada | `PastaDoChatTest` (`doEnvio_soUmArquivoDiretoDaPastaDoEnvioDaPessoa`: só um arquivo da pasta do envio da pessoa é apagado); o resto, só no manual | 19.24 a 19.27 |
+| O aviso com o app fechado, uma notificação por conversa, e o toque que abre a conversa | `ChatAvisosTest`, `ChatSessaoTest` (`mensagemNova_mudaALista_eAvisa`), `ChatAfterTapTest`, `ChatFlowTest` (passo 5) | 19.6, 19.11, 19.28 |
+| Depois de uma queda, o aviso com som do que chegou nela; ao começar de novo, em silêncio; sem rede, nenhuma tentativa, e as esperas até 1 minuto | `ChatSessaoTest` (`volta_avisaComSom_oQueChegouNaQueda`, `comeco_avisaEmSilencio`, `semRede_naoTenta_eVoltaComARede`, `queda_tentaDeNovo`, `limite_esperaOQueOServidorPede_ateUmMinuto`, `derrubarParaTeste_seguraATentativa_eAvisaNaVolta`), `ChatAbertaTest` (`volta_pedeAsDepoisDaUltima_ateOServidorNaoTerMais`), `ChatFlowTest` (passo 6) | 19.29, 19.30 |
+| A tela bloqueada segue o ajuste do celular; na ligação, sem som; no "Não perturbe", sem aviso, mas com o número | `ChatAvisosTest` (`avisoPublico`), `ChatSessaoTest` (`emLigacao_avisaSemSom`, `naoPerturbe_naoAvisa_masConta`) | 19.31 a 19.34 |
+| A troca de conta e o Sair: a memória, a pasta e as notificações da pessoa de antes somem | `ChatSessaoTest` (`trocaDePessoa_limpaTudoNaHora`, `stop_paraTudo`), `ChatEnviosTest`, `ChatAnexosTest`, `ChatDownloadsTest` e `ChatAbertaTest` (os casos da troca de pessoa com um pedido no caminho), `PastaDoChatTest` (`limparTudo_apagaAsPastasDeTodasAsPessoas_eNuncaLanca`), `ChatFlowTest` (passo 8) | 19.35 a 19.37 |
+| O diagnóstico e o logcat só com os estados do chat: nunca uma mensagem, um nome, um arquivo, a chave ou o código | `ChatSessaoTest` (`linhasDoDiagnostico_soOsEstados`, `textoDosObjetos_soIdsETipos`), `ItensDaConversaTest` (`oTextoDeCadaItem_soIdsETipos`) | 19.38 |
+| Nenhuma permissão nova do Android | `check_apk.py` (a lista exata das permissões) | 19.15 |
+| A bateria num dia de trabalho, com o canal do chat aberto | — | 19.39 |
