@@ -1,6 +1,8 @@
 package br.com.starsonic.phone
 
 import android.app.Application
+import android.app.PendingIntent
+import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -13,12 +15,22 @@ import br.com.starsonic.phone.call.CallLog
 import br.com.starsonic.phone.call.CallManager
 import br.com.starsonic.phone.call.CallUi
 import br.com.starsonic.phone.call.IncomingCallNotifier
+import br.com.starsonic.phone.chat.Anexos
+import br.com.starsonic.phone.chat.AndroidAnexos
+import br.com.starsonic.phone.chat.AndroidChatAvisos
+import br.com.starsonic.phone.chat.AvisosDoChat
 import br.com.starsonic.phone.chat.ChatApi
 import br.com.starsonic.phone.chat.ChatLinker
+import br.com.starsonic.phone.chat.ChatSessao
 import br.com.starsonic.phone.chat.ChatStore
+import br.com.starsonic.phone.chat.ConversasApi
 import br.com.starsonic.phone.chat.ENDERECO_DO_CHAT
 import br.com.starsonic.phone.chat.HttpChatApi
+import br.com.starsonic.phone.chat.OkCanalDeEventos
+import br.com.starsonic.phone.chat.OkConversasApi
+import br.com.starsonic.phone.chat.PastaDoChat
 import br.com.starsonic.phone.chat.PreferencesChatStore
+import br.com.starsonic.phone.chat.clienteDoChat
 import br.com.starsonic.phone.chat.nomeDoAparelho
 import br.com.starsonic.phone.contacts.AndroidContactsSource
 import br.com.starsonic.phone.contacts.ContactsSource
@@ -39,6 +51,7 @@ import br.com.starsonic.phone.engine.Transport
 import br.com.starsonic.phone.location.AndroidLocationAccess
 import br.com.starsonic.phone.location.AndroidPositionSource
 import br.com.starsonic.phone.location.LocationController
+import br.com.starsonic.phone.main.MainActivity
 import br.com.starsonic.phone.service.Connection
 import br.com.starsonic.phone.service.SipService
 import br.com.starsonic.phone.service.Status
@@ -50,6 +63,7 @@ import br.com.starsonic.phone.update.UpdateChannel
 import br.com.starsonic.phone.update.UpdateWorker
 import br.com.starsonic.phone.update.Updater
 import java.io.File
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,6 +72,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 
 /**
  * O aplicativo (android:name do manifesto): o que vive com o processo. Ele não sobe o motor nem registra
@@ -234,7 +249,7 @@ class App : Application() {
     /**
      * A ligação ao chat da empresa, no arquivo "chat" do app (só dela: o Sair da conta não o apaga), com a chave
      * cifrada pelo Keystore. O arquivo é aberto ao criar ([onCreate], fora da thread principal), e quem lê ou grava a
-     * ligação (o controlador da localização e a ligação ao chat) faz isso fora dela.
+     * ligação (o controlador da localização, a sessão do chat e a ligação ao chat) faz isso fora dela.
      */
     val chatStore: ChatStore by lazy { PreferencesChatStore(this) }
 
@@ -269,10 +284,85 @@ class App : Application() {
         )
     }
 
+    // O cliente HTTP do chat, um só no processo: as conversas e o canal dos eventos dividem as conexões dele.
+    private val clienteHttpDoChat: OkHttpClient by lazy { clienteDoChat() }
+
+    /** As conversas, as mensagens e os arquivos do chat da empresa, e o bilhete do canal dos eventos. */
+    val conversasApi: ConversasApi by lazy {
+        OkConversasApi(clienteHttpDoChat, { chatBase }, "$USER_AGENT/${BuildConfig.VERSION_NAME}")
+    }
+
+    /**
+     * A pasta do chat no cache (cacheDir/chat), separada por pessoa: as miniaturas, os arquivos abertos, as fotos da
+     * câmera e os temporários do envio. Ela some na troca de pessoa e no Sair ([PastaDoChat.limparTudo]).
+     */
+    val pastaDoChat: PastaDoChat by lazy { PastaDoChat(File(cacheDir, "chat")) }
+
+    /** Os anexos do chat: o que a pessoa escolhe nos apps do Android, descrito e preparado para subir. */
+    val anexosDoChat: Anexos by lazy { AndroidAnexos(this, pastaDoChat) }
+
+    /**
+     * O chat da pessoa da conta, só na memória: o serviço do ramal o começa e o para, e o monitor da rede dele diz
+     * quando ela sai e volta. Ele tem um relógio só dele (o estado, numa thread própria) e três threads para a rede
+     * ("starsonic-chat-rede"): um pedido ao chat, que pode esperar a rede por segundos, não segura os avisos das
+     * ligações nem a localização. Os downloads (os arquivos e as miniaturas) têm duas threads só deles
+     * ("starsonic-chat-baixar"): um arquivo de 25 MB numa rede lenta não segura a volta do canal, a lista nem os
+     * envios. A ligação em andamento tira o som dos avisos, e o Não perturbe os cala. Os arquivos ficam na
+     * [pastaDoChat], que a troca de pessoa e o Sair apagam. Os avisos são as notificações ([AndroidChatAvisos]).
+     */
+    private val avisosDoChat: AvisosDoChat by lazy {
+        AndroidChatAvisos(this) { conversa ->
+            val intent = Intent(this, MainActivity::class.java)
+                .setAction(MainActivity.ACTION_CONVERSA)
+                .putExtra(MainActivity.EXTRA_CONVERSA, conversa)
+                .setFlags(MainActivity.NOTIFICATION_FLAGS)   // a tela aberta recebe o toque, sem ser recriada
+            PendingIntent.getActivity(
+                this, conversa.toInt(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+    }
+
+    val chat: ChatSessao by lazy {
+        val userAgent = "$USER_AGENT/${BuildConfig.VERSION_NAME}"
+        val rede = Executors.newFixedThreadPool(3) { tarefa ->
+            Thread(tarefa, "starsonic-chat-rede").apply { isDaemon = true }
+        }
+        val redeDosDownloads = Executors.newFixedThreadPool(2) { tarefa ->
+            Thread(tarefa, "starsonic-chat-baixar").apply { isDaemon = true }
+        }
+        ChatSessao(
+            conversasApi,
+            OkCanalDeEventos(clienteHttpDoChat, { chatBase }, userAgent),
+            chatLinker,
+            chatStore,
+            store,
+            avisosDoChat,
+            DeviceClock(),
+            rede,
+            aleatorio = { Math.random() },
+            emLigacao = { calls.state.value != null },
+            naoPerturbe = { callSettings.settings.value.doNotDisturb },
+            anexos = anexosDoChat,
+            pasta = pastaDoChat,
+            redeDosDownloads = redeDosDownloads,
+            limparArquivos = pastaDoChat::limparTudo,
+            note = ::note,
+        )
+    }
+
     /** O chat de teste dos testes do emulador (um servidor no computador do CI), só no build de debug. */
     fun useTestChat(url: String) {
         check(BuildConfig.DEBUG) { "o chat de teste só vale no build de debug" }
         chatBase = url
+    }
+
+    /**
+     * A queda de teste dos testes do emulador, só no build de debug: o canal do chat cai, e a próxima tentativa só sai
+     * depois de [segurarMs].
+     */
+    fun derrubarChatParaTeste(segurarMs: Long) {
+        check(BuildConfig.DEBUG) { "a queda de teste do chat só vale no build de debug" }
+        chat.derrubarParaTeste(segurarMs)
     }
 
     /** Um passo do app no log de diagnóstico (no logcat, só no build de debug). Qualquer thread; não espera o disco. */

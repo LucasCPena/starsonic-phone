@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -57,6 +58,11 @@ import br.com.starsonic.phone.about.SEND_DIAGNOSTICS
 import br.com.starsonic.phone.call.CallActivity
 import br.com.starsonic.phone.call.CallPhase
 import br.com.starsonic.phone.call.rememberKeyTones
+import br.com.starsonic.phone.chat.telas.ChatPorCima
+import br.com.starsonic.phone.chat.telas.ChatTab
+import br.com.starsonic.phone.chat.telas.ChatTela
+import br.com.starsonic.phone.chat.telas.chatTelaDe
+import br.com.starsonic.phone.chat.telas.paraTexto
 import br.com.starsonic.phone.contacts.ContactsScreen
 import br.com.starsonic.phone.data.Account
 import br.com.starsonic.phone.data.CallSettings
@@ -103,10 +109,21 @@ import kotlinx.coroutines.withContext
  *   Sair), a tela Permissões, se falta alguma coisa; dela, a tela principal.
  * - Com conta, a tela principal no visual do Windows (spec 3): o cabeçalho da marca com o menu, o cartão da conta (a
  *   bolinha, o ramal e a linha do status) e as pílulas Não perturbe e Atender automático (spec 4 e 5); a faixa de
- *   avisos; as abas Teclado (com o Rediscar, spec 6), Recentes e Contatos (a agenda do celular, spec da 0.2, 7.5), com a
- *   volta para a ligação em andamento; e a navegação de baixo. A notificação de ligação perdida abre o Recentes
- *   ([ACTION_RECENTS]). O menu do cabeçalho tem Configurações e Sobre (spec 3.3). Com a letra grande numa tela pequena,
- *   o cabeçalho e as faixas sobem junto com a aba quando tomam a tela ([ScrollAwayHeader], F3).
+ *   avisos; as abas Teclado (com o Rediscar, spec 6), Recentes, Contatos (a agenda do celular, spec da 0.2, 7.5) e
+ *   Chat (a spec do chat no celular, 3.1), com a volta para a ligação em andamento; e a navegação de baixo, com o
+ *   número de não lidas do chat. A notificação de ligação perdida abre o Recentes ([ACTION_RECENTS]). O menu do
+ *   cabeçalho tem Configurações e Sobre (spec 3.3). Com a letra grande numa tela pequena, o cabeçalho e as faixas sobem
+ *   junto com a aba quando tomam a tela ([ScrollAwayHeader], F3).
+ * - O chat: as telas dele (a conversa, a nova conversa, o novo grupo, o pôr pessoas, os membros e a foto grande) ficam
+ *   por cima da tela principal, sem o cabeçalho e sem a navegação de baixo ([chatTela], com o voltar do Android dentro
+ *   delas, [ChatPorCima]). A conversa escolhe os anexos nos apps do Android (a galeria, a câmera e os arquivos, pelos
+ *   seletores registrados nesta activity) e guarda a foto da câmera na pasta do chat. Com conta, o toque numa
+ *   notificação leva à tela principal: o de uma conversa
+ *   ([ACTION_CONVERSA]) à aba Chat com a conversa, e o de uma ligação perdida aos Recentes, sem a tela do chat; a
+ *   conversa que ficava aberta atrás fecha antes de o app voltar para a frente ([chatAfterTap]). O "Ligar ao chat" da
+ *   aba abre a ligação ao chat (Configurações → Chat da empresa), que volta para a aba. A sessão do chat sabe quando o
+ *   app está na frente (onResume e onPause, para ler a conversa aberta) e confere a conta e a ligação gravadas (o agora
+ *   dela) a cada volta ao app, no fim do Entrar e do Editar e depois de ligar ao chat.
  * - Configurações (spec 8): a Conta, com o Editar conta e o Sair da conta; as Ligações (o bipe no fim da ligação, o
  *   Atender automático e o tempo dele); e o Celular, com Permissões e bateria, que abre a tela Permissões (que daqui
  *   não segue sozinha, e o voltar volta às Configurações).
@@ -143,8 +160,8 @@ class MainActivity : ComponentActivity() {
     private val app: App
         get() = application as App
 
-    /** As telas. */
-    private enum class Screen { ENTRAR, PERMISSIONS, MAIN, EDIT, ABOUT, SETTINGS, CHAT, EXPLAIN }
+    /** As telas (o toque numa notificação, [chatAfterTap], também as vê). */
+    internal enum class Screen { ENTRAR, PERMISSIONS, MAIN, EDIT, ABOUT, SETTINGS, CHAT, EXPLAIN }
 
     // A tela de agora (null enquanto o app lê a conta gravada: a tela de abertura fica na frente). Só na thread
     // principal; sobrevive às recriações.
@@ -167,6 +184,18 @@ class MainActivity : ComponentActivity() {
     // Para onde a explicação da localização leva (o voltar dela, e as Permissões do Continuar): a principal, quando ela
     // abriu sozinha; as Configurações, quando abriu pelo Permissões e bateria. Ela não volta numa recriação.
     private var explainReturn = Screen.MAIN
+
+    // Para onde o voltar da ligação ao chat (Screen.CHAT) leva: as Configurações, de onde ela abre; a principal (com a
+    // aba Chat), quando abriu pelo "Ligar ao chat" da aba.
+    private var chatReturn = Screen.SETTINGS
+
+    // A tela do chat por cima da tela principal (null: nenhuma, a principal com as abas). Só na thread principal;
+    // sobrevive às recriações (o texto dela, paraTexto).
+    private var chatTela by mutableStateOf<ChatTela?>(null)
+
+    // O toque numa notificação que chegou com a conta ainda sendo lida (a tela de abertura na frente: o app recriado
+    // depois de o Android parar o processo): ele vale quando a tela se decide ([applyTap]). Só na thread principal.
+    private var pendingTap: Intent? = null
 
     // Há conta gravada (a de quando o app abriu, ou a do Entrar). Só na thread principal.
     private var signedIn = false
@@ -197,13 +226,23 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         logins = ViewModelProvider(this)[LoginSessions::class.java]
-        // A aba e a tela sobrevivem a uma recriação (girar não acontece: retrato; mas o tema e o idioma, sim).
-        tab = savedInstanceState?.getInt(STATE_TAB, TAB_KEYPAD) ?: if (intent?.action == ACTION_RECENTS) TAB_RECENTS else TAB_KEYPAD
+        // A aba e a tela sobrevivem a uma recriação (girar não acontece: retrato; mas o tema e o idioma, sim). Sem uma,
+        // a notificação que abriu o app escolhe a aba e a conversa do chat, como um toque com a principal aberta.
+        if (savedInstanceState != null) {
+            tab = savedInstanceState.getInt(STATE_TAB, TAB_KEYPAD)
+            chatTela = chatTelaDe(savedInstanceState.getString(STATE_CHAT_SCREEN))
+        } else {
+            val opened = tapOn(Screen.MAIN, intent)
+            tab = opened.tab
+            chatTela = opened.chatScreen
+        }
         val restored = savedInstanceState?.getString(STATE_SCREEN)?.let { name -> Screen.entries.firstOrNull { it.name == name } }
         editMessage = savedInstanceState?.getString(STATE_EDIT_MESSAGE).orEmpty()
         editReturn = if (savedInstanceState?.getString(STATE_EDIT_RETURN) == Screen.SETTINGS.name) Screen.SETTINGS else Screen.MAIN
         permissionsReturn =
             if (savedInstanceState?.getString(STATE_PERMISSIONS_RETURN) == Screen.SETTINGS.name) Screen.SETTINGS else Screen.MAIN
+        chatReturn =
+            if (savedInstanceState?.getString(STATE_CHAT_RETURN) == Screen.MAIN.name) Screen.MAIN else Screen.SETTINGS
         lifecycleScope.launch {
             val (account, transport) = withContext(Dispatchers.IO) {
                 app.contactDialProfile()   // o perfil da regra dos números dos contatos, lido aqui, e não num toque
@@ -223,13 +262,15 @@ class MainActivity : ComponentActivity() {
                     }
                     else -> Screen.MAIN
                 }
+                pendingTap?.let(::applyTap)   // o toque da notificação que esperava a conta
             } else {
                 // O motor sobe enquanto a pessoa preenche a tela Entrar (uma vez por processo).
                 launch(Dispatchers.IO) { app.connection.ensureStarted() }
                 newAccountTransport = transport
                 if (restored != Screen.ENTRAR) endLogin()   // um Editar de uma conta que já não existe
-                screen = Screen.ENTRAR
+                screen = Screen.ENTRAR        // e o toque que esperava a conta não muda nada
             }
+            pendingTap = null
         }
         // A senha recusada pelo servidor, só com o app na frente: na volta ao app, a recusa que chegou enquanto ele
         // estava em segundo plano; com uma ligação, quando ela acaba.
@@ -296,7 +337,7 @@ class MainActivity : ComponentActivity() {
                                 onPermissions = ::openPermissions,
                                 note = app::note,
                                 chat = app.location.ui.collectAsState().value,
-                                onChat = { screen = Screen.CHAT },
+                                onChat = { openCompanyChat(from = Screen.SETTINGS) },
                             )
                         }
                         Screen.CHAT -> {
@@ -310,7 +351,10 @@ class MainActivity : ComponentActivity() {
                                 link = { code, name ->
                                     withContext(Dispatchers.IO) { app.chatLinker.ligar(code, name) }
                                 },
-                                onLinked = { app.location.consultarAgora() },
+                                onLinked = {
+                                    app.location.consultarAgora()
+                                    app.chat.agora()   // o chat conecta já, com a ligação nova
+                                },
                                 onBack = ::back,
                             )
                         }
@@ -320,18 +364,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // O toque numa notificação com o app aberto (NOTIFICATION_FLAGS). Com a conta ainda sendo lida, ele espera por ela.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == ACTION_RECENTS) tab = TAB_RECENTS
+        if (screen == null) pendingTap = intent else applyTap(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(STATE_TAB, tab)
         screen?.let { outState.putString(STATE_SCREEN, it.name) }
+        chatTela?.let { outState.putString(STATE_CHAT_SCREEN, it.paraTexto()) }
         outState.putString(STATE_EDIT_MESSAGE, editMessage)
         outState.putString(STATE_EDIT_RETURN, editReturn.name)
         outState.putString(STATE_PERMISSIONS_RETURN, permissionsReturn.name)
+        outState.putString(STATE_CHAT_RETURN, chatReturn.name)
     }
 
     override fun onStart() {
@@ -354,6 +401,15 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumes++
+        // O chat: com o app na frente, a conversa aberta é lida na hora; e a conta e a ligação gravadas são conferidas
+        // (outra pessoa troca, a espera da próxima tentativa acaba).
+        app.chat.naFrente(true)
+        app.chat.agora()
+    }
+
+    override fun onPause() {
+        app.chat.naFrente(false)
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -386,6 +442,7 @@ class MainActivity : ComponentActivity() {
             // Sem o serviço, a conta não fica registrada; ele começa na próxima volta ao app.
             if (!SipService.start(this)) app.gateway.removeAccount()
             app.calls.onLogin()   // depois de um Sair, as ligações voltam a valer
+            app.chat.agora()      // o chat da pessoa que entrou (com o serviço já de pé, a troca vale já)
             endLogin()
             permissionsReturn = Screen.MAIN
             screen = if (needsPermissions()) Screen.PERMISSIONS else Screen.MAIN
@@ -461,6 +518,33 @@ class MainActivity : ComponentActivity() {
         val update by app.updater.ui.collectAsState()
         val (redial, redialName) = rememberRedial(app.recents, app.contacts)
         var menuOpen by remember { mutableStateOf(false) }
+        val chat by app.chat.ui.collectAsState()
+        // A hora das conversas da aba Chat, vista de novo a cada volta ao app e a cada mudança da lista.
+        val now = remember(resumes, chat.conversas) { System.currentTimeMillis() }
+        // O aviso de atualização (versão nova, download, ligação em andamento, falha), também por cima das telas do
+        // chat. Com o aviso da versão nova na tela, a notificação dela sai.
+        update?.let { shown ->
+            if (shown is UpdateUi.Offer) LaunchedEffect(shown) { UpdateNotification.cancel(this@MainActivity) }
+            UpdateDialog(shown, onUpdate = app.updater::accept, onDismiss = app.updater::dismiss)
+        }
+        val overChat = chatTela
+        if (overChat != null) {
+            // A tela do chat por cima, sem o cabeçalho (o menu dele, se estava aberto, fecha) e sem a navegação de
+            // baixo. O aviso de discar sem registro (o Ligar de um colega) fica por cima dela.
+            LaunchedEffect(Unit) { menuOpen = false }
+            Box(Modifier.fillMaxSize()) {
+                ChatPorCima(
+                    overChat,
+                    app.chat,
+                    app.anexosDoChat,
+                    app.pastaDoChat,
+                    irPara = { chatTela = it },
+                    onLigar = ::dialContact,
+                )
+                CallMessage(message, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+            }
+            return
+        }
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 // Com a letra grande numa tela pequena, o cabeçalho e as faixas sobem junto com a aba (F3): a aba e a
@@ -494,25 +578,33 @@ class MainActivity : ComponentActivity() {
                         when (tab) {
                             TAB_RECENTS -> RecentsScreen(app.recents, app.contacts, onDial = { dial(it) })
                             TAB_CONTACTS -> ContactsScreen(app.contacts, onCall = { dialContact(it) })
+                            TAB_CHAT -> ChatTab(
+                                ui = chat,
+                                agora = now,
+                                onAbrir = { chatTela = ChatTela.Conversa(it) },
+                                onNovaConversa = { chatTela = ChatTela.NovaConversa },
+                                onNovoGrupo = { chatTela = ChatTela.NovoGrupo },
+                                onLigarAoChat = { openCompanyChat(from = Screen.MAIN) },
+                                onFecharAviso = app.chat::fecharAvisoDoComputador,
+                            )
                             // O Bipe ao digitar do Teclado: o som fica pronto só com o Teclado na frente.
                             else -> DialerScreen(
                                 ::dial, app.contacts::search, app.dialRule, redial, redialName,
                                 keyTone = rememberKeyTones(inCall = false) { app.callSettings.settings.value.keyTones },
                             )
                         }
-                        // O aviso de discar sem registro (ou de uma feita que não completou), por cima das duas abas.
+                        // O aviso de discar sem registro (ou de uma feita que não completou), por cima das abas.
                         CallMessage(message, Modifier.align(Alignment.BottomCenter))
                     }
                 }
-                BottomNav(selected = tab, onSelect = { tab = it }, modifier = Modifier.testTag("navegacao"))
+                BottomNav(
+                    selected = tab,
+                    naoLidas = chat.naoLidas,
+                    onSelect = { tab = it },
+                    modifier = Modifier.testTag("navegacao"),
+                )
             }
             MenuScrim(menuOpen)
-        }
-        // O aviso de atualização (versão nova, download, ligação em andamento, falha). Com o aviso da versão nova na
-        // tela, a notificação dela sai.
-        update?.let { shown ->
-            if (shown is UpdateUi.Offer) LaunchedEffect(shown) { UpdateNotification.cancel(this@MainActivity) }
-            UpdateDialog(shown, onUpdate = app.updater::accept, onDismiss = app.updater::dismiss)
         }
     }
 
@@ -597,6 +689,31 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // A ligação ao chat (Configurações → Chat da empresa), aberta pelas Configurações ou pelo "Ligar ao chat" da aba
+    // Chat ([from]): o voltar dela leva de volta para lá.
+    private fun openCompanyChat(from: Screen) {
+        chatReturn = from
+        screen = Screen.CHAT
+    }
+
+    // O toque na notificação [intent] com a tela [from] e a aba e a tela do chat de agora ([chatAfterTap]; a conversa é
+    // a do EXTRA_CONVERSA).
+    private fun tapOn(from: Screen, intent: Intent?): ChatAfterTap =
+        chatAfterTap(from, tab, chatTela, intent?.action, intent?.getLongExtra(EXTRA_CONVERSA, 0L) ?: 0L)
+
+    // O toque na notificação [intent], com a tela já decidida ([chatAfterTap]): com conta, a principal, com a aba e a
+    // tela do chat do toque; a tela de dentro sai como no voltar ([leave]). A conversa que ficava aberta atrás fecha
+    // aqui, antes do naFrente do onResume, que a leria sem ela aparecer; a nova abre quando a tela dela aparecer.
+    private fun applyTap(intent: Intent) {
+        val from = screen ?: return
+        val tap = tapOn(from, intent)
+        if (tap.screen != from) leave(from)
+        if (tap.closeConversation) app.chat.fechar()
+        screen = tap.screen
+        tab = tap.tab
+        chatTela = tap.chatScreen
+    }
+
     // O celular manda a posição: a empresa ligou, ele está ligado ao chat e manda ([LocationUi]).
     private fun sends(ui: LocationUi): Boolean = ui.empresa != null && ui.ligada && ui.manda
 
@@ -615,21 +732,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // O voltar (o do Android e o da barra escura): do Editar, para onde ele abriu (sair no meio de uma tentativa a
-    // desfaz); da tela Permissões (também o Continuar) e da explicação, para onde elas levam; das Configurações e do
-    // Sobre, a tela principal.
+    // O voltar (o do Android e o da barra escura): do Editar, para onde ele abriu; da tela Permissões (também o
+    // Continuar), da explicação e da ligação ao chat, para onde elas levam; das Configurações e do Sobre, a tela
+    // principal.
     private fun back() {
-        if (screen == Screen.EXPLAIN) explanationDismissed = true
-        screen = when (screen) {
-            Screen.EDIT -> {
-                endLogin()
-                editReturn
-            }
+        val from = screen
+        leave(from)
+        screen = when (from) {
+            Screen.EDIT -> editReturn
             Screen.PERMISSIONS -> permissionsReturn
             Screen.EXPLAIN -> explainReturn
-            Screen.CHAT -> Screen.SETTINGS
+            Screen.CHAT -> chatReturn
             else -> Screen.MAIN
         }
+    }
+
+    // A tela [from] sai sem acabar (o voltar, ou o toque numa notificação): a explicação sem o Continuar volta só na
+    // próxima abertura do app, e o Editar desfaz uma tentativa no meio.
+    private fun leave(from: Screen?) {
+        if (from == Screen.EXPLAIN) explanationDismissed = true
+        if (from == Screen.EDIT) endLogin()
     }
 
     // Sair da conta (spec 7.1.6), depois da confirmação. Tudo aqui volta na hora, na thread principal: nenhuma volta
@@ -641,6 +763,7 @@ class MainActivity : ComponentActivity() {
         app.store.clear()             // a conta e a senha (o disco, logo depois, fora da thread principal)
         signedIn = false
         explanationDismissed = false  // a próxima conta pode ser de outra pessoa, que vê a explicação
+        chatTela = null               // nem a tela do chat dela
         endLogin()
         screen = Screen.ENTRAR        // os Recentes ficam; a tela Permissões vem depois do próximo Entrar
     }
@@ -707,8 +830,9 @@ class MainActivity : ComponentActivity() {
                 process.note("Editar conta: a conta nova foi gravada")
                 SipService.start(process)
                 // O serviço continua de pé depois do Editar: sem isto, a consulta esperaria até uma hora pela pessoa
-                // nova.
+                // nova, e o chat ficaria com a pessoa de antes até a próxima volta ao app.
                 process.location.consultarAgora()
+                process.chat.agora()
             },
         )
     }
@@ -733,20 +857,37 @@ class MainActivity : ComponentActivity() {
         /** A notificação de ligação perdida: abre o app no Recentes. */
         const val ACTION_RECENTS = "br.com.starsonic.phone.action.RECENTES"
 
+        /** O toque na notificação de uma conversa do chat: o [EXTRA_CONVERSA] (Long) diz qual. */
+        const val ACTION_CONVERSA = "br.com.starsonic.phone.action.CONVERSA"
+        const val EXTRA_CONVERSA = "conversa"
+
+        /**
+         * As flags da intent das notificações que abrem esta tela ([ACTION_RECENTS] e [ACTION_CONVERSA]): a tarefa do
+         * app, sem o que estiver por cima desta tela, e a tela que já está aberta recebe o toque no [onNewIntent]
+         * ([chatAfterTap]). O launchMode dela é o padrão: sem o SINGLE_TOP, o Android a fecharia e criaria outra. As
+         * duas ficariam juntas por um momento: a nova leria a conversa que a de antes ainda deixava aberta, e a de
+         * antes, ao sair, fecharia a conversa da nova.
+         */
+        const val NOTIFICATION_FLAGS =
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+
         private const val STATE_TAB = "aba"
         private const val STATE_SCREEN = "tela"
         private const val STATE_EDIT_MESSAGE = "aviso-editar"
         private const val STATE_EDIT_RETURN = "volta-editar"
         private const val STATE_PERMISSIONS_RETURN = "volta-permissoes"
+        private const val STATE_CHAT_SCREEN = "tela-chat"
+        private const val STATE_CHAT_RETURN = "volta-chat"
 
         // As telas em que o voltar do Android fica no app ([back]).
         private val INNER_SCREENS =
             setOf(Screen.EDIT, Screen.ABOUT, Screen.SETTINGS, Screen.PERMISSIONS, Screen.CHAT, Screen.EXPLAIN)
 
         // As abas, na ordem da navegação de baixo (BottomNav).
-        private const val TAB_KEYPAD = 0
-        private const val TAB_RECENTS = 1
-        private const val TAB_CONTACTS = 2
+        internal const val TAB_KEYPAD = 0
+        internal const val TAB_RECENTS = 1
+        internal const val TAB_CONTACTS = 2
+        internal const val TAB_CHAT = 3
         private const val RETURN_TO_CALL = "Ligação em andamento. Toque para voltar."
         private const val DO_NOT_DISTURB = "Não perturbe"
         private const val AUTO_ANSWER = "Atender automático"

@@ -13,8 +13,7 @@ import br.com.starsonic.phone.chat.Resposta.Ok
 import br.com.starsonic.phone.chat.Resposta.Recusa
 import br.com.starsonic.phone.chat.Resposta.SemRede
 import br.com.starsonic.phone.chat.Turno
-import br.com.starsonic.phone.core.Clock
-import br.com.starsonic.phone.core.Scheduled
+import br.com.starsonic.phone.core.FakeClock
 import br.com.starsonic.phone.data.Account
 import br.com.starsonic.phone.data.FakePreferences
 import br.com.starsonic.phone.data.FakeSeal
@@ -70,7 +69,7 @@ class LocationControllerTest {
     // O celular ligado ao chat da ACME com a conta 2001; com [entrou], o aparelho já entrou no chat como ela.
     private fun ligar(entrou: Boolean = true) {
         contas.save(conta)
-        chatStore.save(ChatLink(CHAVE, EMPRESA, if (entrou) "2001\nBruno Lima" else null))
+        chatStore.save(ChatLink(CHAVE, EMPRESA, if (entrou) "2001\nBruno Lima" else null, if (entrou) 12L else null))
     }
 
     private fun comecar() {
@@ -337,7 +336,7 @@ class LocationControllerTest {
         minutos(2)    // não deu para entrar como a pessoa nova: nada vai, e a mais nova fica guardada
         assertEquals(1, posicoes.size)
         val maisNova = source.dadas.last()!!
-        api.aoEntrar = Ok(Unit)
+        api.aoEntrar = Ok(12L)
         source.proxima = { null }
         api.chamadas.clear()
         minutos(1)    // entra, consulta, e a guardada vai
@@ -755,7 +754,7 @@ class LocationControllerTest {
         assertFalse(ui.localizando)
         assertEquals(1, posicoes.size)
         // A entrada dá certo: a consulta diz as marcas da pessoa nova, e ela localiza.
-        api.aoEntrar = Ok(Unit)
+        api.aoEntrar = Ok(12L)
         minutos(1)
         assertTrue(ui.localizando)
         assertEquals("2003\nBruno Lima", chatStore.load()?.entrouComo)
@@ -932,70 +931,20 @@ private val PERMITIDAS = Regex(
         "localização desligada no celular|fora do chat|serviço parado)\\))",
 )
 
-/** O relógio falso: só anda com [advance], e cada aviso roda na hora dele, na ordem (os marcados no caminho também). */
-private class FakeClock(private var now: Long) : Clock {
-    private class Task(var at: Long, val order: Long, val action: () -> Unit)
-
-    private val tasks = mutableListOf<Task>()
-    private var count = 0L
-
-    override fun nowMillis() = now
-
-    override fun schedule(delayMillis: Long, action: () -> Unit): Scheduled {
-        val task = Task(now + delayMillis, count++, action)
-        tasks += task
-        return Scheduled { tasks.remove(task) }
-    }
-
-    /**
-     * O celular dorme [millis] ms: a hora da parede anda, e cada aviso marcado atrasa o mesmo tanto (o DeviceClock só
-     * conta o tempo acordado).
-     */
-    fun dormir(millis: Long) {
-        now += millis
-        for (task in tasks) task.at += millis
-    }
-
-    /** O tempo de um trabalho no meio de um aviso (o Keystore, por exemplo): a hora anda, e nenhum aviso roda. */
-    fun passar(millis: Long) {
-        now += millis
-    }
-
-    /**
-     * A hora da parede volta [millis] ms (o celular acertou o relógio): os avisos marcados continuam a vir no mesmo
-     * tempo (o DeviceClock conta o tempo, e não a hora da parede).
-     */
-    fun voltar(millis: Long) {
-        now -= millis
-        for (task in tasks) task.at -= millis
-    }
-
-    fun advance(millis: Long = 0) {
-        val until = now + millis
-        while (true) {
-            val due = tasks.filter { it.at <= until }.minWithOrNull(compareBy<Task>({ it.at }, { it.order })) ?: break
-            tasks.remove(due)
-            now = maxOf(now, due.at)
-            due.action()
-        }
-        now = until
-    }
-}
-
 /** O chat falso: anota cada chamada e cada envio, e responde o que o teste pôs. */
 private class FakeApi : ChatApi {
     val chamadas = mutableListOf<String>()
     val envios = mutableListOf<Envio>()
     var estado: Resposta<EstadoDoChat> = Ok(DENTRO)
     var aoMandar: Resposta<Unit> = Ok(Unit)
-    var aoEntrar: Resposta<Unit> = Ok(Unit)
+    var aoEntrar: Resposta<Long> = Ok(12L)
 
     /** Roda no meio da entrada no chat (o servidor que demora a responder). */
     var duranteAEntrada: () -> Unit = {}
 
     override fun ligar(codigo: String, aparelho: String): Resposta<Ligacao> = error("não usado")
 
-    override fun entrar(chave: String, ramal: String, nome: String): Resposta<Unit> {
+    override fun entrar(chave: String, ramal: String, nome: String): Resposta<Long> {
         chamadas += "entrar:$ramal"
         duranteAEntrada()
         return aoEntrar

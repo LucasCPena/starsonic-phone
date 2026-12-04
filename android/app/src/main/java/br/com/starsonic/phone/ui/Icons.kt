@@ -13,7 +13,8 @@ import androidx.compose.ui.unit.dp
 /**
  * Os ícones de linha do canvas (os SVG de 24 × 24 do app do Windows: traço de 2, pontas e cantos redondos), com os
  * caminhos copiados dos quadros, para o Icon, que os pinta na cor de cada lugar (o tint). Cada um diz onde o canvas o
- * usa (os das telas da ligação que os quadros não mostram vêm do windows/ui/src/icons.tsx). São enfeite
+ * usa (os das telas da ligação que os quadros não mostram vêm do windows/ui/src/icons.tsx; os do chat, do quadro do
+ * chat no celular). São enfeite
  * (contentDescription null), menos os que têm nome: Menu, Apagar, Voltar, Editar conta, Atenção e o sinal de feito das
  * Permissões (Permitida).
  */
@@ -207,6 +208,95 @@ object StarsonicIcons {
 
     /** O símbolo do Bluetooth, no mesmo traço (o Windows não tem: lá, o Áudio é um menu): o fone Bluetooth na ligação. */
     val Bluetooth: ImageVector by lazy { lineIcon("Bluetooth", path("M7 7l10 10-5 5V2l5 5L7 17")) }
+
+    // Os do quadro do chat no celular (o ICONES do gerar.py dele).
+
+    /** O balão de conversa: a aba Chat, a Nova conversa do + e a aba sem conversas. */
+    val Chat: ImageVector by lazy {
+        lineIcon("Chat", path("M21 11.5a8.5 8.5 0 0 1-12.4 7.6L3.5 20.5l1.4-4.8A8.5 8.5 0 1 1 21 11.5z"))
+    }
+
+    /** As duas pessoas do grupo: o Novo grupo (do + e da Nova conversa) e o avatar de um grupo. */
+    val Group: ImageVector by lazy {
+        lineIcon(
+            "Group",
+            circle(9f, 8f, 3.2f),
+            path("M3 19.5c.6-3.3 3-5.2 6-5.2s5.4 1.9 6 5.2"),
+            circle(17f, 9f, 2.6f),
+            path("M15.8 14.3c2.6-.2 4.6 1.4 5.2 4.5"),
+        )
+    }
+
+    /** O clipe: Anexar um arquivo ou uma foto, na conversa. */
+    val Paperclip: ImageVector by lazy {
+        lineIcon(
+            "Paperclip",
+            path(
+                "M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4" +
+                    "l7.9-7.9",
+            ),
+        )
+    }
+
+    /** A seta do Enviar, na conversa. */
+    val Send: ImageVector by lazy { lineIcon("Send", path("M5 12h14M13 6l6 6-6 6")) }
+
+    /** A moldura com a montanha: a Foto da galeria, no clipe, e a foto que ainda não apareceu. */
+    val Image: ImageVector by lazy {
+        lineIcon("Image", rect(3f, 4f, 18f, 16f, 3f), circle(9f, 10f, 2f), path("M21 16l-5-5-9 9"))
+    }
+
+    /** A câmera: Tirar foto, no clipe. */
+    val Camera: ImageVector by lazy {
+        lineIcon(
+            "Camera",
+            path("M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"),
+            circle(12f, 13.5f, 3.5f),
+        )
+    }
+
+    /** A folha com a ponta dobrada: Arquivo, no clipe, e o balão de um arquivo. */
+    val File: ImageVector by lazy {
+        lineIcon("File", path("M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"), path("M14 3v5h5"))
+    }
+
+    /** A seta para baixo na bandeja: Salvar, nos arquivos e na foto grande. */
+    val Download: ImageVector by lazy { lineIcon("Download", path("M12 4v11M7 10l5 5 5-5M5 20h14")) }
+
+    /** A divisa para a esquerda (o "voltar" do quadro do chat): Voltar para as conversas, no alto da conversa. */
+    val ChevronLeft: ImageVector by lazy { lineIcon("ChevronLeft", path("M15 18l-6-6 6-6")) }
+
+    /** Os três pontos ligados: Compartilhar, na foto grande. */
+    val ShareNodes: ImageVector by lazy {
+        lineIcon(
+            "ShareNodes",
+            circle(18f, 5f, 2.5f),
+            circle(6f, 12f, 2.5f),
+            circle(18f, 19f, 2.5f),
+            path("M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"),
+        )
+    }
+
+    /** A seta saindo da caixa: o arquivo que abre com o app que o Android escolher. */
+    val OpenExternal: ImageVector by lazy {
+        lineIcon("OpenExternal", path("M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"))
+    }
+
+    /** A exclamação no círculo: a mensagem Não enviada, na conversa. */
+    val AlertCircle: ImageVector by lazy { lineIcon("AlertCircle", circle(12f, 12f, 9f), path("M12 7.5v5M12 16v.5")) }
+
+    /** O wi-fi riscado: a faixa "Sem conexão com o chat. Tentando de novo…". */
+    val WifiOff: ImageVector by lazy {
+        lineIcon(
+            "WifiOff",
+            path("M3 3l18 18"),
+            path(
+                "M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 4.2-2.5M14.8 10.4A10 10 0 0 1 19 12.9M2 8.8a15 15 0 0 1 " +
+                    "4.5-2.9M12 5a15 15 0 0 1 10 3.8",
+            ),
+            circle(12f, 19.5f, 0.8f),
+        )
+    }
 }
 
 // O fone do canvas (o mesmo no Ligar, no Atender e, virado, no Desligar).

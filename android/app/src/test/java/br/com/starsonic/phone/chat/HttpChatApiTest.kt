@@ -53,8 +53,8 @@ class HttpChatApiTest {
 
     @Test
     fun `joining sends the key as Bearer and the extension and the name`() {
-        val server = server { Reply(200, """{"pessoa":{"id":7,"ramal":"2001","nome":"Recepção","saiu":false}}""") }
-        assertEquals(Resposta.Ok(Unit), api(server).entrar(CHAVE, "2001", "Recepção"))
+        val server = server { Reply(200, """{"pessoa":{"id":12,"ramal":"2001","nome":"Recepção","saiu":false}}""") }
+        assertEquals(Resposta.Ok(12L), api(server).entrar(CHAVE, "2001", "Recepção"))
         val request = server.requests.single()
         assertEquals("POST", request.method)
         assertEquals("/api/v1/pessoas/eu", request.path)
@@ -64,6 +64,22 @@ class HttpChatApiTest {
         assertEquals(setOf("ramal", "nome"), JSONObject(request.body).chaves())
         assertEquals("2001", JSONObject(request.body).getString("ramal"))
         assertEquals("Recepção", JSONObject(request.body).getString("nome"))
+    }
+
+    @Test
+    fun `joining without the person id in the answer is a refusal with its status`() {
+        val semPessoa = server { Reply(200, "{}") }
+        assertEquals(Resposta.Recusa(200, ""), api(semPessoa).entrar(CHAVE, "2001", "Recepção"))
+        val semId = server { Reply(200, """{"pessoa":{"ramal":"2001"}}""") }
+        assertEquals(Resposta.Recusa(200, ""), api(semId).entrar(CHAVE, "2001", "Recepção"))
+    }
+
+    @Test
+    fun `a 429 brings the seconds to wait`() {
+        val limite = server { Reply(429, """{"erro":"limite","esperarSegundos":30}""") }
+        assertEquals(Resposta.Recusa(429, "limite", 30), api(limite).localizacao(CHAVE))
+        val sem = server { Reply(429, """{"erro":"limite"}""") }
+        assertEquals(Resposta.Recusa(429, "limite", null), api(sem).localizacao(CHAVE))
     }
 
     @Test
@@ -139,7 +155,7 @@ class HttpChatApiTest {
         val semCorpo = server { Reply(401) }
         assertEquals(Resposta.Recusa(401, ""), api(semCorpo).localizacao(CHAVE))
         val invalido = server { Reply(400, """{"erro":"invalido","campo":"lat"}""") }
-        assertEquals(Resposta.Recusa(400, "invalido"), api(invalido).ligar("STAR-TEST-0001", "Pixel"))
+        assertEquals(Resposta.Recusa(400, "invalido", campo = "lat"), api(invalido).ligar("STAR-TEST-0001", "Pixel"))
         val lixo = server { Reply(500, "não é JSON") }
         assertEquals(Resposta.Recusa(500, ""), api(lixo).entrar(CHAVE, "2001", "Recepção"))
     }

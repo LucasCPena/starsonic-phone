@@ -24,7 +24,7 @@ class ChatLinkerTest {
     private class FakeApi : ChatApi {
         val chamadas = mutableListOf<String>()
         var aoLigar: Resposta<Ligacao> = Ok(Ligacao("chave-secreta-de-teste", "ACME Comércio Ltda"))
-        var aoEntrar: Resposta<Unit> = Ok(Unit)
+        var aoEntrar: Resposta<Long> = Ok(PESSOA)
         var codigoRecebido: String? = null
         var aparelhoRecebido: String? = null
         var aoLigarFaz: () -> Unit = {}
@@ -40,7 +40,7 @@ class ChatLinkerTest {
             return aoLigar
         }
 
-        override fun entrar(chave: String, ramal: String, nome: String): Resposta<Unit> {
+        override fun entrar(chave: String, ramal: String, nome: String): Resposta<Long> {
             synchronized(chamadas) { chamadas += "entrar:$ramal:$nome" }
             entrarComecou.countDown()
             entrarEsperaPor?.await(10, TimeUnit.SECONDS)
@@ -77,7 +77,38 @@ class ChatLinkerTest {
         assertEquals("STAR-TEST-0001", api.codigoRecebido)
         assertEquals("Pixel de teste", api.aparelhoRecebido)
         assertEquals(listOf("ligar", "entrar:2001:Bruno Lima"), api.chamadas)
-        assertEquals(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima"), store.load())
+        assertEquals(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima", PESSOA), store.load())
+    }
+
+    @Test
+    fun testEntradaGuardaAPessoaQueOServidorDevolveENaoUmaAntiga() {
+        contas.save(comNome)
+        store.save(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima", PESSOA))
+        // O servidor devolve outra pessoa (a anterior saiu do chat e o mesmo ramal virou uma pessoa nova).
+        api.aoEntrar = Ok(77L)
+        assertEquals(Entrada.Entrou, linker.entrarDeNovo())
+        assertEquals(77L, store.load()?.pessoa)
+        assertEquals(Entrada.JaEstava, linker.entrarSePreciso())
+    }
+
+    @Test
+    fun testSemAPessoaEntraDeNovoMesmoComOMesmoRamalENome() {
+        contas.save(comNome)
+        // A ligação da 0.2.1: entrou como a conta, mas ninguém guardou o id da pessoa.
+        store.save(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima"))
+        assertEquals(Entrada.Entrou, linker.entrarSePreciso())
+        assertEquals(listOf("entrar:2001:Bruno Lima"), api.chamadas)
+        assertEquals(PESSOA, store.load()?.pessoa)
+        assertEquals(Entrada.JaEstava, linker.entrarSePreciso())
+        assertEquals(1, api.chamadas.size)
+    }
+
+    @Test
+    fun testComOMesmoRamalENomeEAPessoaJaEstava() {
+        contas.save(comNome)
+        store.save(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima", PESSOA))
+        assertEquals(Entrada.JaEstava, linker.entrarSePreciso())
+        assertTrue(api.chamadas.isEmpty())
     }
 
     @Test
@@ -171,7 +202,7 @@ class ChatLinkerTest {
             assertEquals(ResultadoDaLigacao.Ligado("ACME Comércio Ltda"), linker.ligar("X", null))
             assertEquals(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", null), store.load())
         }
-        api.aoEntrar = Ok(Unit)
+        api.aoEntrar = Ok(PESSOA)
         assertEquals(Entrada.Entrou, linker.entrarSePreciso())
         assertEquals("2001\nBruno Lima", store.load()?.entrouComo)
     }
@@ -187,7 +218,7 @@ class ChatLinkerTest {
     @Test
     fun testContaMudouEntraDeNovo() {
         contas.save(comNome)
-        store.save(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima"))
+        store.save(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima", PESSOA))
         assertEquals(Entrada.JaEstava, linker.entrarSePreciso())
         assertTrue(api.chamadas.isEmpty())
         contas.save(comNome.copy(ramal = "2003"))
@@ -200,7 +231,7 @@ class ChatLinkerTest {
     @Test
     fun testOutroRamalTiraAMarcaDaExplicacao() {
         contas.save(comNome)
-        store.save(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima"))
+        store.save(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima", PESSOA))
         store.marcarExplicacaoVista()
         // O mesmo ramal entra de novo (o nome mudou, ou o servidor esqueceu a pessoa): a marca fica.
         contas.save(comNome.copy(nome = "Bruno L. Lima"))
@@ -214,7 +245,7 @@ class ChatLinkerTest {
         assertEquals(Entrada.SemRede, linker.entrarSePreciso())
         assertTrue(store.explicacaoVista())
         // Outro ramal entrou: o celular passou para outra pessoa, e a explicação é de novo para ela.
-        api.aoEntrar = Ok(Unit)
+        api.aoEntrar = Ok(PESSOA)
         assertEquals(Entrada.Entrou, linker.entrarSePreciso())
         assertFalse(store.explicacaoVista())
         assertEquals("2003\nBruno Lima", store.load()?.entrouComo)
@@ -229,7 +260,7 @@ class ChatLinkerTest {
     @Test
     fun testEntrarDeNovoMesmoJaTendoEntrado() {
         contas.save(comNome)
-        val entrou = ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima")
+        val entrou = ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima", PESSOA)
         store.save(entrou)
         assertEquals(Entrada.JaEstava, linker.entrarSePreciso())
         assertTrue(api.chamadas.isEmpty())
@@ -376,5 +407,9 @@ class ChatLinkerTest {
         assertNull(store.load())
         assertTrue(chatPrefs.values.isEmpty())
         assertEquals(listOf("ligar"), api.chamadas)
+    }
+
+    private companion object {
+        const val PESSOA = 12L
     }
 }

@@ -13,7 +13,7 @@ import org.junit.Test
 class ChatStoreTest {
     private val preferences = FakePreferences()
     private val store = PreferencesChatStore(preferences, FakeSeal())
-    private val link = ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima")
+    private val link = ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima", 12L)
 
     @Test
     fun testChaveCifrada() {
@@ -30,6 +30,31 @@ class ChatStoreTest {
         store.save(link)
         store.save(link.copy(entrouComo = null))
         assertNull("o save sem entrouComo apaga o anterior", store.load()?.entrouComo)
+    }
+
+    @Test
+    fun testPessoaGravadaELida() {
+        store.save(link)
+        assertEquals(12L, store.load()?.pessoa)
+        store.save(link.copy(pessoa = 40_000_000_000L))
+        assertEquals("um id maior que um Int", 40_000_000_000L, store.load()?.pessoa)
+        store.save(link.copy(pessoa = null))
+        assertNull("o save sem pessoa apaga a anterior", store.load()?.pessoa)
+    }
+
+    @Test
+    fun testLigacaoDaVersaoAnteriorVoltaSemPessoa() {
+        // A 0.2.1 gravava só a chave, a empresa e o entrou-como: sem a chave nova.
+        store.save(link)
+        preferences.edit().remove("pessoa").commit()
+        val lida = store.load()
+        assertEquals("2001\nBruno Lima", lida?.entrouComo)
+        assertNull(lida?.pessoa)
+    }
+
+    @Test
+    fun testToStringNaoTemChaveNemPessoa() {
+        assertEquals("ChatLink(empresa=ACME Comércio Ltda)", link.toString())
     }
 
     @Test

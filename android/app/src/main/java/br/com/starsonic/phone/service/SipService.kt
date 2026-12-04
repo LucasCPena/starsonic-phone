@@ -65,8 +65,9 @@ import kotlinx.coroutines.launch
  *   que o pjsua repete sozinho, mas até 300 s depois (408, 503 e as outras de [Connection]), a renovação vai na hora,
  *   com rede: abrir o app tenta de novo. Sem conta gravada, sai na hora.
  * - Parar ([stop], o Sair) tira a conta do motor ([Connection.release]); o motor fica de pé.
+ * - A localização e o chat da pessoa ([App.chat]) começam e param com o serviço.
  * - O [NetworkMonitor] refaz o registro nas trocas de rede e marca "Sem internet"; com rede (no começo e na volta
- *   dela), a localização consulta o servidor.
+ *   dela), a localização consulta o servidor. O chat sabe da rede: sem ela, não tenta conectar.
  * - Com a conta gravada e com rede, segura o processador acordado ([KeepAwake], wake lock parcial
  *   "starsonic:conexao"; spec 7.2, item 6): com a tela apagada, a renovação do registro e o keep-alive não
  *   param. Sem rede, ou depois de parar, solta. Solta também depois de uma recusa do registro que o pjsua não repete
@@ -118,16 +119,20 @@ class SipService : Service() {
         // O processador fica acordado enquanto o celular localiza (o ciclo de cada minuto), com ou sem registro.
         app.location.start()
         scope.launch { app.location.ui.map { it.localizando }.distinctUntilChanged().collect(keepAwake::setLocating) }
+        // O chat da pessoa também (spec 4.2 do chat): as mensagens chegam com o app fechado enquanto há uma conta.
+        app.chat.start()
         // Na hora, na thread que mudou o estado: depois de uma recusa que o pjsua não repete, o processador dorme; com
         // um REGISTER novo a caminho (a troca de rede, outra conta), acorda antes de o motor mandá-lo.
         app.connection.claim(this, keepAwake::setRenewing)
         // Na hora, dentro do aviso do Android: na volta da rede, o processador fica acordado antes de o motor
         // registrar de novo, e a localização consulta o servidor (E38): os avisos dela só contam o tempo acordado, e
-        // uma noite sem rede atrasaria o começo do expediente (ou um Retomar) até a consulta da hora.
+        // uma noite sem rede atrasaria o começo do expediente (ou um Retomar) até a consulta da hora. O chat não tenta
+        // sem rede e tenta logo na volta dela.
         monitor = NetworkMonitor(app.connection) { online ->
             keepAwake.setOnline(online)
             app.connection.setOnline(this, online)
             if (online) app.location.consultarAgora()
+            app.chat.redeMudou(online)
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
@@ -176,6 +181,7 @@ class SipService : Service() {
         keepAwake.close()   // o processador volta a dormir (de vez para este serviço)
         app.connection.release(this)
         app.location.stop()   // as consultas e o GPS param com o serviço
+        app.chat.stop()   // o canal fecha, e a memória e os avisos do chat somem
         worker.execute { monitor.stop() }   // na mesma thread que o ligou, depois dele
         worker.shutdown()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)

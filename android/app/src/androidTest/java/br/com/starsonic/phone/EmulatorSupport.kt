@@ -41,6 +41,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
 import br.com.starsonic.phone.main.MainActivity
 import br.com.starsonic.phone.service.SipService
 import java.io.BufferedReader
@@ -50,6 +52,7 @@ import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.Socket
+import java.util.regex.Pattern
 import org.junit.Assert.assertTrue
 
 /**
@@ -68,6 +71,9 @@ import org.junit.Assert.assertTrue
  * ([insertContact]).
  *
  * Para o Bipe ao digitar: o que o app fez com cada tecla ([keyToneLog]) e o modo de toque do celular ([withRingerMode]).
+ *
+ * Para os testes de ponta a ponta com o chat (o LocationFlowTest e o ChatFlowTest): a limpeza em partes ([cleanUp]), a
+ * ligação ao chat esquecida também no disco ([forgetTheChat]) e os textos da tela para as falhas ([visibleTexts]).
  */
 class Emulator(private val compose: ComposeTestRule) {
     val app: App = ApplicationProvider.getApplicationContext()
@@ -352,6 +358,51 @@ class Emulator(private val compose: ComposeTestRule) {
             .sendStatus(0, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, line) })
     }
 
+    // A limpeza e as falhas dos testes de ponta a ponta com o chat.
+
+    /**
+     * A ligação ao chat (e a marca da explicação) sai do celular, também do disco (o arquivo "chat" fica sem nada): um
+     * processo novo do app, sem o chat de teste, falaria com o chat de verdade.
+     */
+    fun forgetTheChat() {
+        app.chatStore.clear()
+        val file = File(app.dataDir, "shared_prefs/chat.xml")
+        waitUntil("a ligação ao chat fora do disco", details = { "O arquivo: ${fileText(file)}" }) {
+            fileText(file)?.contains("name=") != true
+        }
+    }
+
+    private fun fileText(file: File): String? =
+        try {
+            file.readText()
+        } catch (e: IOException) {
+            null
+        }
+
+    /** Os textos da tela agora (do app, ou de uma janela do Android por cima dele), para as falhas. */
+    fun visibleTexts(): String =
+        try {
+            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).findObjects(By.text(ANY_TEXT))
+                .mapNotNull { runCatching { it.text }.getOrNull() }
+                .joinToString(" | ")
+                .take(TEXTS_CHARS)
+        } catch (e: RuntimeException) {
+            "(sem os textos: $e)"
+        }
+
+    /** Roda cada parte da limpeza, mesmo que uma anterior falhe; a primeira falha sobe no fim. */
+    fun cleanUp(vararg parts: () -> Unit) {
+        var failure: Throwable? = null
+        for (part in parts) {
+            try {
+                part()
+            } catch (e: Throwable) {
+                if (failure == null) failure = e
+            }
+        }
+        failure?.let { throw it }
+    }
+
     // As fotos das telas (R19) e o que os testes do visual mudam no emulador: a tela, a letra e o tema.
 
     /**
@@ -522,6 +573,10 @@ class Emulator(private val compose: ComposeTestRule) {
 
         // As linhas da árvore da tela numa falha: com 30, a tela Entrar parava no campo do servidor (run 40477577855).
         const val SCREEN_LINES = 90
+
+        // Os textos da tela numa falha ([visibleTexts]): até quantos caracteres, e o padrão que acha qualquer texto.
+        const val TEXTS_CHARS = 1_000
+        val ANY_TEXT: Pattern = Pattern.compile(".+", Pattern.DOTALL)
 
         const val RAW_CONTACTS = "content://com.android.contacts/raw_contacts"
         const val DATA = "content://com.android.contacts/data"
