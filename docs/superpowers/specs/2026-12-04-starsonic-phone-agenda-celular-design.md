@@ -161,8 +161,9 @@ A
 - **A lista vai a todo aparelho ativo da empresa** que pedir, PC ou celular, com ou sem uma pessoa entrada. O PC não
   pede nesta versão (seção 6.3).
 - **O celular só baixa o que mudou:** a lista tem uma versão, e o celular manda a que tem (seção 6.1).
-- **A troca de pessoa no mesmo celular não apaga a lista:** a empresa é a mesma. Desligar o celular do chat (Desligar,
-  Sair ou um aparelho tirado) apaga.
+- **A lista vale enquanto o celular está ligado ao chat da empresa.** A troca de pessoa e o Sair da conta não a apagam,
+  porque a ligação ao chat fica, como no chat. O celular tirado do chat pelo técnico (o 401 `chave`) perde a lista junto
+  com a ligação.
 
 ## 5. Os caminhos
 
@@ -215,7 +216,8 @@ A
     - a cada 60 minutos com o serviço de pé.
   - **Como confere:** pede `GET /api/v1/empresa/contatos` com a versão que tem.
   - **Onde guarda:** a última lista recebida, num arquivo privado do app fora do cache, e lê esse arquivo na abertura.
-  - **O 401 `chave`** apaga a lista, como apaga a ligação.
+  - **O 401 `chave`** apaga a lista, como apaga a ligação. Sem a ligação gravada, ou com a de outra empresa, a lista
+    guardada não vale: a leitura apaga o arquivo e não devolve nada.
   - **Uma falha de rede** deixa a lista como está.
 - **Os nomes:**
   - A procura do nome de um número olha a agenda do celular e, sem nome, a lista da empresa (seção 4.1). É uma fonte só
@@ -235,7 +237,7 @@ Não muda nesta versão. Ele continua lendo a planilha do link das Configuraçõ
 
 - **A lista é da empresa.** Só um aparelho ativo dessa empresa a recebe. Ela fica no banco do servidor, como as
   mensagens, e entra na cópia do banco.
-- **No celular,** ela fica num arquivo privado do app e sai quando o celular é desligado do chat. Ela nunca vai ao
+- **No celular,** ela fica num arquivo privado do app e sai quando o celular é tirado do chat. Ela nunca vai ao
   diagnóstico.
 - **O link pode ter uma chave do Google** (o `resourcekey`). Ele fica só no banco e na página da empresa: nunca no log.
 - **O leitor do servidor:**
@@ -275,7 +277,7 @@ Não muda nesta versão. Ele continua lendo a planilha do link das Configuraçõ
   - a mudança na planilha chegando ao celular;
   - o Tirar a lista;
   - a troca de pessoa (a lista fica);
-  - o Desligar do chat (a lista sai).
+  - o celular tirado do chat na página da empresa (a lista sai).
 
 ## 9. A entrega
 
@@ -313,7 +315,7 @@ A ordem de publicar é o servidor 0.5.0 antes do Android 0.2.3, ou os dois junto
 3. **Os filtros:** Todos, Meus e Empresa, com os nomes do PC. O Meus é a agenda do celular.
 4. **O "+" abre o app de contatos do Android,** e o celular não ganha contatos próprios do app, nem importar e exportar.
 5. **As sugestões do Teclado** ficam sem a lista da empresa, como no PC.
-6. **A lista fica na troca de pessoa e sai no Desligar do chat.**
+6. **A lista fica na troca de pessoa e no Sair, e sai com o celular tirado do chat,** como a ligação ao chat.
 7. **O modo de teste do servidor aceita `http://127.0.0.1`,** para o teste de ponta a ponta servir uma planilha local.
 8. **O PC não muda nesta versão.**
 9. **Sem um aviso novo no canal do chat:** o celular confere ao abrir, ao voltar ao app e de hora em hora, e a
