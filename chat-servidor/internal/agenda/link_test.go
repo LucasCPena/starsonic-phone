@@ -92,7 +92,8 @@ func TestFonteDe_GooglePublicadoNaWebViraOCSVPublicado(t *testing.T) {
 		{"https://docs.google.com/spreadsheets/d/e/2PACX-1vXyz/pubhtml", TipoGooglePublicado,
 			"https://docs.google.com/spreadsheets/d/e/2PACX-1vXyz/pub?output=csv"},
 		{"https://docs.google.com/spreadsheets/d/e/2PACX-1vXyz/pub?gid=0&single=true&output=xlsx",
-			TipoGooglePublicado, "https://docs.google.com/spreadsheets/d/e/2PACX-1vXyz/pub?output=csv&gid=0&single=true"},
+			TipoGooglePublicado,
+			"https://docs.google.com/spreadsheets/d/e/2PACX-1vXyz/pub?output=csv&gid=0&single=true"},
 		// O que a janela "Publicar na Web" dá de uma aba só.
 		{"https://docs.google.com/spreadsheets/d/e/2PACX-1vXyz/pubhtml?gid=123&single=true", TipoGooglePublicado,
 			"https://docs.google.com/spreadsheets/d/e/2PACX-1vXyz/pub?output=csv&gid=123&single=true"},
@@ -227,7 +228,8 @@ func TestFonteDe_DropboxGanhaDl1(t *testing.T) {
 
 func TestFonteDe_OutroHttpsFicaComoEstaSemOFragmento(t *testing.T) {
 	conferirFontes(t, []linhaDeFonte{
-		{"https://intranet.empresa.com.br/contatos.csv#topo", TipoOutro, "https://intranet.empresa.com.br/contatos.csv"},
+		{"https://intranet.empresa.com.br/contatos.csv#topo", TipoOutro,
+			"https://intranet.empresa.com.br/contatos.csv"},
 		{"https://intranet.empresa.com.br/contatos.csv", TipoOutro, "https://intranet.empresa.com.br/contatos.csv"},
 		{"https://intranet.empresa.com.br/lista?formato=csv&x=1#a", TipoOutro,
 			"https://intranet.empresa.com.br/lista?formato=csv&x=1"},
