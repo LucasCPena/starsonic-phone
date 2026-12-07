@@ -98,6 +98,61 @@ class AgendaDaEmpresaTest {
         assertEquals(listOf("lista da empresa: 3 contatos"), notas)
     }
 
+    private fun avisar(versao: String) {
+        agenda.avisoDoServidor(versao)
+        clock.advance()
+    }
+
+    @Test
+    fun avisoComAMesmaVersaoNaoPede() {
+        ligar()
+        guardar(V1)
+        comecar()
+        api.pedidos.clear()
+        notas.clear()
+        avisar("v1")
+        assertTrue(api.pedidos.isEmpty())
+        assertEquals(listOf("lista da empresa: aviso sem mudança"), notas)
+        // Sem lista, o aviso vazio é a mesma versão.
+        agenda.apagar()
+        clock.advance()
+        avisar("")
+        assertTrue(api.pedidos.isEmpty())
+    }
+
+    @Test
+    fun avisoComOutraVersaoConfere() {
+        ligar()
+        guardar(V1)
+        comecar()
+        api.pedidos.clear()
+        api.resposta = nova(V2)
+        avisar("v2")
+        assertEquals(listOf(CHAVE to "v1"), api.pedidos)
+        assertEquals(V2, agenda.lista.value)
+        assertEquals(V2, noDisco())
+    }
+
+    @Test
+    fun avisoComVersaoVaziaTiraALista() {
+        ligar()
+        guardar(V1)
+        comecar()
+        api.pedidos.clear()
+        api.resposta = nova(ListaGuardada("", 0, emptyList()))
+        avisar("")
+        assertEquals(listOf(CHAVE to "v1"), api.pedidos)
+        assertNull(agenda.lista.value)
+        assertFalse(caminho.exists())
+    }
+
+    @Test
+    fun avisoSemLigacaoNaoPede() {
+        avisar("v2")
+        assertTrue(api.pedidos.isEmpty())
+        assertNull(agenda.lista.value)
+    }
+
     @Test
     fun `a 304 keeps the list and the request carried its version`() {
         ligar()

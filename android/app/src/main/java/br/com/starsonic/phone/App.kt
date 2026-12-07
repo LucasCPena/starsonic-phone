@@ -357,6 +357,9 @@ class App : Application() {
             redeDosDownloads = redeDosDownloads,
             limparArquivos = pastaDoChat::limparTudo,
             note = ::note,
+            listaDaEmpresa = { v ->
+                if (v == null) agendaDaEmpresa.conferirAgora() else agendaDaEmpresa.avisoDoServidor(v)
+            },
         )
     }
 

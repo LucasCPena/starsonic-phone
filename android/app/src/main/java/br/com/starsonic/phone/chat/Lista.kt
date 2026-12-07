@@ -57,7 +57,7 @@ fun aplicar(conversas: List<Conversa>, e: DaLista, contaComoNaoLida: (Mensagem) 
             is Evento.ConversaMudou ->
                 return igual.copy(conversas = ordenar(conversas.filter { it.id != ev.conversa.id } + ev.conversa))
             is Evento.ConversaSaiu -> return igual.copy(conversas = conversas.filter { it.id != ev.conversa })
-            is Evento.ComputadorNovo, Evento.Fora -> return igual
+            is Evento.ComputadorNovo, is Evento.ListaDeContatos, Evento.Fora -> return igual
         }
     }
 }

@@ -25,6 +25,9 @@ sealed interface Evento {
         override fun toString(): String = "ComputadorNovo"
     }
 
+    /** A lista de contatos da empresa mudou. A [versao] é a da lista de agora no servidor ("" sem lista). */
+    data class ListaDeContatos(val versao: String) : Evento
+
     /** Este computador saiu do chat. */
     data object Fora : Evento
 }
@@ -41,6 +44,7 @@ fun eventoDe(texto: String): Evento? = try {
         "conversa" -> Evento.ConversaMudou(conversaDe(json.get("conversa") as? JSONObject ?: return null))
         "conversaSaiu" -> Evento.ConversaSaiu(json.inteiro("conversa"))
         "computadorNovo" -> Evento.ComputadorNovo(json.get("computador") as? String ?: return null)
+        "listaDeContatos" -> Evento.ListaDeContatos(json.get("versao") as? String ?: return null)
         "fora" -> Evento.Fora
         else -> null
     }
