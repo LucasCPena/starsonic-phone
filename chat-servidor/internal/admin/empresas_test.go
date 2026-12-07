@@ -178,6 +178,15 @@ func TestApagarEmpresa(t *testing.T) {
 	doAbel := p.a.Enviar(kAbel, "proposta.pdf", "application/pdf", []byte("%PDF-1.4 de teste"))
 	duplaOutra := criarConversa(t, p.a, kAbel, map[string]any{"tipo": "dupla", "com": bruna.ID})
 	enviarArquivo(t, p.a, kAbel, duplaOutra, "o-1", doAbel.ID)
+	// Um link de lista de contatos em cada empresa.
+	for _, d := range []struct {
+		empresa int64
+		link    string
+	}{{acme.ID, "https://exemplo.com.br/acme.csv"}, {outra.ID, "https://exemplo.com.br/outra.csv"}} {
+		if err := p.a.Banco.GuardarLinkDaLista(t.Context(), d.empresa, d.link); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cAna := p.a.Conectar(kAna)
 	daOutra := linhas(p, outra.ID)
 	for tabela, c := range linhas(p, acme.ID) {
