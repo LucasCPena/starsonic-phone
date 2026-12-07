@@ -83,7 +83,8 @@ func (p *painel) cartaoDaLista(r *http.Request, empresaID int64, agora time.Time
 
 // POST /admin/empresas/{id}/planilha: guarda o link da planilha e pede a leitura. O campo vazio faz o mesmo que o
 // "Tirar a lista". Um link que o leitor não abriria (que não é https://, que passa de 2048 bytes, ou cujo endereço o
-// Go recusa) mostra a página de erro e não muda nada.
+// Go recusa) mostra a página de erro e não muda nada. O link vale como foi colado, e é guardado limpo, sem os brancos e
+// as aspas das pontas (o agenda.Colado): o FonteDe dá o mesmo endereço para os dois.
 func (p *painel) salvarPlanilha(w http.ResponseWriter, r *http.Request, s sessao) {
 	e, ok := p.empresaDoCaminho(w, r, s)
 	if !ok {
@@ -103,7 +104,7 @@ func (p *painel) salvarPlanilha(w http.ResponseWriter, r *http.Request, s sessao
 		p.erro(w, s, http.StatusBadRequest, tituloLinkInvalido, textoLinkInvalido)
 		return
 	}
-	if err := p.banco.GuardarLinkDaLista(r.Context(), e.ID, link); err != nil {
+	if err := p.banco.GuardarLinkDaLista(r.Context(), e.ID, agenda.Colado(link)); err != nil {
 		p.erroDoBanco(w, r, s, err)
 		return
 	}

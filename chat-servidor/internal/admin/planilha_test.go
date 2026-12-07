@@ -164,12 +164,14 @@ func TestPlanilha_SalvarTiraOsBrancosDasPontas(t *testing.T) {
 	salvarLink(t, n, leitor, pagina, colado)
 
 	l, tem := listaDoBanco(t, p, e.ID)
-	if !tem || l.Link != "\""+pl.link()+"\"" {
-		t.Fatalf("o link guardado = %q; queria o colado sem os brancos das pontas", l.Link)
+	if !tem || l.Link != pl.link() {
+		t.Fatalf("o link guardado = %q; queria o colado sem os brancos e sem as aspas das pontas", l.Link)
 	}
 	if l.Quantos != 3 || l.Erro != "" {
 		t.Fatalf("a leitura não aconteceu: %+v", l)
 	}
+	// O campo mostra o link limpo.
+	esperarTextos(t, paginaDe(t, n, pagina), `value="`+pl.link()+`"`)
 }
 
 func TestPlanilha_LinkInvalidoNaoMudaNada(t *testing.T) {

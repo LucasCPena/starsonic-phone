@@ -1,6 +1,7 @@
-// Package agenda lê a lista de contatos da empresa ("a agenda") da planilha que cada empresa cola em Configurações.
-// Este arquivo porta as regras do link do app do PC (starsonic/desktop/ListaEmpresa.cpp): o que a pessoa colou vira o
-// endereço que o servidor baixa, e a resposta HTTP já lida vira o resultado da busca.
+// Package agenda lê a lista de contatos da empresa ("a agenda") da planilha cujo link o técnico cola na página da
+// empresa, na administração do chat. Este arquivo porta as regras do link do app do PC
+// (starsonic/desktop/ListaEmpresa.cpp): o que a pessoa colou vira o endereço que o servidor baixa, e a resposta HTTP
+// já lida vira o resultado da busca.
 //
 // Nenhum link, endereço ou id daqui vai a um log ou a uma mensagem de erro: o link pode levar o resourcekey do Google.
 package agenda
@@ -146,9 +147,9 @@ func LimparBrancos(texto string) string {
 	return texto
 }
 
-// colado é o link como a pessoa colou: sem os brancos das pontas e sem as aspas em volta (o "Copiar como caminho" do
-// Explorer), nem os brancos de dentro delas. Porta o Pasted do PC.
-func colado(link string) string {
+// Colado é o link como a pessoa colou: sem os brancos das pontas e sem as aspas em volta (o "Copiar como caminho" do
+// Explorer), nem os brancos de dentro delas. Porta o Pasted do PC. A página da empresa guarda o link assim.
+func Colado(link string) string {
 	texto := LimparBrancos(link)
 	if len(texto) >= 2 && texto[0] == '"' && texto[len(texto)-1] == '"' {
 		texto = LimparBrancos(texto[1 : len(texto)-1])
@@ -403,7 +404,7 @@ func FonteDe(link string, teste bool) (Fonte, bool) {
 	if len(trecho) > tamanhoMaximoDoLink {
 		return Fonte{}, false
 	}
-	texto := colado(trecho)
+	texto := Colado(trecho)
 	if url, ok := abrirLink(texto, "https"); ok {
 		return fonteDoEndereco(url), true
 	}
