@@ -32,9 +32,7 @@ interface ContactsSource {
  * maiúsculas e acentos) ou, num texto sem letras, os que têm um número com os dígitos dele; "" dá todos.
  */
 fun searchContacts(all: List<Contact>, text: String): List<Contact> {
-    // A ordem alfabética do português (os acentos só desempatam); um Collator por busca (ele não é para várias threads).
-    val alphabetical = Collator.getInstance(Locale.forLanguageTag("pt-BR")).apply { strength = Collator.SECONDARY }
-    val listed = all.filter { it.numbers.isNotEmpty() }.sortedWith(compareBy(alphabetical) { it.name })
+    val listed = all.filter { it.numbers.isNotEmpty() }.sortedWith(compareBy(alphabeticalOrder()) { it.name })
     val wanted = text.trim()
     if (wanted.isEmpty()) return listed
     val name = fold(wanted)
@@ -43,6 +41,12 @@ fun searchContacts(all: List<Contact>, text: String): List<Contact> {
         name in fold(contact.name) || (digits.isNotEmpty() && contact.numbers.any { digits in digitsOf(it) })
     }
 }
+
+/**
+ * A ordem alfabética dos contatos, a do português: sem diferença de maiúsculas, e os acentos só desempatam. Um Collator
+ * novo a cada busca: ele não é para várias threads.
+ */
+internal fun alphabeticalOrder(): Collator = Collator.getInstance(PT_BR).apply { strength = Collator.SECONDARY }
 
 /** Só os dígitos de [text] (um número sem os separadores, o "+", o "*" e o "#"). */
 fun digitsOf(text: String): String = text.filter(Char::isDigit)
@@ -67,8 +71,8 @@ fun groupLetter(name: String): String {
     return if (letter != null && letter in 'A'..'Z') letter.toString() else "#"
 }
 
-// O texto sem maiúsculas e sem acentos, para comparar nomes ("João" e "joao" são iguais).
-private fun fold(text: String): String =
+/** O texto sem maiúsculas e sem acentos, para comparar nomes ("João" e "joao" são iguais). */
+internal fun fold(text: String): String =
     Normalizer.normalize(text, Normalizer.Form.NFD).replace(MARKS, "").lowercase(Locale.ROOT)
 
 private val MARKS = Regex("\\p{Mn}+")

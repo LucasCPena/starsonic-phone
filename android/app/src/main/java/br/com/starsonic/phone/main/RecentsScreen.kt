@@ -1,7 +1,6 @@
 package br.com.starsonic.phone.main
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
@@ -9,14 +8,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -31,26 +26,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
 import br.com.starsonic.phone.contacts.ContactsSource
 import br.com.starsonic.phone.data.CallKind
 import br.com.starsonic.phone.data.Recent
 import br.com.starsonic.phone.data.RecentsStore
+import br.com.starsonic.phone.ui.FilterPill
 import br.com.starsonic.phone.ui.ListEmptyText
 import br.com.starsonic.phone.ui.ListGroupTitle
 import br.com.starsonic.phone.ui.ListRow
 import br.com.starsonic.phone.ui.ListRowSub
 import br.com.starsonic.phone.ui.ListRowTitle
 import br.com.starsonic.phone.ui.LocalStarsonicColors
-import br.com.starsonic.phone.ui.PlusJakartaSans
 import br.com.starsonic.phone.ui.RowIconButton
 import br.com.starsonic.phone.ui.Starsonic
 import br.com.starsonic.phone.ui.StarsonicIcons
@@ -120,25 +107,6 @@ private fun Filters(missedOnly: Boolean, missed: Int, onChange: (Boolean) -> Uni
     }
 }
 
-// Uma pílula de filtro (o .pill do canvas): 36 dp, com contorno; a escolhida ([selected]) no pill-on do tema.
-@Composable
-private fun FilterPill(text: String, selected: Boolean, tag: String, onClick: () -> Unit) {
-    val colors = LocalStarsonicColors.current
-    Box(
-        Modifier
-            .heightIn(min = 36.dp)
-            .clip(CircleShape)
-            .background(if (selected) colors.pillOnBackground else Color.Transparent)
-            .border(1.dp, if (selected) colors.pillOnBackground else colors.border, CircleShape)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .testTag(tag)
-            .padding(horizontal = 1.dp + 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, style = PillLabel, color = if (selected) colors.pillOnText else colors.textMuted)
-    }
-}
-
 // Uma ligação do Recentes (tag recente), com o nome [name] (o do contato ou o da central; vazio: só o número). O
 // nome, o ramal e o tipo são textos à parte (o leitor de tela e os testes os acham como estão).
 @Composable
@@ -200,15 +168,6 @@ private fun <T> List<T>.groupConsecutive(key: (T) -> String): List<Pair<String, 
     }
     return groups
 }
-
-// .pill
-private val PillLabel = TextStyle(
-    fontFamily = PlusJakartaSans,
-    fontSize = 13.sp,
-    fontWeight = FontWeight.SemiBold,
-    lineHeight = 1.em,
-    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
-)
 
 private const val EMPTY = "Nenhuma ligação ainda."
 private const val ALL = "Todas"

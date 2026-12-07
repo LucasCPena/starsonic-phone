@@ -3,6 +3,7 @@ package br.com.starsonic.phone.main
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
+import android.provider.ContactsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -98,6 +99,8 @@ import br.com.starsonic.phone.update.UpdateNotification
 import br.com.starsonic.phone.update.UpdateUi
 import br.com.starsonic.phone.update.heldDuringCalls
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -109,11 +112,12 @@ import kotlinx.coroutines.withContext
  *   Sair), a tela Permissões, se falta alguma coisa; dela, a tela principal.
  * - Com conta, a tela principal no visual do Windows (spec 3): o cabeçalho da marca com o menu, o cartão da conta (a
  *   bolinha, o ramal e a linha do status) e as pílulas Não perturbe e Atender automático (spec 4 e 5); a faixa de
- *   avisos; as abas Teclado (com o Rediscar, spec 6), Recentes, Contatos (a agenda do celular, spec da 0.2, 7.5) e
- *   Chat (a spec do chat no celular, 3.1), com a volta para a ligação em andamento; e a navegação de baixo, com o
- *   número de não lidas do chat. A notificação de ligação perdida abre o Recentes ([ACTION_RECENTS]). O menu do
- *   cabeçalho tem Configurações e Sobre (spec 3.3). Com a letra grande numa tela pequena, o cabeçalho e as faixas sobem
- *   junto com a aba quando tomam a tela ([ScrollAwayHeader], F3).
+ *   avisos; as abas Teclado (com o Rediscar, spec 6), Recentes, Contatos (a agenda do celular, spec da 0.2, 7.5, com
+ *   a lista da empresa; o "+" abre a tela de contato novo do app de contatos do Android e, num celular sem um, mostra o
+ *   aviso por 2 s) e Chat (a spec do chat no celular, 3.1), com a volta para a ligação em andamento; e a navegação de
+ *   baixo, com o número de não lidas do chat. A notificação de ligação perdida abre o Recentes ([ACTION_RECENTS]). O
+ *   menu do cabeçalho tem Configurações e Sobre (spec 3.3). Com a letra grande numa tela pequena, o cabeçalho e as
+ *   faixas sobem junto com a aba quando tomam a tela ([ScrollAwayHeader], F3).
  * - O chat: as telas dele (a conversa, a nova conversa, o novo grupo, o pôr pessoas, os membros e a foto grande) ficam
  *   por cima da tela principal, sem o cabeçalho e sem a navegação de baixo ([chatTela], com o voltar do Android dentro
  *   delas, [ChatPorCima]). A conversa escolhe os anexos nos apps do Android (a galeria, a câmera e os arquivos, pelos
@@ -217,6 +221,11 @@ class MainActivity : ComponentActivity() {
 
     // A aba da tela principal (a notificação de perdida pede o Recentes).
     private var tab by mutableIntStateOf(TAB_KEYPAD)
+
+    // O aviso do "+" da aba Contatos num celular sem um app de contatos ("" sem ele) e a espera que o tira. Só na
+    // thread principal.
+    private var contactsMessage by mutableStateOf("")
+    private var contactsMessageEnd: Job? = null
 
     private lateinit var logins: LoginSessions
 
@@ -347,6 +356,7 @@ class MainActivity : ComponentActivity() {
                             }
                             CompanyChatScreen(
                                 ui = app.location.ui.collectAsState().value,
+                                lista = app.agendaDaEmpresa.lista.collectAsState().value,
                                 needsName = needsName,
                                 link = { code, name ->
                                     withContext(Dispatchers.IO) { app.chatLinker.ligar(code, name) }
@@ -518,8 +528,10 @@ class MainActivity : ComponentActivity() {
             }
         }
         val message by app.calls.endMessage.collectAsState()
-        // Os nomes do Recentes e do Rediscar se refazem quando a lista da empresa chega ou muda (a versão dela).
-        val nomesMudaram = app.agendaDaEmpresa.lista.collectAsState().value?.versao
+        // A lista da empresa: a aba Contatos a mostra, e os nomes do Recentes e do Rediscar se refazem quando ela chega
+        // ou muda (a versão dela).
+        val listaDaEmpresa by app.agendaDaEmpresa.lista.collectAsState()
+        val nomesMudaram = listaDaEmpresa?.versao
         val update by app.updater.ui.collectAsState()
         val (redial, redialName) = rememberRedial(app.recents, app.contacts, nomesMudaram)
         var menuOpen by remember { mutableStateOf(false) }
@@ -582,7 +594,12 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize()) {
                         when (tab) {
                             TAB_RECENTS -> RecentsScreen(app.recents, app.contacts, nomesMudaram, onDial = { dial(it) })
-                            TAB_CONTACTS -> ContactsScreen(app.contacts, onCall = { dialContact(it) })
+                            TAB_CONTACTS -> ContactsScreen(
+                                app.contacts,
+                                listaDaEmpresa,
+                                onCall = { dialContact(it) },
+                                onAdd = ::addContact,
+                            )
                             TAB_CHAT -> ChatTab(
                                 ui = chat,
                                 agora = now,
@@ -598,8 +615,13 @@ class MainActivity : ComponentActivity() {
                                 keyTone = rememberKeyTones(inCall = false) { app.callSettings.settings.value.keyTones },
                             )
                         }
-                        // O aviso de discar sem registro (ou de uma feita que não completou), por cima das abas.
-                        CallMessage(message, Modifier.align(Alignment.BottomCenter))
+                        // O aviso de discar sem registro (ou de uma feita que não completou), por cima das abas; o do
+                        // "+" dos Contatos num celular sem um app de contatos fica no lugar dele.
+                        if (contactsMessage.isNotEmpty()) {
+                            CallMessage(contactsMessage, Modifier.align(Alignment.BottomCenter), tag = "aviso-contatos")
+                        } else {
+                            CallMessage(message, Modifier.align(Alignment.BottomCenter))
+                        }
                     }
                 }
                 BottomNav(
@@ -630,10 +652,11 @@ class MainActivity : ComponentActivity() {
     }
 
     // O aviso das ligações (spec 7.4 e 11.1), por 2 s: o aviso do Windows, no fim da área das abas, por cima do conteúdo;
-    // aparece e some sem empurrar o teclado e a lista embaixo do dedo.
+    // aparece e some sem empurrar o teclado e a lista embaixo do dedo. O do "+" dos Contatos é o mesmo, com a [tag]
+    // dele.
     @Composable
-    private fun CallMessage(message: String, modifier: Modifier) {
-        Toast(message, tag = "aviso-ligacao", modifier = modifier.padding(horizontal = 16.dp, vertical = 14.dp))
+    private fun CallMessage(message: String, modifier: Modifier, tag: String = "aviso-ligacao") {
+        Toast(message, tag = tag, modifier = modifier.padding(horizontal = 16.dp, vertical = 14.dp))
     }
 
     // A faixa da ligação em andamento, embaixo do cabeçalho: ciano (a ação), com o fone e a seta; tocar volta à tela de
@@ -668,6 +691,21 @@ class MainActivity : ComponentActivity() {
     // Liga para o número de um contato (a aba Contatos: a regra dos números dos contatos) como o [dial].
     private fun dialContact(number: String) {
         if (app.calls.dialContact(number)) startActivity(CallActivity.intent(this))
+    }
+
+    // O "+" da aba Contatos: a tela de contato novo do app de contatos do Android (o ACTION_INSERT, que não pede
+    // permissão nenhuma). Num celular sem um app de contatos, o aviso por 2 s depois do último toque.
+    private fun addContact() {
+        try {
+            startActivity(Intent(Intent.ACTION_INSERT).setType(ContactsContract.Contacts.CONTENT_TYPE))
+        } catch (e: ActivityNotFoundException) {
+            contactsMessage = NO_CONTACTS_APP
+            contactsMessageEnd?.cancel()
+            contactsMessageEnd = lifecycleScope.launch {
+                delay(MESSAGE_MILLIS)
+                contactsMessage = ""
+            }
+        }
     }
 
     // O Editar, com o aviso [message] ("" no das Configurações); um modelo novo, com a conta gravada de agora. O voltar
@@ -896,6 +934,10 @@ class MainActivity : ComponentActivity() {
         private const val RETURN_TO_CALL = "Ligação em andamento. Toque para voltar."
         private const val DO_NOT_DISTURB = "Não perturbe"
         private const val AUTO_ANSWER = "Atender automático"
+        private const val NO_CONTACTS_APP = "Este celular não tem um app de contatos."
+
+        // O tempo do aviso do "+" dos Contatos na tela (o do aviso das ligações).
+        private const val MESSAGE_MILLIS = 2_000L
 
         // O que o log de diagnóstico anota quando a pessoa toca numa pílula.
         private fun onOrOff(on: Boolean): String = if (on) "ligado" else "desligado"

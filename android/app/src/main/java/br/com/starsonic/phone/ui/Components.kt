@@ -247,6 +247,29 @@ fun HeaderChip(
 }
 
 /**
+ * Uma pílula de filtro (o .pill do canvas: os filtros do Recentes e dos Contatos): 36 dp, com contorno; a escolhida
+ * ([selected]) no pill-on do tema. Para o leitor de tela, uma opção do grupo dos filtros (o selectableGroup de quem as
+ * junta), escolhida ou não.
+ */
+@Composable
+fun FilterPill(text: String, selected: Boolean, tag: String, onClick: () -> Unit) {
+    val colors = LocalStarsonicColors.current
+    Box(
+        Modifier
+            .heightIn(min = 36.dp)
+            .clip(CircleShape)
+            .background(if (selected) colors.pillOnBackground else Color.Transparent)
+            .border(Hairline, if (selected) colors.pillOnBackground else colors.border, CircleShape)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .testTag(tag)
+            .padding(horizontal = Hairline + 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = PillLabel, color = if (selected) colors.pillOnText else colors.textMuted)
+    }
+}
+
+/**
  * Uma tecla do Teclado (o .key do canvas): 60 dp de altura, cantos de 18 dp, o [digit] grande e as [letters] embaixo
  * (vazias no 1, no * e no #). O nome da tecla é o número: as letras são enfeite, como no Windows.
  */
@@ -954,6 +977,9 @@ private const val ERROR_LINES = 4
 
 // .chip
 private val ChipLabel = Base.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold, lineHeight = 1.em)
+
+// .pill
+private val PillLabel = Base.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 1.em)
 
 // .key b e .key small
 private val KeyDigit = Base.copy(fontSize = 25.sp, fontWeight = FontWeight.Bold, lineHeight = 1.em)
