@@ -174,6 +174,7 @@ func Novo(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/v1/arquivos/{id}", s.autenticar(precisaPessoa(s.baixarArquivo)))
 	mux.HandleFunc("PUT /api/v1/arquivos/{id}/miniatura", s.autenticar(precisaPessoa(s.enviarMiniatura)))
 	mux.HandleFunc("GET /api/v1/arquivos/{id}/miniatura", s.autenticar(precisaPessoa(s.baixarMiniatura)))
+	mux.HandleFunc("GET /api/v1/empresa/contatos", s.autenticar(s.contatosDaEmpresa))
 	mux.HandleFunc("POST /api/v1/eventos/bilhete", s.autenticar(s.novoBilhete))
 	mux.HandleFunc("GET /api/v1/eventos", s.eventos) // sem a chave: vale o bilhete
 	if s.localizacao != nil {

@@ -784,3 +784,29 @@ A partir do chat `0.3.0`, uma empresa pode ligar a localização (`docs/chat-ser
 | `idadeMs` | de 0 a 600.000 (10 minutos) |
 | Posição de uma pessoa | só a última, só na memória do servidor |
 | `z` do mapa | de 0 a 19 |
+
+## 14. A lista de contatos da empresa
+A partir do chat `0.5.0`, o servidor lê a planilha de contatos que a empresa cadastrou (o link fica na página da empresa) e guarda a última lista lida. Esta rota entrega essa lista aos aparelhos da empresa. Um chat mais antigo que a `0.5.0` responde `404 naoEncontrado` a esta rota. O PC ainda não pede a lista: por enquanto, quem pede é o celular.
+
+**O objeto.** O `lidaEm` é o instante da última leitura boa, em milissegundos desde 1970, UTC. A `versao` muda quando a lista muda.
+```json
+// Lista da empresa
+{"versao": "0123456789abcdef0123456789abcdef", "lidaEm": 1793790000000,
+ "contatos": [{"nome": "Helena Costa", "numero": "11911112222", "obs": "Financeiro"},
+              {"nome": "Igor Mendes", "numero": "11933334444"}]}
+```
+- Os contatos vêm na ordem da planilha. O `obs` só aparece quando a observação não é vazia.
+- Sem lista (a empresa não cadastrou o link, ou nenhuma leitura deu certo ainda), o corpo é sempre `{"versao": "", "lidaEm": 0, "contatos": []}`, sem `ETag`.
+
+**A operação.** Leva a chave do computador (seção 1), não precisa de pessoa, e conta nos 600 pedidos por minuto (seção 8). A empresa vem sempre da chave.
+
+| Operação | O que faz |
+|---|---|
+| `GET /api/v1/empresa/contatos` | A última lista de contatos da empresa do aparelho. |
+
+**`GET /api/v1/empresa/contatos`** responde `200` com a lista (ou com a lista vazia), `Content-Type: application/json; charset=utf-8`, `X-Content-Type-Options: nosniff` e `Cache-Control: private, no-cache`.
+- **O `ETag`** é a `versao` entre aspas (`"0123456789abcdef0123456789abcdef"`). Só vem quando há lista.
+- **O `304`:** o aparelho manda o `If-None-Match`, e o servidor responde `304`, sem corpo, com o mesmo `ETag` e o `Cache-Control`, quando uma das entradas do cabeçalho (separadas por vírgula, sem o `W/`) é igual ao `ETag`, ou o cabeçalho é `*`. Sem lista não há `ETag`, e a resposta é sempre `200`.
+- **O gzip:** quando o `Accept-Encoding` tem o `gzip` com `q` diferente de 0, o corpo vai compactado, com `Content-Encoding: gzip` e `Vary: Accept-Encoding`. Senão, vai sem compactar.
+- **Os erros:** `401 chave` (a chave que falta, ou a de um aparelho que foi tirado) e `429 limite`.
+- **O que não vai aos registros:** nenhum nome, número ou observação da lista.
