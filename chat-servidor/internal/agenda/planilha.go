@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/xml"
+	"errors"
 	"io"
 	"math"
 	"slices"
@@ -604,10 +605,12 @@ const (
 //
 // Sem o modo estrito, o Decoder.Token inventaria os fins que faltam em vez de recusar o XML. Por isso a leitura é pelo
 // RawToken, e é o leitorXML que confere que cada fim fecha o elemento aberto (pelo nome com o prefixo, como no PC) e
-// que nenhum fica aberto no fim, e que conta os níveis e os atributos. O XML estragado (uma marca sem fim, um fim que
-// não fecha o elemento aberto, o arquivo que acaba com um elemento aberto, mais de maxProfundidadeXML níveis ou mais
-// de maxAtributosXML atributos num elemento) faz o proximo dar ok falso.
+// que nenhum fica aberto no fim, e que conta os níveis. Os atributos são contados pelo contadorDeAtributos, enquanto
+// o decodificador lê a marca, como no PC. O XML estragado (uma marca sem fim, um fim que não fecha o elemento aberto,
+// o arquivo que acaba com um elemento aberto, mais de maxProfundidadeXML níveis ou mais de maxAtributosXML atributos
+// num elemento) faz o proximo dar ok falso.
 type leitorXML struct {
+	contador      *contadorDeAtributos
 	decodificador *xml.Decoder
 	abertos       []xml.Name // os elementos abertos, com o prefixo
 	nome          string     // o nome local do elemento (xmlComeco e xmlFim)
@@ -616,15 +619,22 @@ type leitorXML struct {
 }
 
 func novoLeitorXML(dados []byte) *leitorXML {
-	decodificador := xml.NewDecoder(bytes.NewReader(dados))
+	contador := &contadorDeAtributos{dados: dados}
+	decodificador := xml.NewDecoder(contador)
 	decodificador.Strict = false
-	return &leitorXML{decodificador: decodificador}
+	return &leitorXML{contador: contador, decodificador: decodificador}
+}
+
+// pedaco é o próximo pedaço do decodificador, com o contador avisado de que um pedaço começa.
+func (l *leitorXML) pedaco() (xml.Token, error) {
+	l.contador.novoPedaco()
+	return l.decodificador.RawToken()
 }
 
 // proximo é o próximo evento; ok é falso se o XML está estragado. Porta o Next do PC.
 func (l *leitorXML) proximo() (evento eventoXML, ok bool) {
 	for {
-		pedaco, err := l.decodificador.RawToken()
+		pedaco, err := l.pedaco()
 		if err == io.EOF {
 			return xmlAcabou, len(l.abertos) == 0
 		}
@@ -633,6 +643,7 @@ func (l *leitorXML) proximo() (evento eventoXML, ok bool) {
 		}
 		switch p := pedaco.(type) {
 		case xml.StartElement:
+			// O contador já para o decodificador no 257º atributo; aqui é a mesma regra, conferida na marca pronta.
 			if len(p.Attr) > maxAtributosXML || len(l.abertos) == maxProfundidadeXML {
 				return xmlAcabou, false
 			}
@@ -664,6 +675,205 @@ func (l *leitorXML) atributo(nome string) string {
 		}
 	}
 	return ""
+}
+
+// errMarcaRecusada é o erro que o contadorDeAtributos dá ao decodificador para pará-lo. Ele não sai daqui: a leitura
+// vira PlanilhaIlegivel.
+var errMarcaRecusada = errors.New("agenda: marca do XML recusada")
+
+// passoDoContador é onde o contadorDeAtributos está, no pedaço que o decodificador lê.
+type passoDoContador int
+
+const (
+	comecoDoPedaco         passoDoContador = iota // o primeiro byte do pedaço
+	depoisDoMenor                                 // o byte depois do '<'
+	foraDaMarca                                   // o resto de um pedaço que não é uma marca de começo
+	noNomeDoElemento                              // o nome da marca de começo
+	entreAtributos                                // espaços, o '/', o '>' ou o nome de um atributo
+	depoisDaBarra                                 // só o '>' pode vir
+	noNomeDoAtributo                              // o nome de um atributo
+	depoisDoNomeDoAtributo                        // espaços: o '=' ou o que vem depois de um atributo sem valor
+	antesDoValor                                  // depois do '=': espaços, a aspa ou o valor sem aspas
+	noValorSemAspas                               // o valor sem aspas
+	noValorEntreAspas                             // o valor entre aspas, até a mesma aspa
+	recusando                                     // o decodificador já falha no byte que levou
+)
+
+// contadorDeAtributos fica entre os bytes de uma parte do .xlsx e o xml.Decoder, e conta os atributos de cada marca
+// de começo enquanto o decodificador lê, como o XmlReader do PC, que recusa o 257º atributo ainda lendo a marca. O
+// encoding/xml monta todos os atributos de uma marca (um xml.Attr de 48 bytes cada) antes de entregá-la, e uma marca
+// com milhões de atributos sem valor (" a", 2 bytes cada) encheria a memória antes de qualquer conta. O contador
+// recusa o primeiro byte do 257º atributo, e o decodificador para sem montá-lo.
+//
+// Cada RawToken lê um pedaço só (uma marca, um texto, um comentário...), e o contador recomeça a cada um
+// (novoPedaco). O único byte lido antes da hora é o '<' que termina um texto: ele é do pedaço seguinte, que então
+// começa depois dele. Numa marca de começo, o contador segue o laço dos atributos do decodificador no modo não
+// estrito: o nome, os espaços, e o '=' com o valor entre aspas ou sem aspas, ou nenhum valor. Os outros pedaços (o
+// fim de um elemento, o texto, o comentário, o <?...?>, o CDATA, o <!DOCTYPE>) passam sem conta. Depois de um byte
+// em que o decodificador falha, o contador recusa o que vier: se o decodificador pedir mais, a conta perdeu o passo,
+// e a leitura para.
+type contadorDeAtributos struct {
+	dados     []byte
+	pos       int
+	passo     passoDoContador
+	atributos int  // os atributos da marca de começo deste pedaço
+	aspa      byte // a aspa do valor (noValorEntreAspas)
+	ultimo    byte // o último byte que o decodificador levou
+}
+
+// novoPedaco avisa que o decodificador vai ler um pedaço novo.
+func (c *contadorDeAtributos) novoPedaco() {
+	switch {
+	case c.passo == recusando:
+	case c.ultimo == '<':
+		c.passo = depoisDoMenor // o '<' que terminou o texto é deste pedaço
+	default:
+		c.passo = comecoDoPedaco
+	}
+}
+
+// ReadByte entrega o próximo byte ao decodificador, ou o errMarcaRecusada no lugar dele.
+func (c *contadorDeAtributos) ReadByte() (byte, error) {
+	if c.pos >= len(c.dados) {
+		return 0, io.EOF
+	}
+	b := c.dados[c.pos]
+	if !c.aceita(b) {
+		return 0, errMarcaRecusada
+	}
+	c.pos++
+	c.ultimo = b
+	return b, nil
+}
+
+// Read existe porque o xml.NewDecoder pede um io.Reader; o decodificador lê pelo ReadByte.
+func (c *contadorDeAtributos) Read(p []byte) (int, error) {
+	for i := range p {
+		b, err := c.ReadByte()
+		if err != nil {
+			return i, err
+		}
+		p[i] = b
+	}
+	return len(p), nil
+}
+
+// aceita olha o byte que o decodificador pede: falso no primeiro byte do 257º atributo da marca, e em todo byte
+// depois de um em que o decodificador falha.
+func (c *contadorDeAtributos) aceita(b byte) bool {
+	for {
+		switch c.passo {
+		case comecoDoPedaco:
+			if b == '<' {
+				c.passo = depoisDoMenor
+			} else {
+				c.passo = foraDaMarca // um texto, até o '<' do pedaço seguinte
+			}
+			return true
+		case depoisDoMenor:
+			switch {
+			case b == '/' || b == '?' || b == '!':
+				c.passo = foraDaMarca // o fim de um elemento, o <?...?>, o comentário, o CDATA ou o <!DOCTYPE>
+			case ehByteDeNomeXML(b):
+				c.passo, c.atributos = noNomeDoElemento, 0
+			default:
+				c.passo = recusando
+			}
+			return true
+		case foraDaMarca:
+			return true
+		case noNomeDoElemento:
+			if ehByteDeNomeXML(b) {
+				return true
+			}
+			c.passo = entreAtributos // o byte já é o que vem depois do nome
+		case entreAtributos:
+			switch {
+			case ehEspacoXML(b):
+			case b == '/':
+				c.passo = depoisDaBarra
+			case b == '>':
+				c.passo = foraDaMarca
+			case ehByteDeNomeXML(b):
+				if c.atributos == maxAtributosXML {
+					c.passo = recusando
+					return false
+				}
+				c.atributos++
+				c.passo = noNomeDoAtributo
+			default:
+				c.passo = recusando
+			}
+			return true
+		case depoisDaBarra:
+			if b == '>' {
+				c.passo = foraDaMarca
+			} else {
+				c.passo = recusando
+			}
+			return true
+		case noNomeDoAtributo:
+			switch {
+			case ehByteDeNomeXML(b):
+				return true
+			case ehEspacoXML(b):
+				c.passo = depoisDoNomeDoAtributo
+				return true
+			case b == '=':
+				c.passo = antesDoValor
+				return true
+			}
+			c.passo = entreAtributos // um atributo sem valor: o byte já é o que vem depois dele
+		case depoisDoNomeDoAtributo:
+			switch {
+			case ehEspacoXML(b):
+				return true
+			case b == '=':
+				c.passo = antesDoValor
+				return true
+			}
+			c.passo = entreAtributos // um atributo sem valor
+		case antesDoValor:
+			switch {
+			case ehEspacoXML(b):
+				return true
+			case b == '"' || b == '\'':
+				c.passo, c.aspa = noValorEntreAspas, b
+				return true
+			}
+			c.passo = noValorSemAspas
+		case noValorSemAspas:
+			if ehByteDeValorSemAspas(b) {
+				return true
+			}
+			c.passo = entreAtributos // o byte já é o que vem depois do valor
+		case noValorEntreAspas:
+			switch b {
+			case c.aspa:
+				c.passo = entreAtributos
+			case '<':
+				c.passo = recusando
+			}
+			return true
+		default: // recusando
+			return false
+		}
+	}
+}
+
+// ehEspacoXML: os espaços que o decodificador pula numa marca.
+func ehEspacoXML(b byte) bool { return b == ' ' || b == '\t' || b == '\r' || b == '\n' }
+
+// ehByteDeNomeXML: os bytes que o decodificador lê como nome (os do ASCII de um nome, e todo byte de 0x80 em diante;
+// ele confere o nome depois).
+func ehByteDeNomeXML(b byte) bool {
+	return b >= 0x80 || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || ehDigito(b) || b == '_' || b == ':' ||
+		b == '.' || b == '-'
+}
+
+// ehByteDeValorSemAspas: os bytes do valor sem aspas, que o modo não estrito aceita.
+func ehByteDeValorSemAspas(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || ehDigito(b) || b == '_' || b == ':' || b == '-'
 }
 
 // ---------------------------------------------------------------- XLSX (spec 6.1)

@@ -4,7 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/flate"
+	"encoding/xml"
 	"io"
+	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -783,4 +786,99 @@ func TestLerPlanilha_XMLQueAcabaComUmElementoAbertoEhIlegivel(t *testing.T) {
 		`<c r="B1" t="inlineStr"><is><t>Telefone</t></is></c></row>`+
 		`<row r="2"><c r="A2" t="inlineStr"><is><t>Ana</t></is></c><c r="B2"><v>2002</v></c></row>`)),
 		PlanilhaIlegivel)
+}
+
+func TestLerPlanilha_MilhoesDeAtributosNumaMarcaDaoIlegivelSemEncherAMemoria(t *testing.T) {
+	// Uma marca com milhões de atributos: 5,2 milhões de bytes descompactados e uns 11 KB no zip, dentro de todos os
+	// limites de tamanho. O PC recusa o 257º atributo ainda lendo a marca. O encoding/xml monta todos os atributos de
+	// uma marca (um xml.Attr de 48 bytes cada, mais o crescimento da lista) antes de entregá-la: contados depois, eles
+	// custavam 634 MiB (" a") e 262 MiB (` a=""`, o XML válido, que o modo estrito não recusaria) para dar ilegível,
+	// e o custo cresce com os atributos, até a parte de 50 MB. O contador de atributos para o decodificador no 257º.
+	//
+	// O limite do que a leitura aloca, 16 MiB: a parte descompactada fica na memória uma vez (5 MiB, como no PC); os
+	// até 256 atributos que o decodificador monta são uns 12 KiB; o zip e o deflate, umas centenas de KiB. Sobra
+	// folga, e fica muito abaixo do que custava.
+	const limite = 16 << 20
+	partes := partesDoXLSX([]abaDeTeste{{"Contatos", "sheet1.xml", "", false}}, "")
+	for _, caso := range []struct {
+		atributo string
+		vezes    int
+	}{
+		{" a", 2600000},    // sem valor: 2 bytes cada, como o modo não estrito os lê
+		{` a=""`, 1040000}, // o XML válido
+	} {
+		t.Run(caso.atributo, func(t *testing.T) {
+			// Com a declaração e o CRLF do Excel: a marca vem depois de um texto, cujo '<' o decodificador já leu.
+			aba := declaracaoXML + "<worksheet" + strings.Repeat(caso.atributo, caso.vezes) + "/>"
+			dados := []byte(zipar(t, comParte(partes, "xl/worksheets/sheet1.xml", aba)))
+			var antes, depois runtime.MemStats
+			runtime.ReadMemStats(&antes)
+			contatos, erro := LerPlanilha(dados)
+			runtime.ReadMemStats(&depois)
+			if erro != PlanilhaIlegivel || len(contatos) != 0 {
+				t.Errorf("LerPlanilha = %d contatos, erro %d; queria o erro %d, sem contatos", len(contatos), erro,
+					PlanilhaIlegivel)
+			}
+			if alocado := depois.TotalAlloc - antes.TotalAlloc; alocado > limite {
+				t.Errorf("a leitura de %d bytes no zip, com %d bytes na aba, alocou %d MiB; queria no máximo %d MiB",
+					len(dados), len(aba), alocado>>20, limite>>20)
+			}
+		})
+	}
+}
+
+func TestLerPlanilha_OLimiteDe256AtributosContaComESemValor(t *testing.T) {
+	// O limite conta os atributos como o modo não estrito os lê: sem valor, com o valor sem aspas, entre aspas simples
+	// ou duplas, e sem espaço entre eles. 256 ainda lê; o 257º dá ilegível.
+	partes := partesDoXLSX([]abaDeTeste{{"Contatos", "sheet1.xml", "", false}}, "")
+	for _, atributo := range []string{" a", " a=b", " a=''", ` a=""`, `a=""`} {
+		t.Run(atributo, func(t *testing.T) {
+			aba := func(atributos int) string {
+				return "<worksheet " + strings.Repeat(atributo, atributos) +
+					`><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Nome</t></is></c>` +
+					`<c r="B1" t="inlineStr"><is><t>Telefone</t></is></c></row>` +
+					`<row r="2"><c r="A2" t="inlineStr"><is><t>Ana</t></is></c><c r="B2"><v>2002</v></c></row>` +
+					`</sheetData></worksheet>`
+			}
+			conferirContatos(t, zipar(t, comParte(partes, "xl/worksheets/sheet1.xml", aba(256))), "Ana|2002|")
+			conferirErro(t, zipar(t, comParte(partes, "xl/worksheets/sheet1.xml", aba(257))), PlanilhaIlegivel)
+		})
+	}
+}
+
+func TestLeitorXML_OsPedacosSaoOsDoDecodificadorSozinho(t *testing.T) {
+	// O leitorXML lê pelo contador de atributos, que acompanha o decodificador byte a byte. Nestes XML, com o que o
+	// .xlsx não costuma ter (o <!DOCTYPE> com aspas, '<', '>' e comentário dentro; comentário, <?...?> e CDATA com uma
+	// marca dentro; valores com '>' e '/'; aspas simples; valor sem aspas; atributos sem valor ou sem espaço entre
+	// eles; CR, LF e tab como espaço; nomes que não são ASCII), os pedaços e o erro do fim são os mesmos do
+	// decodificador sozinho: o contador não muda nem recusa nada antes dele. Os estragados dão o erro do decodificador.
+	ler := func(proximo func() (xml.Token, error)) ([]xml.Token, string) {
+		var pedacos []xml.Token
+		for {
+			pedaco, err := proximo()
+			if err != nil {
+				return pedacos, err.Error()
+			}
+			pedacos = append(pedacos, xml.CopyToken(pedaco))
+		}
+	}
+	for _, documento := range []string{
+		"\xef\xbb\xbf<?xml version=\"1.0\"?>\r\n" +
+			`<!DOCTYPE a [<!ENTITY e "x>y"> <!-- c > d --> <!ELEMENT a ANY>]>` +
+			`<a b='1>2' c="x/y" d=e f g h="i"j="k" l = 'm'>` +
+			`<!-- <x y=z> --><?pi <b c=d>?><![CDATA[<c d="e">]]>texto &amp; &nbsp; a & b<b/>fim</a>`,
+		"<a\n\tb\r\n=\t\"1\"\nc\n/>",
+		`<ação título="sim" ção/>`,
+		`<a b="&quot;>&#34;" c='&apos;"' d=""/>`,
+		`<a b="<">`, `<a "b">`, `<a b/c>`, `< a>`, `<a b=c.d>`,
+	} {
+		sozinho := xml.NewDecoder(strings.NewReader(documento))
+		sozinho.Strict = false
+		esperados, erroEsperado := ler(sozinho.RawToken)
+		lidos, erroLido := ler(novoLeitorXML([]byte(documento)).pedaco)
+		if !reflect.DeepEqual(lidos, esperados) || erroLido != erroEsperado {
+			t.Errorf("%q: pelo leitorXML %v e %q; sozinho %v e %q", documento, lidos, erroLido, esperados,
+				erroEsperado)
+		}
+	}
 }
