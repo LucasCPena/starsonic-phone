@@ -53,13 +53,33 @@ func (b *Banco) ListaDaEmpresa(ctx context.Context, empresaID int64) (ListaDeCon
 }
 
 // GuardarLeituraDaLista grava uma leitura boa e apaga o erro, mas só se o link guardado ainda é o link
-// lido; senão nada muda e o resultado é false (o link trocou durante a leitura).
+// lido; senão nada muda e gravou é false (o link trocou durante a leitura). mudou diz que gravou e que a
+// versão guardada antes era outra (lida na mesma transação).
 func (b *Banco) GuardarLeituraDaLista(ctx context.Context, empresaID int64, link, contatos, versao string,
-	quantos int, lidaEm int64) (bool, error) {
-	r, err := b.db.ExecContext(ctx,
-		`UPDATE listas_de_contatos SET contatos = ?, versao = ?, quantos = ?, lida_em = ?, erro = ''
-		  WHERE empresa_id = ? AND link = ?`, contatos, versao, quantos, lidaEm, empresaID, link)
-	return mudou(r, err)
+	quantos int, lidaEm int64) (gravou, mudou bool, err error) {
+	err = b.Tx(ctx, func(tx *sql.Tx) error {
+		var antes string
+		err := tx.QueryRowContext(ctx,
+			`SELECT versao FROM listas_de_contatos WHERE empresa_id = ? AND link = ?`, empresaID, link).Scan(&antes)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		r, err := tx.ExecContext(ctx,
+			`UPDATE listas_de_contatos SET contatos = ?, versao = ?, quantos = ?, lida_em = ?, erro = ''
+			  WHERE empresa_id = ? AND link = ?`, contatos, versao, quantos, lidaEm, empresaID, link)
+		if gravou, err = mudouAlgo(r, err); err != nil {
+			return err
+		}
+		mudou = gravou && antes != versao
+		return nil
+	})
+	if err != nil {
+		return false, false, err
+	}
+	return gravou, mudou, nil
 }
 
 // GuardarErroDaLista grava o tipo do erro da última leitura e deixa a última lista como está, mas só
@@ -67,11 +87,11 @@ func (b *Banco) GuardarLeituraDaLista(ctx context.Context, empresaID int64, link
 func (b *Banco) GuardarErroDaLista(ctx context.Context, empresaID int64, link, erro string) (bool, error) {
 	r, err := b.db.ExecContext(ctx,
 		`UPDATE listas_de_contatos SET erro = ? WHERE empresa_id = ? AND link = ?`, erro, empresaID, link)
-	return mudou(r, err)
+	return mudouAlgo(r, err)
 }
 
-// mudou diz se o comando mudou alguma linha.
-func mudou(r sql.Result, err error) (bool, error) {
+// mudouAlgo diz se o comando mudou alguma linha.
+func mudouAlgo(r sql.Result, err error) (bool, error) {
 	if err != nil {
 		return false, err
 	}
@@ -79,10 +99,10 @@ func mudou(r sql.Result, err error) (bool, error) {
 	return n > 0, err
 }
 
-// TirarListaDaEmpresa tira o link e a lista da empresa; tirar de uma empresa sem lista não é erro. Uma
-// empresa que não existe dá ErrNaoEncontrado.
-func (b *Banco) TirarListaDaEmpresa(ctx context.Context, empresaID int64) error {
-	return b.Tx(ctx, func(tx *sql.Tx) error {
+// TirarListaDaEmpresa tira o link e a lista da empresa; tirar de uma empresa sem lista não é erro. tinha diz que
+// havia uma lista lida (com a versão não vazia). Uma empresa que não existe dá ErrNaoEncontrado.
+func (b *Banco) TirarListaDaEmpresa(ctx context.Context, empresaID int64) (tinha bool, err error) {
+	err = b.Tx(ctx, func(tx *sql.Tx) error {
 		var existe int
 		err := tx.QueryRowContext(ctx, `SELECT 1 FROM empresas WHERE id = ?`, empresaID).Scan(&existe)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -91,9 +111,20 @@ func (b *Banco) TirarListaDaEmpresa(ctx context.Context, empresaID int64) error 
 		if err != nil {
 			return err
 		}
+		var versao string
+		err = tx.QueryRowContext(ctx, `SELECT versao FROM listas_de_contatos WHERE empresa_id = ?`,
+			empresaID).Scan(&versao)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		tinha = versao != ""
 		_, err = tx.ExecContext(ctx, `DELETE FROM listas_de_contatos WHERE empresa_id = ?`, empresaID)
 		return err
 	})
+	if err != nil {
+		return false, err
+	}
+	return tinha, nil
 }
 
 // EmpresasComLista são os ids das empresas com link de lista, em ordem de id. Sem nenhuma, a lista vem

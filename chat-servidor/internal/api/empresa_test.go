@@ -27,7 +27,7 @@ func poeLista(t *testing.T, a *apitest.Ambiente, empresaID int64) {
 	if err := a.Banco.GuardarLinkDaLista(ctx, empresaID, linkContatos); err != nil {
 		t.Fatalf("guardar o link: %v", err)
 	}
-	ok, err := a.Banco.GuardarLeituraDaLista(ctx, empresaID, linkContatos, listaContatos, versaoContatos, 2,
+	ok, _, err := a.Banco.GuardarLeituraDaLista(ctx, empresaID, linkContatos, listaContatos, versaoContatos, 2,
 		1793790000000)
 	if err != nil || !ok {
 		t.Fatalf("guardar a leitura: %v (gravou: %v)", err, ok)
@@ -183,7 +183,7 @@ func TestContatosDaEmpresa_304ComALeituraNova(t *testing.T) {
 	e := a.Empresa("Empresa A")
 	chave := a.Ligar(e.Codigo, "PC")
 	poeLista(t, a, e.ID)
-	ok, err := a.Banco.GuardarLeituraDaLista(t.Context(), e.ID, linkContatos, listaContatos, versaoContatos, 2,
+	ok, _, err := a.Banco.GuardarLeituraDaLista(t.Context(), e.ID, linkContatos, listaContatos, versaoContatos, 2,
 		1793790900000)
 	if err != nil || !ok {
 		t.Fatalf("guardar a leitura nova: %v (gravou: %v)", err, ok)
@@ -293,7 +293,7 @@ func TestContatosDaEmpresa_ListaTirada(t *testing.T) {
 	if resp := pedirContatos(t, a, chave); resp.Header.Get("ETag") == "" {
 		t.Fatal("a lista não chegou")
 	}
-	if err := a.Banco.TirarListaDaEmpresa(t.Context(), e.ID); err != nil {
+	if _, err := a.Banco.TirarListaDaEmpresa(t.Context(), e.ID); err != nil {
 		t.Fatalf("tirar a lista: %v", err)
 	}
 	resp := pedirContatos(t, a, chave)

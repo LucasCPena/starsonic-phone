@@ -426,7 +426,8 @@ func rodar(ctx context.Context, c Config, teste bool, base string, servicos func
 		return err
 	}
 	// O leitor das planilhas de contatos das empresas: no modo de teste, ele lê também o http://127.0.0.1.
-	leitor := agenda.NovoLeitor(agenda.Config{Banco: b, Relogio: tempo.Real(), Versao: c.Versao, Teste: teste})
+	leitor := agenda.NovoLeitor(agenda.Config{Banco: b, Relogio: tempo.Real(), Versao: c.Versao, Teste: teste,
+		Avisos: hub})
 	ligarVideo(ctx, b, gerente, teste)
 	h, sockets, canais := montar(Deps{Banco: b, Hub: hub, Armazem: a, Origens: c.Origens, Teste: teste, Gerente: gerente, Base: base,
 		Localizacao: loc, Mapa: mp, Agenda: leitor})

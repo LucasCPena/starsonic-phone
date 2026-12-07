@@ -113,6 +113,17 @@ func (b *Banco) ComputadorAtivo(ctx context.Context, id int64) (Computador, erro
 	return c, nil
 }
 
+// CelularesDaEmpresa são os ids dos celulares ativos da empresa, em ordem de id; vazia (não nil) sem nenhum.
+func (b *Banco) CelularesDaEmpresa(ctx context.Context, empresaID int64) ([]int64, error) {
+	ids, err := lerIDs(ctx, b.db,
+		`SELECT id FROM computadores WHERE empresa_id = ? AND tipo = 'celular' AND saiu_em IS NULL ORDER BY id`,
+		empresaID)
+	if ids == nil {
+		ids = []int64{}
+	}
+	return ids, err
+}
+
 // DesligarComputador faz a chave do computador deixar de valer.
 func (b *Banco) DesligarComputador(ctx context.Context, id int64) error {
 	_, err := b.db.ExecContext(ctx,
