@@ -480,10 +480,10 @@ func TestLeitor_UmaPorVezEDeNovo(t *testing.T) {
 	s := novoSegurador(t)
 	var gets atomic.Int32
 	srv := servir(t, func(w http.ResponseWriter, r *http.Request) {
-		if gets.Add(1) == 1 && !s.segurar(r) {
-			return
+		gets.Add(1)
+		if s.segurar(r) {
+			io.WriteString(w, csvPadrao)
 		}
-		io.WriteString(w, csvPadrao)
 	})
 	id := a.empresa(srv.URL + "/contatos.csv")
 
@@ -494,6 +494,12 @@ func TestLeitor_UmaPorVezEDeNovo(t *testing.T) {
 	}
 	a.leitor.Pedir(id)
 	a.leitor.Pedir(id)
+	// Uma leitura por vez na empresa: nenhum GET sai com a primeira aberta.
+	select {
+	case <-s.chegou:
+		t.Fatal("um segundo GET chegou com a primeira leitura aberta")
+	case <-time.After(200 * time.Millisecond):
+	}
 	s.soltar()
 	a.leitor.Esperar()
 	if n := gets.Load(); n != 2 {
