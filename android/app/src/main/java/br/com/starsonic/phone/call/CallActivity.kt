@@ -81,7 +81,8 @@ class CallActivity : ComponentActivity() {
                 val routes by telecom.routes.collectAsState()
                 val status by app.status.collectAsState()
                 val ramal by app.connection.ramal.collectAsState()
-                val (redial, redialName) = rememberRedial(app.recents, app.contacts)
+                val nomesMudaram = app.agendaDaEmpresa.lista.collectAsState().value?.versao
+                val (redial, redialName) = rememberRedial(app.recents, app.contacts, nomesMudaram)
                 CallScreen(call, message, routes, status, ramal, redial, redialName, actions)
             }
         }

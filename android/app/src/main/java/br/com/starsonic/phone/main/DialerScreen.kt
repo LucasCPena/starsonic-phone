@@ -155,13 +155,13 @@ fun DialerScreen(
 /**
  * A feita mais nova dos Recentes ([lastDialed]) e o nome dela (o do contato do celular com o número, senão o que a
  * central mandou; null sem nenhum), para o Rediscar do Teclado. Lidos fora da thread principal, de novo a cada mudança
- * dos Recentes.
+ * dos Recentes e a cada [nomesMudaram] (a versão da lista da empresa).
  */
 @Composable
-fun rememberRedial(store: RecentsStore, contacts: ContactsSource): Pair<Recent?, String?> {
+fun rememberRedial(store: RecentsStore, contacts: ContactsSource, nomesMudaram: Any?): Pair<Recent?, String?> {
     val version by store.version.collectAsState()
     var redial by remember { mutableStateOf<Pair<Recent?, String?>>(null to null) }
-    LaunchedEffect(version) {
+    LaunchedEffect(version, nomesMudaram) {
         redial = withContext(Dispatchers.IO) {
             val last = lastDialed(store.list())
             last to last?.let { contacts.lookup(it.number) ?: it.name.ifEmpty { null } }

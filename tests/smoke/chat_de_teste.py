@@ -11,22 +11,28 @@ Os passos, na ordem:
 3. Espera o GET /admin/entrar responder 200, por até 30 s.
 4. Entra na administração (o csrf da página, com o cookie dela) e cria a empresa "ACME Comércio Ltda", como o
    novaEmpresa de windows/ui/tests/chat/servidor.ts.
-5. Grava o código da empresa (o STAR-XXXX-XXXX da página dela) no arquivo do --codigo-em, com a permissão 600.
-6. Diz só "chat de teste em 127.0.0.1:<porta>".
+5. Com --planilha-porta, serve o CSV de teste em http://127.0.0.1:<porta>/contatos.csv, cola esse link na página da
+   empresa (o Salvar), espera a página dizer "· 3 contatos" (até 30 s) e para o servidor do CSV: as leituras seguintes
+   falham ("Sem conexão…") e deixam a lista.
+6. Grava o código da empresa (o STAR-XXXX-XXXX da página dela) no arquivo do --codigo-em, com a permissão 600.
+7. Diz só "chat de teste em 127.0.0.1:<porta>".
 
-A senha só existe na memória do script e na entrada do admin-criar, e o código, só no arquivo. Nenhum dos dois vai para
-a saída ou para um erro: um erro diz o passo e o status (nunca a saída do programa do chat nem uma página), e um erro
-inesperado diz só o tipo e a linha. Um passo que falha depois de o chat subir o para: nada fica rodando.
+O link da planilha nunca vai à saída. A senha só existe na memória do script e na entrada do admin-criar, e o código,
+só no arquivo. Nenhum dos dois vai para a saída ou para um erro: um erro diz o passo e o status (nunca a saída do
+programa do chat nem uma página), e um erro inesperado diz só o tipo e a linha. Um passo que falha depois de o chat subir o para: nada fica rodando.
 
 Uso: chat_de_teste.py --bin <starsonic-chat> --dados <pasta> --porta 8091 --codigo-em <arquivo> --registro <log>
+     [--planilha-porta <porta>]
 """
 import argparse
 import http.client
+import http.server
 import os
 import re
 import secrets
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import urllib.parse
@@ -36,11 +42,17 @@ EMPRESA = "ACME Comércio Ltda"    # a empresa de teste (um nome inventado)
 ESPERA_NO_AR = 30                 # segundos até o chat responder
 TEMPO_DO_PEDIDO = 30              # segundos de cada pedido à administração
 TEMPO_DO_ADMIN_CRIAR = 60         # segundos do admin-criar (o argon2id da senha)
+ESPERA_DA_PLANILHA = 30           # segundos até a página dizer que leu a planilha
 TEMPO_PARA_PARAR = 10             # segundos entre o SIGTERM e o SIGKILL
 
 _CSRF = re.compile(r'name="csrf" value="([^"]+)"')
 _CODIGO = re.compile(r"STAR-[A-Z0-9]{4}-[A-Z0-9]{4}")
 _EMPRESA_CRIADA = re.compile(r"/admin/empresas/\d+")
+_LIDA = "· 3 contatos"   # o fim da linha "Atualizada às HH:MM · 3 contatos" da página da empresa
+
+# A planilha de teste (a da Task 4): três contatos inventados, um com observação.
+CSV_DE_TESTE = ("Nome;Número;Observação\nHelena Costa;2005;Financeiro\nIgor Mendes;2006;\n"
+                "Carla Dias;(11) 3456-7890;\n")
 
 
 class ErroDoChat(Exception):
@@ -71,6 +83,7 @@ class Navegador:
     def __init__(self, porta):
         self.porta = porta
         self.cookies = {}
+        self.empresa = ""   # o caminho da página da empresa, depois do criar_a_empresa
 
     def pedir(self, metodo, caminho, campos=None):
         """(status, Location, a página em texto). [campos]: o formulário de um POST."""
@@ -149,10 +162,63 @@ def criar_a_empresa(navegador, senha):
     status, local, _ = navegador.pedir("POST", "/admin/empresas", {"csrf": csrf, "nome": EMPRESA})
     if status != 303 or not _EMPRESA_CRIADA.fullmatch(local):
         raise ErroDoChat("criar a empresa respondeu %d" % status)
+    navegador.empresa = local
     status, _, pagina = navegador.pedir("GET", local)
     if status != 200:
         raise ErroDoChat("a página da empresa respondeu %d" % status)
     return achar_codigo(pagina)
+
+
+def servir_a_planilha(porta):
+    """O servidor do CSV de teste: o CSV_DE_TESTE em http://127.0.0.1:<porta>/contatos.csv, numa thread. Devolve o
+    servidor (para o parar_a_planilha)."""
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            corpo = CSV_DE_TESTE.encode("utf-8")
+            achou = self.path == "/contatos.csv"
+            self.send_response(200 if achou else 404)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Length", str(len(corpo) if achou else 0))
+            self.end_headers()
+            if achou:
+                self.wfile.write(corpo)
+
+        def log_message(self, format, *args):
+            pass   # o link e os pedidos não vão à saída
+
+    try:
+        servidor = http.server.ThreadingHTTPServer(("127.0.0.1", porta), Handler)
+    except OSError as e:
+        raise ErroDoChat("o servidor da planilha não abriu (%s)" % type(e).__name__) from None
+    threading.Thread(target=servidor.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    return servidor
+
+
+def parar_a_planilha(servidor):
+    """Para o servidor do CSV e solta a porta."""
+    servidor.shutdown()
+    servidor.server_close()
+
+
+def por_a_planilha(navegador, porta):
+    """Cola o link do CSV de teste na página da empresa (o Salvar, com o csrf dela) e espera a página dizer "· 3
+    contatos", por até ESPERA_DA_PLANILHA segundos. O link nunca vai a um erro."""
+    status, _, pagina = navegador.pedir("GET", navegador.empresa)
+    if status != 200:
+        raise ErroDoChat("a página da empresa respondeu %d" % status)
+    csrf = achar_csrf(pagina, navegador.empresa)
+    link = "http://127.0.0.1:%d/contatos.csv" % porta
+    status, _, _ = navegador.pedir("POST", navegador.empresa + "/planilha", {"csrf": csrf, "link": link})
+    if status != 303:
+        raise ErroDoChat("salvar a planilha respondeu %d" % status)
+    fim = time.monotonic() + ESPERA_DA_PLANILHA
+    while True:
+        status, _, pagina = navegador.pedir("GET", navegador.empresa)
+        if status == 200 and _LIDA in pagina:
+            return
+        if time.monotonic() >= fim:
+            raise ErroDoChat("a planilha não foi lida em %d s" % ESPERA_DA_PLANILHA)
+        time.sleep(0.2)
 
 
 def gravar_o_codigo(caminho, codigo):
@@ -203,8 +269,11 @@ def main(argv):
     parser.add_argument("--porta", required=True, type=_porta, help="a porta do 127.0.0.1")
     parser.add_argument("--codigo-em", required=True, help="o arquivo do código da empresa (600)")
     parser.add_argument("--registro", required=True, help="o arquivo da saída do chat")
+    parser.add_argument("--planilha-porta", type=_porta,
+                        help="com ela, a planilha de teste é servida nesta porta e colada na página da empresa")
     args = parser.parse_args(argv)
     processo = None
+    planilha = None
     pronto = False
     try:
         os.makedirs(args.dados, mode=0o700, exist_ok=True)
@@ -213,12 +282,20 @@ def main(argv):
         processo = subir_o_chat(args.bin, args.dados, args.porta, args.registro)
         navegador = Navegador(args.porta)
         esperar_no_ar(navegador, processo)
-        gravar_o_codigo(args.codigo_em, criar_a_empresa(navegador, senha))
+        codigo = criar_a_empresa(navegador, senha)
+        if args.planilha_porta:
+            planilha = servir_a_planilha(args.planilha_porta)
+            por_a_planilha(navegador, args.planilha_porta)
+            parar_a_planilha(planilha)
+            planilha = None
+        gravar_o_codigo(args.codigo_em, codigo)
         pronto = True
     except Exception as erro:
         print("chat de teste: " + _texto_do_erro(erro), file=sys.stderr)
         return 1
     finally:
+        if planilha is not None:
+            parar_a_planilha(planilha)
         if not pronto and processo is not None:
             parar(processo)
     print("chat de teste em 127.0.0.1:%d" % args.porta)

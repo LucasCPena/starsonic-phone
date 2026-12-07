@@ -1,0 +1,9 @@
+CREATE TABLE listas_de_contatos (
+  empresa_id INTEGER PRIMARY KEY REFERENCES empresas(id) ON DELETE CASCADE,
+  link TEXT NOT NULL,
+  contatos TEXT NOT NULL DEFAULT '[]',
+  versao TEXT NOT NULL DEFAULT '',
+  quantos INTEGER NOT NULL DEFAULT 0,
+  lida_em INTEGER NOT NULL DEFAULT 0,
+  erro TEXT NOT NULL DEFAULT ''
+);

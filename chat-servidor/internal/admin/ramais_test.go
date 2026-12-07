@@ -623,8 +623,16 @@ func TestPrimeiraPagina_Tempo(t *testing.T) {
 		corpo = c
 	}
 	t.Logf("a primeira página com %d empresas e %d pessoas: %v na melhor de três", empresas, pessoas, melhor)
-	if melhor >= time.Second {
-		t.Errorf("a primeira página levou %v; a spec pede menos de 1 s", melhor)
+	limite := time.Second
+	if comCorrida {
+		limite = 5 * time.Second
+	}
+	if melhor >= limite {
+		if comCorrida {
+			t.Errorf("a primeira página levou %v; com o -race, o limite é 5 s", melhor)
+		} else {
+			t.Errorf("a primeira página levou %v; a spec pede menos de 1 s", melhor)
+		}
 	}
 	if valor, _ := alerta(corpo); valor != "500" {
 		t.Errorf("o cartão a mais mostra %q; queria 500", valor)

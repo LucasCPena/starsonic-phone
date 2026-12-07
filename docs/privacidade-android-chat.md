@@ -1,4 +1,4 @@
-# Starsonic Phone (Android) — o chat da empresa na 0.2.2
+# Starsonic Phone (Android) — o chat da empresa na 0.2.2 e a lista da empresa na 0.2.3
 
 A 0.2.2 traz o **chat da empresa** para o celular: as conversas a dois e os grupos, as fotos e os arquivos, com o aviso de mensagem nova também com o app fechado. É o mesmo chat do app do Windows, no mesmo servidor da Starsonic, e o celular entra nele como a pessoa da conta (o ramal e o "Nome da conta"), pela ligação ao chat que a 0.2.1 já fazia para a localização. Esta nota diz o que o app faz com o chat no celular, para a Starsonic atualizar a política de privacidade do site (a página é da Starsonic; o app não traz uma política própria) e responder ao que as lojas vão perguntar. A localização está em `docs/privacidade-android-localizacao.md`, e os contatos, em `docs/privacidade-android-0.2.md`.
 
@@ -95,6 +95,20 @@ Antes de mandar, o celular tira da foto os dados do lugar onde ela foi tirada. S
 - **Um pacote de instalação** (`.apk`, `.apks` ou `.xapk`) só tem o "Salvar", também no toque: o app tem a permissão de instalar apps (só para a atualização dele), e um pacote aberto pelo chat iria direto para a instalação. Salvo, ele só se instala pelo app de arquivos do Android, com os avisos dele.
 - Nada vai sozinho para a pasta Downloads ou para a galeria.
 
+## A lista de contatos da empresa (0.2.3)
+
+A 0.2.3 mostra no celular a **lista de contatos da empresa**: a planilha que o técnico da Starsonic cola na página da empresa, no servidor do chat. Ela aparece na aba Contatos (com a etiqueta "Empresa"), e o nome dela aparece nas ligações e no Recentes quando o número não está na agenda do celular. Só vale para o celular ligado ao chat da empresa.
+
+- **O que vem do servidor:** a lista da empresa (o nome, o número e a observação de cada contato, até 10.000) e a versão dela. O servidor do chat, e não o celular, abre o link da planilha. O celular não recebe o link: ele só pede a lista ao servidor do chat, com a chave do aparelho, e manda a versão que já tem. Se nada mudou, o servidor responde sem lista (304) e nada é baixado de novo. Cada celular só recebe a lista da própria empresa.
+- **Quando o app pede:** ao ligar o celular ao chat, quando o serviço do ramal começa, de hora em hora enquanto ele está de pé e na volta ao app, se a última conferência foi há 15 minutos ou mais.
+- **Onde fica:** num arquivo privado do app (`lista-da-empresa.json`, na pasta de dados do app, **fora do cache**). Ele guarda os contatos, a versão, a hora da leitura e uma marca da ligação ao chat que recebeu a lista (um resumo da chave, nunca a chave). Não vai para a cópia do Android: nem para o backup na nuvem nem para outro celular na transferência, como o resto do app. Na memória, o app guarda a lista e os nomes dela enquanto roda.
+- **Quando sai:**
+  - com a ligação ao chat: o celular **tirado do chat** (pelo técnico, na página da empresa) perde a lista junto com a ligação, e uma ligação gravada com outra chave também a tira;
+  - quando a empresa fica sem lista (o técnico usa o "Tirar a lista"): o celular a apaga na conferência seguinte;
+  - a **troca de pessoa** (o Editar) e o **Sair da conta** não a apagam: a ligação ao chat fica, e a lista é da empresa, não da pessoa.
+- **Nunca vai ao diagnóstico** nem ao logcat. O "Enviar diagnóstico" e o logcat recebem só estados e contagens ("lista da empresa: 230 contatos", "lista da empresa: sem mudança", "lista da empresa: apagada"). Nunca um nome, um número, uma observação, o link da planilha ou a chave do aparelho, também nas mensagens de erro. Quando o código do app escreve a lista, ele mostra só a versão e a quantidade de contatos.
+- **Nenhuma permissão nova do Android.** O "+" da aba Contatos abre a tela de contato novo do app de contatos do celular, que não pede permissão. As sugestões do Teclado continuam só com a agenda do celular.
+
 ## O que a política de privacidade deve dizer (sugestão)
 
 1. Dados tratados pelo chat, só nas empresas que o usam: as mensagens, as fotos e os arquivos que a pessoa manda e recebe, os grupos e as leituras; o nome e o ramal da conta, que os colegas veem; o nome do aparelho, ao ligar o celular ao chat.
@@ -102,7 +116,8 @@ Antes de mandar, o celular tira da foto os dados do lugar onde ela foi tirada. S
 3. Onde ficam: no servidor do chat da Starsonic, como no PC (com o tempo de cada coisa, como na parte do chat da política). No celular, as conversas e as mensagens ficam só na memória do app; os arquivos abertos, as miniaturas e as fotos da câmera, no cache privado do app, até a troca de conta ou o Sair. A ligação do celular ao chat, com o ramal e o nome da última conta que entrou nele, fica nas preferências privadas do app até o celular sair do chat.
 4. A foto da câmera (um JPEG) e as fotos em JPEG, PNG e WebP da galeria ou do "Arquivo" saem sem o lugar onde foram tiradas. Os outros arquivos vão como estão, com o que tiverem dentro, também uma foto em GIF ou em HEIC (veja "A foto sai sem o GPS").
 5. Quem vê: as pessoas da mesma empresa que estão na conversa. A Starsonic guarda e repassa, e no servidor consegue ler, como no PC.
-6. Nada vai a terceiros: o app não tem anúncios nem analytics, e os avisos não passam pelo Google.
+6. A lista de contatos da empresa, só nas empresas que a usam: o nome, o número e a observação de cada contato que a empresa pôs na planilha dela, que o celular ligado ao chat recebe do servidor do chat da Starsonic e guarda num arquivo privado até o celular sair do chat.
+7. Nada vai a terceiros: o app não tem anúncios nem analytics, e os avisos não passam pelo Google.
 
 ## Para as lojas
 

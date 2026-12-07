@@ -121,6 +121,8 @@ class SipService : Service() {
         scope.launch { app.location.ui.map { it.localizando }.distinctUntilChanged().collect(keepAwake::setLocating) }
         // O chat da pessoa também (spec 4.2 do chat): as mensagens chegam com o app fechado enquanto há uma conta.
         app.chat.start()
+        // E a lista da empresa (spec 6.2 da agenda no celular): confere o servidor do chat agora e de hora em hora.
+        app.agendaDaEmpresa.comecar()
         // Na hora, na thread que mudou o estado: depois de uma recusa que o pjsua não repete, o processador dorme; com
         // um REGISTER novo a caminho (a troca de rede, outra conta), acorda antes de o motor mandá-lo.
         app.connection.claim(this, keepAwake::setRenewing)
@@ -182,6 +184,7 @@ class SipService : Service() {
         app.connection.release(this)
         app.location.stop()   // as consultas e o GPS param com o serviço
         app.chat.stop()   // o canal fecha, e a memória e os avisos do chat somem
+        app.agendaDaEmpresa.parar()   // as conferências de hora em hora param; a lista fica
         worker.execute { monitor.stop() }   // na mesma thread que o ligou, depois dele
         worker.shutdown()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)

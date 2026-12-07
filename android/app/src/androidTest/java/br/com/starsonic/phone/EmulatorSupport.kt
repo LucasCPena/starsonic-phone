@@ -361,8 +361,9 @@ class Emulator(private val compose: ComposeTestRule) {
     // A limpeza e as falhas dos testes de ponta a ponta com o chat.
 
     /**
-     * A ligação ao chat (e a marca da explicação) sai do celular, também do disco (o arquivo "chat" fica sem nada): um
-     * processo novo do app, sem o chat de teste, falaria com o chat de verdade.
+     * A ligação ao chat (e a marca da explicação) sai do celular, também do disco (o arquivo "chat" fica sem nada), e
+     * com ela a lista da empresa (o arquivo lista-da-empresa.json some): um processo novo do app, sem o chat de teste,
+     * falaria com o chat de verdade.
      */
     fun forgetTheChat() {
         app.chatStore.clear()
@@ -370,6 +371,8 @@ class Emulator(private val compose: ComposeTestRule) {
         waitUntil("a ligação ao chat fora do disco", details = { "O arquivo: ${fileText(file)}" }) {
             fileText(file)?.contains("name=") != true
         }
+        val list = File(app.filesDir, "lista-da-empresa.json")
+        waitUntil("a lista da empresa fora do disco") { !list.exists() }
     }
 
     private fun fileText(file: File): String? =

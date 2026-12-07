@@ -1,5 +1,9 @@
 package br.com.starsonic.phone.call
 
+import br.com.starsonic.phone.agenda.AgendaComAEmpresa
+import br.com.starsonic.phone.agenda.ContatoDaEmpresa
+import br.com.starsonic.phone.agenda.ListaGuardada
+import br.com.starsonic.phone.agenda.NomesDaEmpresa
 import br.com.starsonic.phone.contacts.Contact
 import br.com.starsonic.phone.contacts.FakeContactsSource
 import br.com.starsonic.phone.data.CallKind
@@ -1929,6 +1933,22 @@ class CallManagerTest {
         assertEquals("Maria Silva desligou", calls.endMessage.value)
         assertEquals(Recent("3001", "Cliente Teste", CallKind.RECEBIDA, start, 0), recents.list().single())
         assertEquals("cada número procurado uma vez, quando a ligação chegou", listOf("3001", "3002"), contacts.lookups)
+    }
+
+    @Test
+    fun `an incoming call from a company number shows the company name`() {
+        val lista = ListaGuardada("v1", 1_793_790_000_000, listOf(ContatoDaEmpresa("Helena Costa", "2005", "")))
+        val nomes = NomesDaEmpresa(lista) { it }
+        val comAEmpresa = AgendaComAEmpresa(FakeContactsSource()) { nomes }
+        val calls = CallManager(
+            gateway, telecom, recents, notifier, CallCore(), clock, { registered }, comAEmpresa, { raw -> raw },
+            Executor { it.run() }, settings = { settings }, beep = { done -> endBeep.play(done) },
+            microphone = { ready -> ready(true) },
+        )
+        telecom.onIncomingCreated = { callId -> calls.onIncomingReady(callId) }
+        calls.onIncoming(1, "2005", "Cliente Teste")
+        assertEquals(Triple(1, "2005", "Helena Costa"), telecom.incoming.single())
+        assertEquals(IncomingRequest(1, "2005", "Helena Costa"), calls.ringing())
     }
 
     @Test

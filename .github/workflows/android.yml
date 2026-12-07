@@ -134,8 +134,8 @@ jobs:
       - name: Testes do chat falso (Python)
         run: python3 -m unittest tests/smoke/test_fake_chat.py
 
-      # O chat de teste do ChatFlowTest (o job do emulador o sobe): o csrf e o código achados nas páginas, a entrada e a
-      # empresa numa administração falsa, e os erros, que nunca trazem a senha.
+      # O chat de teste do ChatFlowTest e do AgendaFlowTest (o job do emulador o sobe): o csrf e o código achados nas
+      # páginas, a entrada, a empresa e a planilha numa administração falsa, e os erros, que nunca trazem a senha.
       - name: Testes do chat de teste (Python)
         run: python3 -m unittest tests/smoke/test_chat_de_teste.py
 
@@ -324,13 +324,17 @@ jobs:
           echo "::error title=Chat falso::não subiu: $(tr '\n' ' ' < "$RUNNER_TEMP/chat.log")"
           exit 1
 
-      # O chat de teste para o ChatFlowTest: o servidor do chat de verdade (o chat-servidor deste commit, compilado
-      # aqui) no modo de teste, no 127.0.0.1:8091 do runner (o emulador o vê em 10.0.2.2:8091), com a empresa de teste
+      # O chat de teste para o ChatFlowTest e o AgendaFlowTest: o servidor do chat de verdade (o chat-servidor deste
+      # commit, compilado aqui) no modo de teste, no 127.0.0.1:8091 do runner (o emulador o vê em 10.0.2.2:8091), com a
+      # empresa de teste
       # ACME Comércio Ltda criada pela página de administração (tests/smoke/chat_de_teste.py, que sorteia a senha do
       # administrador e nunca a mostra). O código da empresa fica só no $RUNNER_TEMP/chat-codigo.txt (600) e no
       # argumento do am instrument, e o add-mask o tira do log. O registro do chat tem só o método, a rota e o status de
-      # cada pedido. Ele fica rodando nos passos seguintes. O workflow não roda a cada mudança do chat-servidor/ (é
-      # caro; o chat.yml confere o servidor): uma mudança dele chega aqui na rodada seguinte do Android.
+      # cada pedido. Com o --planilha-porta 8092, o script serve a planilha de teste (três contatos inventados) em
+      # 127.0.0.1:8092, cola o link dela na página da empresa, espera o chat lê-la e para o servidor da planilha: a lista
+      # fica no chat, e nada sai para a internet. Ele fica rodando nos passos seguintes. O workflow não roda a cada
+      # mudança do chat-servidor/ (é caro; o chat.yml confere o servidor): uma mudança dele chega aqui na rodada
+      # seguinte do Android.
       - name: Versão do Go do chat-servidor
         id: go
         if: ${{ !cancelled() && steps.gradle.outputs.apks == 'true' }}
@@ -358,7 +362,7 @@ jobs:
         run: |
           python3 -I tests/smoke/chat_de_teste.py --bin "$RUNNER_TEMP/starsonic-chat" \
             --dados "$RUNNER_TEMP/chat-dados" --porta 8091 --codigo-em "$RUNNER_TEMP/chat-codigo.txt" \
-            --registro "$RUNNER_TEMP/chat-teste.log"
+            --registro "$RUNNER_TEMP/chat-teste.log" --planilha-porta 8092
           echo "::add-mask::$(cat "$RUNNER_TEMP/chat-codigo.txt")"
 
       # Regra do udev do reactivecircus/android-emulator-runner: o emulador usa o KVM do runner.
@@ -377,18 +381,21 @@ jobs:
       # as telas de dentro no visual do Windows), o UpdatePromptTest (o atualizador, com o canal de teste que o
       # run-update-test.sh serve neste computador por um `python3 -m http.server`, de pé só durante a classe), o
       # LocationFlowTest (a localização do motorista, com o chat falso; depois dos testes do visual, porque deixa as
-      # permissões da localização dadas) e, por último, o ChatFlowTest (o chat de ponta a ponta, com o chat de teste e o
-      # PC da Ana pela API; ele passa a conta para o ramal 2009 no Editar): cada um começa parando o serviço que a
-      # reinstalação (MY_PACKAGE_REPLACED) iniciou com a conta gravada e registra a dele por TCP. Entre o
+      # permissões da localização dadas), o ChatFlowTest (o chat de ponta a ponta, com o chat de teste e o
+      # PC da Ana pela API; ele passa a conta para o ramal 2009 no Editar) e, por último, o AgendaFlowTest (a lista de
+      # contatos da empresa de ponta a ponta, com o mesmo chat de teste e a planilha dele): cada um começa parando o
+      # serviço que a reinstalação (MY_PACKAGE_REPLACED) iniciou com a conta gravada e registra a dele por TCP. Entre o
       # SettingsFlowTest e o UpdatePromptTest, o ChatScreensTest desenha as telas da aba Chat, cada uma sozinha na
-      # activity vazia do teste, com os dados inventados do quadro, sem o motor e sem o chat. Antes de tudo, o
+      # activity vazia do teste, com os dados inventados do quadro, sem o motor e sem o chat; e o AgendaScreensTest
+      # desenha do mesmo jeito a aba Contatos com a lista da empresa (os filtros, a etiqueta "Empresa", o "+" e a aba
+      # sem a lista e sem a permissão), com uma agenda em memória e uma lista inventada. Antes de tudo, o
       # set-locale.sh põe o emulador em pt-BR (com o adb como root, e o Android reinicia): os botões da notificação de
       # ligação (Atender e Recusar) são do Android, no idioma do celular, como nos clientes. As fotos das telas que os
-      # testes do visual tiram (o CallFlowTest, o MainScreenTest, o SettingsFlowTest, o ChatScreensTest e o
-      # UpdatePromptTest; do LocationFlowTest e do ChatFlowTest, só a do passo que falhou; a pasta telas do app junta as
-      # das classes) vêm do emulador logo depois da classe, para $RUNNER_TEMP/telas, também quando ela falha: a linha
-      # guarda o resultado da classe (s), copia as fotos (build/android/pull-telas.sh, que nunca falha: sem elas, só um
-      # aviso) e sai com ele.
+      # testes do visual tiram (o CallFlowTest, o MainScreenTest, o SettingsFlowTest, o ChatScreensTest, o
+      # AgendaScreensTest e o UpdatePromptTest; do LocationFlowTest, do ChatFlowTest e do AgendaFlowTest, só a do passo que
+      # falhou; a pasta telas do app junta as das classes) vêm do emulador logo depois da classe, para $RUNNER_TEMP/telas, também
+      # quando ela falha: a linha guarda o resultado da classe (s), copia as fotos (build/android/pull-telas.sh, que
+      # nunca falha: sem elas, só um aviso) e sai com ele.
       - name: Testes no emulador
         id: emulador
         if: ${{ !cancelled() && steps.gradle.outputs.apks == 'true' }}
@@ -409,9 +416,11 @@ jobs:
             bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.MainScreenTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa; s=$?; bash build/android/pull-telas.sh; exit $s
             bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.SettingsFlowTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa; s=$?; bash build/android/pull-telas.sh; exit $s
             bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.ChatScreensTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa; s=$?; bash build/android/pull-telas.sh; exit $s
+            bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.AgendaScreensTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa; s=$?; bash build/android/pull-telas.sh; exit $s
             bash build/android/run-update-test.sh "$APK" "$TEST_APK" -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa; s=$?; bash build/android/pull-telas.sh; exit $s
             bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.LocationFlowTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa -e chat http://10.0.2.2:8090; s=$?; bash build/android/pull-telas.sh; exit $s
             bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.ChatFlowTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa -e chat http://10.0.2.2:8091 -e codigo "$(cat "$RUNNER_TEMP/chat-codigo.txt")"; s=$?; bash build/android/pull-telas.sh; exit $s
+            bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.AgendaFlowTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa -e chat http://10.0.2.2:8091 -e codigo "$(cat "$RUNNER_TEMP/chat-codigo.txt")"; s=$?; bash build/android/pull-telas.sh; exit $s
 
       # As fotos das telas (os testes do visual), publicadas também quando um teste falha, para a conferência com os
       # quadros do canvas.
@@ -446,8 +455,8 @@ jobs:
 
       # O registrador guarda o User-Agent do último REGISTER e o protocolo do último REGISTER aceito. O
       # LoginScreenTest termina os registros aceitos com o da senha com acento, por TCP; o ServiceTest, o
-      # BOOT_COMPLETED, o CallFlowTest, o AboutAndAccountTest, o UpdatePromptTest, o LocationFlowTest e o ChatFlowTest
-      # (o último, com o ramal 2009 do Editar), depois dele, também terminam por TCP.
+      # BOOT_COMPLETED, o CallFlowTest, o AboutAndAccountTest, o UpdatePromptTest, o LocationFlowTest, o ChatFlowTest
+      # (com o ramal 2009 do Editar) e o AgendaFlowTest, depois dele, também terminam por TCP.
       - name: Conferir o User-Agent e o protocolo
         if: ${{ !cancelled() && steps.emulador.outcome == 'success' }}
         run: |

@@ -21,6 +21,7 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/admin"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/agenda"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/api"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/armazem"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
@@ -72,6 +73,9 @@ type Deps struct {
 	Localizacao *localizacao.Servico
 	// Mapa serve as imagens do mapa pela API. Nil: a rota das imagens não existe.
 	Mapa *mapa.Mapa
+	// Agenda é o leitor das planilhas de contatos das empresas: o da página de administração. Nil: a página não
+	// tem a lista de contatos.
+	Agenda *agenda.Leitor
 }
 
 // Montar monta o servidor: a API em /api/v1/, a página de administração em /admin/, e a raiz
@@ -90,7 +94,8 @@ func montar(d Deps) (http.Handler, *sync.WaitGroup, *api.Canais) {
 	mux.Handle("/api/v1/", api.Novo(api.Deps{Banco: d.Banco, Hub: d.Hub, Armazem: d.Armazem, Origens: d.Origens,
 		Gerente: d.Gerente, Base: d.Base, Canais: canais, Localizacao: d.Localizacao, Mapa: d.Mapa}))
 	mux.Handle("/admin/", registrarAdmin(admin.Novo(admin.Deps{Banco: d.Banco, Hub: d.Hub, Armazem: d.Armazem, Teste: d.Teste,
-		Gerente: d.Gerente, Base: d.Base, Localizacao: d.Localizacao, Mapa: d.Mapa})))
+		Gerente: d.Gerente, Base: d.Base, Localizacao: d.Localizacao, Mapa: d.Mapa,
+		Agenda: d.Agenda})))
 	// A página das reuniões não passa pelo registrarAdmin: o código do link vai no caminho e não vai para o log.
 	// As origens a mais para mostrar a página dentro de si só valem no modo de teste: fora dele, o d.Origens é o do CORS
 	// do config, e só o app (pagina.OrigemDoApp) pode emoldurar a página.
@@ -420,9 +425,11 @@ func rodar(ctx context.Context, c Config, teste bool, base string, servicos func
 	if err != nil {
 		return err
 	}
+	// O leitor das planilhas de contatos das empresas: no modo de teste, ele lê também o http://127.0.0.1.
+	leitor := agenda.NovoLeitor(agenda.Config{Banco: b, Relogio: tempo.Real(), Versao: c.Versao, Teste: teste})
 	ligarVideo(ctx, b, gerente, teste)
 	h, sockets, canais := montar(Deps{Banco: b, Hub: hub, Armazem: a, Origens: c.Origens, Teste: teste, Gerente: gerente, Base: base,
-		Localizacao: loc, Mapa: mp})
+		Localizacao: loc, Mapa: mp, Agenda: leitor})
 
 	// O ctx das tarefas acaba junto com o ctx do servidor, ou seja, quando o desligamento
 	// começa (ou, se um servidor falhar, no defer abaixo). O defer espera as tarefas voltarem;
@@ -452,12 +459,20 @@ func rodar(ctx context.Context, c Config, teste bool, base string, servicos func
 		defer close(mapaFeito)
 		mp.Rodar(ctxTarefas)
 	}()
+	// As leituras das planilhas (na partida e a cada 15 minutos) também param junto das tarefas: no fim, o Rodar do
+	// leitor cancela as leituras abertas e espera por elas, e só então o banco fecha.
+	leitorFeito := make(chan struct{})
+	go func() {
+		defer close(leitorFeito)
+		leitor.Rodar(ctxTarefas)
+	}()
 	defer func() {
 		pararTarefas()
 		<-tarefasFeitas
 		<-gerenteFeito
 		<-locFeita
 		<-mapaFeito
+		<-leitorFeito
 	}()
 
 	lista := servicos(h)
