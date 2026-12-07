@@ -806,7 +806,8 @@ A partir do chat `0.5.0`, o servidor lê a planilha de contatos que a empresa ca
 
 **`GET /api/v1/empresa/contatos`** responde `200` com a lista (ou com a lista vazia), `Content-Type: application/json; charset=utf-8`, `X-Content-Type-Options: nosniff` e `Cache-Control: private, no-cache`.
 - **O `ETag`** é a `versao` entre aspas (`"0123456789abcdef0123456789abcdef"`). Só vem quando há lista.
-- **O `304`:** o aparelho manda o `If-None-Match`, e o servidor responde `304`, sem corpo, com o mesmo `ETag` e o `Cache-Control`, quando uma das entradas do cabeçalho (separadas por vírgula, sem o `W/`) é igual ao `ETag`, ou o cabeçalho é `*`. Sem lista não há `ETag`, e a resposta é sempre `200`.
+- **O `Lista-Lida-Em`** é o `lidaEm` da lista, em milissegundos (`Lista-Lida-Em: 1793790000000`), no `200` e no `304`. Cada leitura boa muda o `lidaEm`, também quando a lista (e o `ETag`) fica a mesma: é por ele que o aparelho sabe a hora da última leitura sem baixar a lista de novo. Só vem quando há lista, como o `ETag`.
+- **O `304`:** o aparelho manda o `If-None-Match`, e o servidor responde `304`, sem corpo, com o mesmo `ETag`, o `Lista-Lida-Em` e o `Cache-Control`, quando uma das entradas do cabeçalho (separadas por vírgula, sem o `W/`) é igual ao `ETag`, ou o cabeçalho é `*`. Sem lista não há `ETag`, e a resposta é sempre `200`.
 - **O gzip:** quando o `Accept-Encoding` tem o `gzip` com `q` diferente de 0, o corpo vai compactado, com `Content-Encoding: gzip` e `Vary: Accept-Encoding`. Senão, vai sem compactar.
 - **Os erros:** `401 chave` (a chave que falta, ou a de um aparelho que foi tirado) e `429 limite`.
 - **O que não vai aos registros:** nenhum nome, número ou observação da lista.

@@ -14,8 +14,9 @@ const corpoSemLista = `{"versao":"","lidaEm":0,"contatos":[]}`
 
 // GET /api/v1/empresa/contatos: a última lista de contatos da empresa do aparelho. Não precisa de pessoa.
 //
-// O corpo é montado em volta do JSON guardado, sem decodificar e codificar de novo. Nada da lista (nome,
-// número, observação) vai ao log nem a uma mensagem de erro.
+// O corpo é montado em volta do JSON guardado, sem decodificar e codificar de novo. Com lista, o ETag (a versão) e o
+// Lista-Lida-Em (a hora da última leitura boa, em ms) vão no 200 e no 304: cada leitura boa muda a hora, mesmo quando a
+// lista, e o ETag, ficam os mesmos. Nada da lista (nome, número, observação) vai ao log nem a uma mensagem de erro.
 func (s *servidor) contatosDaEmpresa(w http.ResponseWriter, r *http.Request) {
 	_, emp := computadorDe(r)
 	lista, tem, err := s.banco.ListaDaEmpresa(r.Context(), emp.ID)
@@ -24,16 +25,17 @@ func (s *servidor) contatosDaEmpresa(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	corpo := corpoSemLista
-	etag := ""
+	etag, lidaEm := "", ""
 	if tem && lista.Versao != "" {
 		etag = `"` + lista.Versao + `"`
+		lidaEm = strconv.FormatInt(lista.LidaEm, 10)
 		versao, _ := json.Marshal(lista.Versao)
-		corpo = `{"versao":` + string(versao) + `,"lidaEm":` + strconv.FormatInt(lista.LidaEm, 10) +
-			`,"contatos":` + lista.Contatos + `}`
+		corpo = `{"versao":` + string(versao) + `,"lidaEm":` + lidaEm + `,"contatos":` + lista.Contatos + `}`
 	}
 	w.Header().Set("Cache-Control", "private, no-cache")
 	if etag != "" {
 		w.Header().Set("ETag", etag)
+		w.Header().Set("Lista-Lida-Em", lidaEm)
 		if casaComETag(r.Header.Get("If-None-Match"), etag) {
 			w.WriteHeader(http.StatusNotModified)
 			return

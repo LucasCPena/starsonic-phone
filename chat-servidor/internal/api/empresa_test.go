@@ -93,8 +93,10 @@ func TestContatosDaEmpresa_SemLista(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
-	if v := resp.Header.Get("ETag"); v != "" {
-		t.Errorf("ETag %q, queria nenhum", v)
+	for _, cab := range []string{"ETag", "Lista-Lida-Em"} {
+		if v := resp.Header.Get(cab); v != "" {
+			t.Errorf("%s %q, queria nenhum", cab, v)
+		}
 	}
 	if v := resp.Header.Get("Cache-Control"); v != "private, no-cache" {
 		t.Errorf("Cache-Control %q", v)
@@ -118,6 +120,7 @@ func TestContatosDaEmpresa_ComLista(t *testing.T) {
 		"Cache-Control":          "private, no-cache",
 		"Content-Type":           "application/json; charset=utf-8",
 		"X-Content-Type-Options": "nosniff",
+		"Lista-Lida-Em":          "1793790000000",
 	} {
 		if v := resp.Header.Get(cab); v != esperado {
 			t.Errorf("%s %q, queria %q", cab, v, esperado)
@@ -161,12 +164,36 @@ func TestContatosDaEmpresa_304(t *testing.T) {
 			if v := resp.Header.Get("Cache-Control"); v != "private, no-cache" {
 				t.Errorf("Cache-Control %q", v)
 			}
+			if v := resp.Header.Get("Lista-Lida-Em"); v != "1793790000000" {
+				t.Errorf("Lista-Lida-Em %q, queria a hora da última leitura boa", v)
+			}
 			if c.status == 304 {
 				if corpo := corpoDe(t, resp); corpo != "" {
 					t.Errorf("o 304 veio com corpo: %q", corpo)
 				}
 			}
 		})
+	}
+}
+
+// Cada leitura boa da planilha muda o lidaEm, também quando a lista (e a versão) fica a mesma: o 304 leva a hora da
+// leitura nova, e o celular mostra a última leitura, como a página da empresa.
+func TestContatosDaEmpresa_304ComALeituraNova(t *testing.T) {
+	a := apitest.Novo(t)
+	e := a.Empresa("Empresa A")
+	chave := a.Ligar(e.Codigo, "PC")
+	poeLista(t, a, e.ID)
+	ok, err := a.Banco.GuardarLeituraDaLista(t.Context(), e.ID, linkContatos, listaContatos, versaoContatos, 2,
+		1793790900000)
+	if err != nil || !ok {
+		t.Fatalf("guardar a leitura nova: %v (gravou: %v)", err, ok)
+	}
+	resp := pedirContatos(t, a, chave, "If-None-Match", `"`+versaoContatos+`"`)
+	if resp.StatusCode != 304 {
+		t.Fatalf("status %d, queria 304 (a mesma versão)", resp.StatusCode)
+	}
+	if v := resp.Header.Get("Lista-Lida-Em"); v != "1793790900000" {
+		t.Fatalf("Lista-Lida-Em %q, queria a hora da leitura nova", v)
 	}
 }
 
