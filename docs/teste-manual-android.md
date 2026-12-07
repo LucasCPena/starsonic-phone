@@ -599,12 +599,12 @@ Com o app de debug instalado num celular (como no começo da seção), entrado, 
 |---|-------|--------------------|----|----|
 | 19.39 | Com o A1 entrado, ligado ao chat e com tudo concedido, carregue até 100 % e use o celular num dia de trabalho (umas 9 horas), quase sempre com a tela apagada, recebendo umas 20 mensagens ao longo do dia (do PC ou do A2). Anote a carga no começo e no fim e o consumo do Starsonic Phone em Configurações → Bateria. Compare com a medida da seção 8. | A1: `____` % em `____` h (app: `____` %). O responsável aprova o consumo do canal do chat, que fica aberto com o app fechado (spec do chat no celular, §11). | ☐ | |
 
-## 20. A lista da empresa (0.2.3-rc.1)
+## 20. A lista da empresa (0.2.3-rc.2)
 
 A lista de contatos da empresa no celular: o técnico cola o link da planilha na página da empresa, o servidor do chat a lê, e o celular ligado ao chat a mostra na aba Contatos, nas ligações e no Recentes. Faça esta seção com **um celular** (o A1) e **um computador** com a página de administração do chat. O 20.21, no fim, usa o celular mais simples que vocês têm (pode ser o próprio A1).
 
 O que você precisa, tudo fora do repositório:
-- **O chat de teste** na versão `0.5.0` ou mais nova, com a empresa de teste **ACME Comércio Ltda** (a da seção 19) e a saída para a internet liberada: é o servidor que abre o link da planilha (Google, Microsoft e Dropbox).
+- **O chat de teste** na versão `0.5.0-rc.2` ou mais nova (com o `0.5.0-rc.1`, o celular só confere a lista como no 20.7, sem o aviso dos passos 20.22 e 20.23), com a empresa de teste **ACME Comércio Ltda** (a da seção 19) e a saída para a internet liberada: é o servidor que abre o link da planilha (Google, Microsoft e Dropbox).
 - **Uma planilha de teste** com as colunas `Nome`, `Número` e `Observação` e **três contatos inventados**. Ponha nela o `2005` (como "Helena Costa", com a observação "Financeiro"), o `2006` (como "Igor Mendes") e um número fixo (como "Carla Dias"). O `2005` e o `2006` são ramais de teste do mesmo servidor SIP, e você pode ligar deles ao A1.
 - **Um link de cada tipo para essa mesma planilha**, compartilhado para qualquer pessoa com o link: o do Google Planilhas, o de um arquivo do Google Drive, o do OneDrive, o do SharePoint e o do Dropbox.
 - **O A1** entrado com o ramal `2001` e o nome `Bruno Lima`, **ligado ao chat** da empresa (Configurações → Chat da empresa, como no 19.3), com a permissão dos contatos dada. Na agenda do A1, ponha o contato "Helena Costa" com o número `2005` (o 20.9 usa esse contato; ponha-o depois do 20.8, para o 20.8 mostrar a lista como veio).
@@ -627,7 +627,7 @@ Os tempos abaixo são "até": com a internet de pé, o servidor lê a planilha e
 
 | # | Passo | Resultado esperado | A1 |
 |---|-------|--------------------|----|
-| 20.7 | No A1, use Configurações do Android → Apps → Starsonic Phone → "Forçar parada" e abra o app de novo (ou saia do app e volte depois de 15 minutos da última conferência): só assim o celular confere a lista na hora. Abrir as Configurações do app não faz o celular conferir a lista. Depois, vá a Menu → Configurações → Chat da empresa. | Em Configurações → Chat da empresa, abaixo da ligação, aparece "Lista da empresa: 3 contatos · atualizada às HH:MM". | ☐ |
+| 20.7 | No A1, com o app aberto, vá a Menu → Configurações → Chat da empresa. Com o chat `0.5.0-rc.2`, a lista chega ao celular **em poucos segundos** depois do "Salvar" do 20.1, sem reabrir o app. (Com o chat `0.5.0-rc.1`, que ainda não avisa o celular, só confere a lista na hora quem usa Configurações do Android → Apps → Starsonic Phone → "Forçar parada" e abre o app de novo, ou volta ao app depois de 15 minutos da última conferência; abrir as Configurações do app não faz o celular conferir.) | Em Configurações → Chat da empresa, abaixo da ligação, aparece "Lista da empresa: 3 contatos · atualizada às HH:MM". | ☐ |
 | 20.8 | Toque na aba Contatos. | Aparecem as pílulas "Todos", "Meus" e "Empresa". Toque em "Empresa": estão lá "Helena Costa" (com "2005 · Financeiro"), "Igor Mendes" e "Carla Dias", cada um com a etiqueta "Empresa" e sem menu. Toque em "Meus": só a agenda do celular. Em "Todos", os dois grupos juntos, em ordem alfabética. | ☐ |
 | 20.9 | Com o contato "Helena Costa" e o número `2005` na agenda do A1 (como no começo da seção), olhe o "Todos" e o "Empresa". | No "Todos", a "Helena Costa" aparece **uma vez só**, a da agenda do celular, sem a etiqueta (a regra R16 do PC). No "Empresa", a lista inteira continua, com a Helena Costa. | ☐ |
 | 20.10 | Na busca, escreva "igor", depois "3456" (parte do número fixo da Carla Dias) e depois apague. Com o "Empresa" escolhido, repita. | A busca vale para os dois grupos, pelo nome ou pelos dígitos do número. Sem texto, a lista volta inteira. | ☐ |
@@ -667,6 +667,15 @@ Antes, monte no Google Planilhas a planilha de teste, só com nomes inventados. 
 | # | Passo | Resultado esperado | Celular simples |
 |---|-------|--------------------|-----------------|
 | 20.21 | No computador, cole o link dessa planilha na página da empresa, aperte "Salvar" e espere o quadro mostrar "Atualizada às HH:MM · 10000 contatos". No celular, use Configurações do Android → Apps → Starsonic Phone → "Forçar parada" e abra o app de novo. Toque na aba Contatos e em "Empresa". Na busca, escreva "Contato 09999", uma letra de cada vez, e depois apague. Role a lista para baixo e para cima, rápido, por uns 10 segundos. Por fim, vá a Menu → Configurações → Chat da empresa. | A aba Contatos abre sem travar. Cada letra aparece no campo na hora, e a lista acompanha a busca sem o app travar. A lista rola sem travar. A linha das Configurações diz "Lista da empresa: 10000 contatos · atualizada às HH:MM". No fim, cole de novo o link da planilha de três contatos e aperte "Salvar". | ☐ |
+
+### O aviso: a lista nova em poucos segundos (chat 0.5.0-rc.2)
+
+Antes, deixe no chat a planilha de três contatos (como no fim do 20.21) e o A1 com a lista de três contatos. Estes dois passos só valem com o chat `0.5.0-rc.2` ou mais novo.
+
+| # | Passo | Resultado esperado | A1 |
+|---|-------|--------------------|----|
+| 20.22 | Na planilha, ponha um quarto contato inventado: "Diego Rocha", número `2008`. Na página da empresa, aperte "Atualizar agora". No A1, não faça nada: deixe o app aberto na aba Contatos, em "Empresa". Depois, repita com um quinto contato, mas com o app **fechado** (saia pelo Voltar e deixe o celular parado, com a tela apagada, sem "Forçar parada"); abra o app uns 10 segundos depois do "Atualizar agora". | A página mostra "Atualizada às HH:MM · 4 contatos". No A1, o "Diego Rocha" aparece no "Empresa" em poucos segundos, sem tocar em nada. No segundo caso, o contato novo já está na lista quando o app abre, sem esperar 15 minutos. A linha das Configurações mostra a contagem e a hora novas. | ☐ |
+| 20.23 | Na página da empresa, aperte "Tirar a lista". No A1, olhe a aba Contatos sem tocar em nada (e, em outra tentativa, com o app fechado, abrindo-o uns 10 segundos depois). | A lista sai do celular em poucos segundos: a aba Contatos volta a ser a de antes, sem as pílulas e sem a etiqueta, e a linha "Lista da empresa" some das Configurações. Cole o link de novo, aperte "Salvar" e espere a lista voltar ao A1. | ☐ |
 
 ## Onde cada critério de sucesso é verificado
 
@@ -766,3 +775,10 @@ Antes, monte no Google Planilhas a planilha de teste, só com nomes inventados. 
 | A planilha de teste servida no 127.0.0.1 pelo modo de teste, a lista chegando ao celular de ponta a ponta | `test_chat_de_teste.py` e `AgendaFlowTest` (emulador, com o servidor do chat de verdade) | 20.1 a 20.8 |
 | 10.000 contatos num celular simples: a aba Contatos abre, a busca responde a cada letra e a lista rola, sem travar | `ContactsListTest` (JVM: as 10.000 linhas da empresa e os 1.000 contatos do celular filtrados em até 1 segundo, numa máquina de mesa); o celular simples, só no manual | 20.21 |
 | Nenhum link, nome, número ou observação da lista no diagnóstico, no log ou numa mensagem de erro | `AgendaDaEmpresaTest` (as linhas do diagnóstico), `TestPlanilha_LogSemLink` (chat-servidor) | 20.20 |
+
+### Critérios da 0.2.3-rc.2 (o aviso da lista, spec do aviso da lista)
+
+| Critério | Automático (a cada build) | Neste roteiro |
+|----------|---------------------------|---------------|
+| Com o aviso do chat, o celular confere a lista na hora; o aviso com a versão que o celular já tem não faz pedido | `AgendaDaEmpresaTest` (JVM), `AgendaFlowTest` (passo 7: a planilha trocada no meio do teste e a lista nova no celular em até 30 segundos, sem reabrir o app) | 20.7, 20.22, 20.23 |
+| A planilha de teste que continua no ar, trocada pelo `/trocar`, que pede o "Atualizar agora" | `test_chat_de_teste.py` (`PlanilhaNoArTest`, `ProcessoDaPlanilhaTest`) | 20.22 |

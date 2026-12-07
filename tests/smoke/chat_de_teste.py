@@ -11,15 +11,19 @@ Os passos, na ordem:
 3. Espera o GET /admin/entrar responder 200, por até 30 s.
 4. Entra na administração (o csrf da página, com o cookie dela) e cria a empresa "ACME Comércio Ltda", como o
    novaEmpresa de windows/ui/tests/chat/servidor.ts.
-5. Com --planilha-porta, serve o CSV de teste em http://127.0.0.1:<porta>/contatos.csv, cola esse link na página da
-   empresa (o Salvar), espera a página dizer "· 3 contatos" (até 30 s) e para o servidor do CSV: as leituras seguintes
-   falham ("Sem conexão…") e deixam a lista.
+5. Com --planilha-porta, sobe o servidor do CSV de teste num processo próprio (numa sessão própria, com a entrada e as
+   saídas em /dev/null), que continua no ar depois do script: http://127.0.0.1:<porta>/contatos.csv dá o CSV de teste
+   (três contatos) e, depois do POST /trocar, o CSV trocado (com o Diego Rocha). O /trocar também faz o "Atualizar
+   agora" da página da empresa, com a sessão da administração, que o script passa a esse processo pela entrada dele (e
+   nunca por argumento, ambiente ou arquivo). O script cola o link na página da empresa (o Salvar) e espera a página
+   dizer "· 3 contatos" (até 30 s). A planilha que continua no ar deixa o teste trocá-la no meio do caminho.
 6. Grava o código da empresa (o STAR-XXXX-XXXX da página dela) no arquivo do --codigo-em, com a permissão 600.
 7. Diz só "chat de teste em 127.0.0.1:<porta>".
 
-O link da planilha nunca vai à saída. A senha só existe na memória do script e na entrada do admin-criar, e o código,
-só no arquivo. Nenhum dos dois vai para a saída ou para um erro: um erro diz o passo e o status (nunca a saída do
-programa do chat nem uma página), e um erro inesperado diz só o tipo e a linha. Um passo que falha depois de o chat subir o para: nada fica rodando.
+O link da planilha nunca vai à saída. A senha só existe na memória do script e na entrada do admin-criar; a sessão da
+administração (o cookie), na memória do script e na entrada do processo da planilha; e o código, só no arquivo. Nada
+disso vai para a saída ou para um erro: um erro diz o passo e o status (nunca a saída do
+programa do chat nem uma página), e um erro inesperado diz só o tipo e a linha. Um passo que falha depois de o chat subir o para, e a planilha também: nada fica rodando.
 
 Uso: chat_de_teste.py --bin <starsonic-chat> --dados <pasta> --porta 8091 --codigo-em <arquivo> --registro <log>
      [--planilha-porta <porta>]
@@ -27,6 +31,7 @@ Uso: chat_de_teste.py --bin <starsonic-chat> --dados <pasta> --porta 8091 --codi
 import argparse
 import http.client
 import http.server
+import json
 import os
 import re
 import secrets
@@ -53,6 +58,8 @@ _LIDA = "· 3 contatos"   # o fim da linha "Atualizada às HH:MM · 3 contatos" 
 # A planilha de teste (a da Task 4): três contatos inventados, um com observação.
 CSV_DE_TESTE = ("Nome;Número;Observação\nHelena Costa;2005;Financeiro\nIgor Mendes;2006;\n"
                 "Carla Dias;(11) 3456-7890;\n")
+# A planilha depois do POST /trocar: um contato a mais.
+CSV_TROCADO = CSV_DE_TESTE + "Diego Rocha;2008;\n"
 
 
 class ErroDoChat(Exception):
@@ -169,19 +176,52 @@ def criar_a_empresa(navegador, senha):
     return achar_codigo(pagina)
 
 
-def servir_a_planilha(porta):
-    """O servidor do CSV de teste: o CSV_DE_TESTE em http://127.0.0.1:<porta>/contatos.csv, numa thread. Devolve o
+def atualizar_agora(navegador):
+    """O "Atualizar agora" da página da empresa: o POST <empresa>/planilha/atualizar, com o csrf da página, pela sessão
+    da administração. O erro diz só o passo e o status."""
+    status, _, pagina = navegador.pedir("GET", navegador.empresa)
+    if status != 200:
+        raise ErroDoChat("a página da empresa respondeu %d" % status)
+    csrf = achar_csrf(pagina, navegador.empresa)
+    status, _, _ = navegador.pedir("POST", navegador.empresa + "/planilha/atualizar", {"csrf": csrf})
+    if status != 303:
+        raise ErroDoChat("atualizar a planilha respondeu %d" % status)
+
+
+def servir_a_planilha(porta, navegador):
+    """O servidor do CSV de teste, numa thread: em http://127.0.0.1:<porta>/contatos.csv dá o CSV_DE_TESTE até o POST
+    /trocar e o CSV_TROCADO depois dele. O /trocar troca a planilha e faz o "Atualizar agora" pela sessão do
+    [navegador]: 204, ou 500 sem corpo se a administração falhou. Qualquer outro caminho ou método: 404. Devolve o
     servidor (para o parar_a_planilha)."""
+    estado = {"trocada": False}
+
     class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            corpo = CSV_DE_TESTE.encode("utf-8")
-            achou = self.path == "/contatos.csv"
-            self.send_response(200 if achou else 404)
+        def _responder(self, status, corpo=b""):
+            self.send_response(status)
             self.send_header("Content-Type", "text/csv; charset=utf-8")
-            self.send_header("Content-Length", str(len(corpo) if achou else 0))
+            self.send_header("Content-Length", str(len(corpo)))
             self.end_headers()
-            if achou:
+            if corpo:
                 self.wfile.write(corpo)
+
+        def do_GET(self):
+            if self.path != "/contatos.csv":
+                self._responder(404)
+                return
+            csv = CSV_TROCADO if estado["trocada"] else CSV_DE_TESTE
+            self._responder(200, csv.encode("utf-8"))
+
+        def do_POST(self):
+            if self.path != "/trocar":
+                self._responder(404)
+                return
+            estado["trocada"] = True
+            try:
+                atualizar_agora(navegador)
+            except Exception:
+                self._responder(500)   # nada da falha vai à saída: ela pode ter o link ou a sessão
+                return
+            self._responder(204)
 
         def log_message(self, format, *args):
             pass   # o link e os pedidos não vão à saída
@@ -198,6 +238,66 @@ def parar_a_planilha(servidor):
     """Para o servidor do CSV e solta a porta."""
     servidor.shutdown()
     servidor.server_close()
+
+
+def subir_a_planilha(porta, navegador):
+    """O servidor do CSV num processo próprio (este mesmo script, com --so-planilha), numa sessão própria, com as
+    saídas em /dev/null: ele continua depois do script. A sessão da administração (os cookies e o caminho da empresa)
+    vai pela entrada dele, que se fecha em seguida; nunca por argumento, ambiente ou arquivo."""
+    comando = [sys.executable, "-I", os.path.abspath(__file__), "--so-planilha", "--planilha-porta", str(porta),
+               "--porta", str(navegador.porta)]
+    try:
+        processo = subprocess.Popen(comando, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as e:
+        raise ErroDoChat("o servidor da planilha não subiu (%s)" % type(e).__name__) from None
+    sessao = json.dumps({"cookies": navegador.cookies, "empresa": navegador.empresa}).encode("utf-8")
+    try:
+        processo.stdin.write(sessao)
+        processo.stdin.close()
+    except OSError:
+        pass   # o processo já saiu: o esperar_a_planilha diz o status
+    return processo
+
+
+def esperar_a_planilha(porta, processo):
+    """Espera o GET /contatos.csv responder 200, por até ESPERA_NO_AR segundos. Se o processo sai, diz o status."""
+    fim = time.monotonic() + ESPERA_NO_AR
+    while time.monotonic() < fim:
+        if processo.poll() is not None:
+            raise ErroDoChat("o servidor da planilha saiu ao subir (status %d)" % processo.returncode)
+        conexao = http.client.HTTPConnection("127.0.0.1", porta, timeout=2)
+        try:
+            conexao.request("GET", "/contatos.csv")
+            if conexao.getresponse().status == 200:
+                return
+        except (OSError, http.client.HTTPException):
+            pass   # ainda subindo
+        finally:
+            conexao.close()
+        time.sleep(0.1)
+    raise ErroDoChat("o servidor da planilha não respondeu em %d s" % ESPERA_NO_AR)
+
+
+def so_a_planilha(argv):
+    """O processo próprio da planilha: lê a sessão da administração da entrada (até o fim dela), serve o CSV e fica
+    no ar até receber um SIGTERM. Nada vai a uma saída."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--so-planilha", action="store_true")
+    parser.add_argument("--planilha-porta", required=True, type=_porta)
+    parser.add_argument("--porta", required=True, type=_porta)
+    args = parser.parse_args(argv)
+    try:
+        sessao = json.loads(sys.stdin.read())
+        navegador = Navegador(args.porta)
+        navegador.cookies = dict(sessao["cookies"])
+        navegador.empresa = sessao["empresa"]
+        servidor = servir_a_planilha(args.planilha_porta, navegador)
+    except Exception:
+        return 1
+    del servidor   # a thread dele atende; o SIGTERM (a ação de sempre) encerra o processo
+    while True:
+        time.sleep(3600)
 
 
 def por_a_planilha(navegador, porta):
@@ -263,6 +363,8 @@ def _porta(texto):
 
 
 def main(argv):
+    if argv[:1] == ["--so-planilha"]:
+        return so_a_planilha(argv)
     parser = argparse.ArgumentParser(description="O chat de verdade, no modo de teste, para o ChatFlowTest.")
     parser.add_argument("--bin", required=True, help="o programa do chat (starsonic-chat)")
     parser.add_argument("--dados", required=True, help="a pasta de dados do chat (criada, se falta)")
@@ -284,20 +386,19 @@ def main(argv):
         esperar_no_ar(navegador, processo)
         codigo = criar_a_empresa(navegador, senha)
         if args.planilha_porta:
-            planilha = servir_a_planilha(args.planilha_porta)
+            planilha = subir_a_planilha(args.planilha_porta, navegador)
+            esperar_a_planilha(args.planilha_porta, planilha)
             por_a_planilha(navegador, args.planilha_porta)
-            parar_a_planilha(planilha)
-            planilha = None
         gravar_o_codigo(args.codigo_em, codigo)
         pronto = True
     except Exception as erro:
         print("chat de teste: " + _texto_do_erro(erro), file=sys.stderr)
         return 1
     finally:
-        if planilha is not None:
-            parar_a_planilha(planilha)
-        if not pronto and processo is not None:
-            parar(processo)
+        if not pronto:
+            for filho in (planilha, processo):
+                if filho is not None:
+                    parar(filho)
     print("chat de teste em 127.0.0.1:%d" % args.porta)
     return 0
 

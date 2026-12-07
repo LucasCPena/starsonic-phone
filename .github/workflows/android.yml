@@ -331,10 +331,12 @@ jobs:
       # administrador e nunca a mostra). O código da empresa fica só no $RUNNER_TEMP/chat-codigo.txt (600) e no
       # argumento do am instrument, e o add-mask o tira do log. O registro do chat tem só o método, a rota e o status de
       # cada pedido. Com o --planilha-porta 8092, o script serve a planilha de teste (três contatos inventados) em
-      # 127.0.0.1:8092, cola o link dela na página da empresa, espera o chat lê-la e para o servidor da planilha: a lista
-      # fica no chat, e nada sai para a internet. Ele fica rodando nos passos seguintes. O workflow não roda a cada
-      # mudança do chat-servidor/ (é caro; o chat.yml confere o servidor): uma mudança dele chega aqui na rodada
-      # seguinte do Android.
+      # 127.0.0.1:8092 (num processo próprio), cola o link dela na página da empresa e espera o chat lê-la. A planilha
+      # continua no ar: o passo 7 do AgendaFlowTest a troca (POST /trocar em 10.0.2.2:8092, que serve um contato a mais
+      # e pede o "Atualizar agora" ao chat) e vê a lista nova chegar. Nada sai para a internet. Ele fica rodando nos
+      # passos seguintes. O workflow não roda a cada mudança do
+      # chat-servidor/ (é caro; o chat.yml confere o servidor): uma mudança dele chega aqui na rodada seguinte do
+      # Android.
       - name: Versão do Go do chat-servidor
         id: go
         if: ${{ !cancelled() && steps.gradle.outputs.apks == 'true' }}
@@ -420,7 +422,7 @@ jobs:
             bash build/android/run-update-test.sh "$APK" "$TEST_APK" -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa; s=$?; bash build/android/pull-telas.sh; exit $s
             bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.LocationFlowTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa -e chat http://10.0.2.2:8090; s=$?; bash build/android/pull-telas.sh; exit $s
             bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.ChatFlowTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa -e chat http://10.0.2.2:8091 -e codigo "$(cat "$RUNNER_TEMP/chat-codigo.txt")"; s=$?; bash build/android/pull-telas.sh; exit $s
-            bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.AgendaFlowTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa -e chat http://10.0.2.2:8091 -e codigo "$(cat "$RUNNER_TEMP/chat-codigo.txt")"; s=$?; bash build/android/pull-telas.sh; exit $s
+            bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.AgendaFlowTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa -e chat http://10.0.2.2:8091 -e planilha http://10.0.2.2:8092 -e codigo "$(cat "$RUNNER_TEMP/chat-codigo.txt")"; s=$?; bash build/android/pull-telas.sh; exit $s
 
       # As fotos das telas (os testes do visual), publicadas também quando um teste falha, para a conferência com os
       # quadros do canvas.

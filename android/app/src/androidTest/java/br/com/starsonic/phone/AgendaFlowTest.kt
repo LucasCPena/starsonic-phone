@@ -28,6 +28,8 @@ import br.com.starsonic.phone.data.Account
 import br.com.starsonic.phone.data.CallKind
 import br.com.starsonic.phone.engine.Transport
 import br.com.starsonic.phone.main.MainActivity
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import org.junit.After
@@ -43,7 +45,8 @@ import org.junit.runner.RunWith
  * verdade no modo de teste, no computador do CI (tests/smoke/chat_de_teste.py, com a empresa ACME Comércio Ltda e a
  * planilha de teste que ele colou na página da empresa: Helena Costa 2005, Igor Mendes 2006 e Carla Dias; o emulador o
  * vê em 10.0.2.2:8091), o motor de verdade e o registrador falso (ver [Emulator]). Os argumentos do am instrument
- * são os do [ChatFlowTest]: chat, codigo e os do registrador. A permissão dos contatos é dada (GrantPermissionRule).
+ * são os do [ChatFlowTest]: chat, codigo e os do registrador, mais planilha (a planilha de teste no ar, em
+ * 10.0.2.2:8092, para o passo 7). A permissão dos contatos é dada (GrantPermissionRule).
  *
  * O celular entra com o ramal 2001, "Bruno Lima", e:
  * 1. liga ao chat pelo código da empresa ([br.com.starsonic.phone.chat.ChatLinker.ligar]); a MainActivity abre, e o
@@ -55,7 +58,9 @@ import org.junit.runner.RunWith
  *    o Recentes guarda o 2005 e mostra o nome dela;
  * 5. no "+" (Contato novo), pede a tela de contato novo do app de contatos (o Espresso-Intents responde ao pedido, sem
  *    abrir o app de contatos);
- * 6. mostra, em Configurações → Chat da empresa, a linha da lista.
+ * 6. mostra, em Configurações → Chat da empresa, a linha da lista;
+ * 7. com o argumento planilha, troca a planilha no meio do teste (o POST /trocar do chat de teste, que serve o contato
+ *    novo Diego Rocha e pede o "Atualizar agora" ao chat) e vê a lista nova chegar, sem sair do app.
  *
  * O passo que falha diz qual é e traz, antes do resto, a lista no app (só a versão e a quantidade) e os textos da
  * tela; a foto da tela vai para a pasta telas (agenda-falha.png), que o android.yml publica. No fim, também depois de
@@ -76,6 +81,7 @@ class AgendaFlowTest {
     private val argumentos = InstrumentationRegistry.getArguments()
     private val chat: String = argumentos.getString("chat") ?: "http://10.0.2.2:8091"
     private val codigo: String = argumentos.getString("codigo").orEmpty().trim()
+    private val planilha: String = argumentos.getString("planilha").orEmpty().trim()
     private val conectado by lazy { "Conectado · ${emulator.registrar}" }
     private var scenario: ActivityScenario<MainActivity>? = null
     private var gravandoIntents = false
@@ -118,6 +124,7 @@ class AgendaFlowTest {
         passo("4 (a ligação para a Helena Costa e o Recentes)") { ligarParaAHelena() }
         passo("5 (o \"+\" pede a tela de contato novo)") { contatoNovo() }
         passo("6 (a linha da lista em Configurações)") { linhaNasConfiguracoes() }
+        passo("7 (a planilha trocada: o contato novo chega pelo aviso)") { listaTrocada() }
     }
 
     // Passo 1: o código da empresa de teste liga o celular ao chat (fora da thread principal, como o app o faz), e a
@@ -217,6 +224,52 @@ class AgendaFlowTest {
         assertTrue("a linha da lista: \"$linha\"", LINHA_DA_LISTA.matches(linha))
     }
 
+    // Passo 7: sem sair do app, a planilha de teste é trocada (POST <planilha>/trocar, fora da thread principal: o
+    // chat de teste serve a planilha com o Diego Rocha e pede o "Atualizar agora" ao chat), e a linha "Diego Rocha" aparece na
+    // lista da empresa em até 30 s (rolando a lista até ela, como no passo 3); depois, Configurações → Chat da empresa
+    // diz "Lista da empresa: 4 contatos". Nenhuma conferência de 15 minutos ou de hora em hora cabe nesses 30 s: quem
+    // traz a lista nova é o aviso do chat.
+    private fun listaTrocada() {
+        assertTrue("falta o argumento planilha (a planilha de teste, do android.yml)", planilha.isNotEmpty())
+        val status = AtomicReference<Int>()
+        val trocando = thread(name = "agenda-trocar") {
+            val conexao = URL("$planilha/trocar").openConnection() as HttpURLConnection
+            try {
+                conexao.requestMethod = "POST"
+                conexao.connectTimeout = TROCAR_MS.toInt()
+                conexao.readTimeout = TROCAR_MS.toInt()
+                status.set(conexao.responseCode)
+            } catch (e: java.io.IOException) {
+                status.set(-1)   // sem resposta; o assert abaixo diz
+            } finally {
+                conexao.disconnect()
+            }
+        }
+        trocando.join(TROCAR_MS)
+        assertEquals("a resposta do /trocar da planilha de teste", 204, status.get())
+        // O passo 6 deixou o app no Chat da empresa: o voltar do Android volta às Configurações e à tela principal.
+        device.pressBack()
+        emulator.waitUntil("as Configurações") { emulator.showsTag("config-chat") }
+        device.pressBack()
+        emulator.waitUntil("a tela principal") { emulator.showsTag("aba-contatos") }
+        compose.onNodeWithTag("aba-contatos").performClick()
+        emulator.waitUntil("a pílula da Empresa") { emulator.showsTag("filtro-contatos-empresa") }
+        compose.onNodeWithTag("filtro-contatos-empresa").performClick()
+        emulator.waitUntil(
+            "a linha da empresa com $DIEGO (só o aviso do chat a traz: nenhuma conferência de 15 minutos cabe aqui)",
+            AVISO_MS,
+            details = { "A lista: ${app.agendaDaEmpresa.lista.value}\n${emulator.visibleTexts()}" },
+        ) { rolarAte(DIEGO) && linhaComEtiqueta(DIEGO) }
+        emulator.openMenu("menu-configuracoes")
+        emulator.waitUntil("as Configurações") { emulator.showsTag("config-chat") }
+        compose.onNodeWithTag("config-chat").performScrollTo().performClick()
+        emulator.waitUntil("a linha da lista no Chat da empresa", details = emulator::visibleTexts) {
+            emulator.showsTag("chat-lista")
+        }
+        val linha = emulator.textOf(compose.onNodeWithTag("chat-lista"))
+        assertTrue("a linha da lista: \"$linha\"", LINHA_DA_LISTA_NOVA.matches(linha))
+    }
+
     // Rola a lista da aba Contatos até a linha da empresa do [nome], que fica à vista. A lista é preguiçosa: uma linha
     // abaixo da tela nem existe antes disso. False enquanto a lista não está na tela ou ainda não tem a linha.
     private fun rolarAte(nome: String): Boolean =
@@ -288,13 +341,18 @@ class AgendaFlowTest {
         const val RAMAL_DA_HELENA = "2005"
         const val IGOR = "Igor Mendes"
         const val CARLA = "Carla Dias"
+        const val DIEGO = "Diego Rocha"
 
         // A linha das Configurações, com a hora da leitura; o dia só aparece se a meia-noite passou depois dela.
         val LINHA_DA_LISTA = Regex("Lista da empresa: 3 contatos · atualizada (em \\d{2}/\\d{2} )?às \\d{2}:\\d{2}")
+        val LINHA_DA_LISTA_NOVA =
+            Regex("Lista da empresa: 4 contatos · atualizada (em \\d{2}/\\d{2} )?às \\d{2}:\\d{2}")
 
-        // As esperas: a ligação ao chat e a lista chegar.
+        // As esperas: a ligação ao chat, a lista chegar, o /trocar responder e o aviso trazer a lista nova.
         const val LIGAR_MS = 30_000L
         const val LISTA_MS = 30_000L
+        const val TROCAR_MS = 30_000L
+        const val AVISO_MS = 30_000L
 
         // A foto da tela de uma falha.
         const val FOTO_DA_FALHA = "agenda-falha.png"

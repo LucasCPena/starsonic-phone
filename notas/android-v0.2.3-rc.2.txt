@@ -1,0 +1,1 @@
+A lista da empresa chega ao celular logo que muda no servidor (precisa do chat 0.5.0-rc.2). O app procura versão nova sempre que abre, a cada 15 minutos no máximo.
