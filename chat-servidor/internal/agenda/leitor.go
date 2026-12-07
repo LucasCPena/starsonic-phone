@@ -9,6 +9,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,8 +21,8 @@ import (
 )
 
 // O leitor lê a planilha de cada empresa com link e guarda a lista no banco. Os logs dele levam só o id da empresa, o
-// tipo do link (NomeDoTipo), a quantidade de contatos e o tipo do erro: nunca o link, um nome, um número ou uma
-// observação.
+// tipo do link (NomeDoTipo), a quantidade de contatos e o tipo do erro (num pânico, também o lugar no código): nunca o
+// link, um nome, um número ou uma observação.
 
 // Os tipos de erro guardados no banco (banco.ListaDeContatos.Erro).
 const (
@@ -60,6 +64,8 @@ var (
 	intervaloDaLeitura = 15 * time.Minute
 	// intervaloDaVarredura é de quanto em quanto tempo o Rodar procura as empresas cuja leitura venceu.
 	intervaloDaVarredura = time.Minute
+	// lerPlanilha é o LerPlanilha das leituras. É uma variável para o teste poder pôr uma que entra em pânico.
+	lerPlanilha = LerPlanilha
 )
 
 // Config é o que o NovoLeitor usa.
@@ -221,12 +227,19 @@ func (l *Leitor) ler(empresaID int64) {
 
 // lerUmaVez lê a planilha da empresa e guarda a lista ou, se a leitura falha, o tipo do erro, com a última lista como
 // estava. A gravação só vale se o link guardado ainda é o lido no começo: com o link trocado ou tirado no meio, nada
-// se grava. A leitura cancelada pelo Parar também não grava nada.
+// se grava. A leitura cancelada pelo Parar também não grava nada. Um pânico na leitura não passa daqui
+// (depoisDoPanico): o ler segue, e as outras empresas e as próximas leituras também.
 func (l *Leitor) lerUmaVez(empresaID int64) {
 	ctx := l.ctx
 	if ctx.Err() != nil {
 		return
 	}
+	link, leuOLink := "", false // o link lido no começo: o erro de um pânico vai para ele
+	defer func() {
+		if recover() != nil {
+			l.depoisDoPanico(ctx, empresaID, link, leuOLink)
+		}
+	}()
 	l.mu.Lock()
 	l.ultima[empresaID] = l.rel.Agora()
 	l.mu.Unlock()
@@ -238,9 +251,10 @@ func (l *Leitor) lerUmaVez(empresaID int64) {
 	if !temLink {
 		return
 	}
-	fonte, ok := FonteDe(lista.Link, l.teste)
+	link, leuOLink = lista.Link, true
+	fonte, ok := FonteDe(link, l.teste)
 	if !ok {
-		l.guardarErro(ctx, empresaID, lista.Link, "", ErroLink)
+		l.guardarErro(ctx, empresaID, link, "", ErroLink)
 		return
 	}
 	contatos, quantos, erro := l.lerDoEndereco(ctx, fonte.Endereco)
@@ -249,11 +263,11 @@ func (l *Leitor) lerUmaVez(empresaID int64) {
 	}
 	tipo := NomeDoTipo(fonte.Tipo)
 	if erro != "" {
-		l.guardarErro(ctx, empresaID, lista.Link, tipo, erro)
+		l.guardarErro(ctx, empresaID, link, tipo, erro)
 		return
 	}
 	soma := sha256.Sum256(contatos)
-	gravou, err := l.banco.GuardarLeituraDaLista(ctx, empresaID, lista.Link, string(contatos),
+	gravou, err := l.banco.GuardarLeituraDaLista(ctx, empresaID, link, string(contatos),
 		hex.EncodeToString(soma[:16]), quantos, l.rel.Agora().UnixMilli())
 	switch {
 	case err != nil:
@@ -284,6 +298,40 @@ func (l *Leitor) avisarErroDoBanco(ctx context.Context, empresaID int64) {
 	}
 }
 
+// depoisDoPanico roda no defer de uma leitura que entrou em pânico (a planilha vem de fora, e o pânico derrubaria o
+// chat de todas as empresas). O log leva só a empresa, o tipo "pânico" e o lugar no código, nunca o valor do pânico,
+// que pode levar um pedaço da planilha. Com o link já lido (leuOLink), a leitura vale como a planilha ilegível, com as
+// regras do guardarErro: com a última lista como estava, e só se o link guardado ainda é o lido.
+func (l *Leitor) depoisDoPanico(ctx context.Context, empresaID int64, link string, leuOLink bool) {
+	slog.Error("lista da empresa: erro", "empresa", empresaID, "erro", "pânico", "lugar", lugarDoPanico())
+	if !leuOLink {
+		return
+	}
+	if _, err := l.banco.GuardarErroDaLista(ctx, empresaID, link, ErroIlegivel); err != nil {
+		l.avisarErroDoBanco(ctx, empresaID)
+	}
+}
+
+// lugarDoPanico é o arquivo (sem a pasta) e a linha onde começou o pânico que o defer de quem a chama pegou: na pilha,
+// o primeiro lugar fora do runtime abaixo do runtime.gopanic. "?" se não acha.
+func lugarDoPanico() string {
+	pcs := make([]uintptr, 64)
+	quadros := runtime.CallersFrames(pcs[:runtime.Callers(1, pcs)])
+	abaixoDoPanico := false
+	for {
+		quadro, mais := quadros.Next()
+		switch {
+		case quadro.Function == "runtime.gopanic":
+			abaixoDoPanico = true
+		case abaixoDoPanico && !strings.HasPrefix(quadro.Function, "runtime."):
+			return filepath.Base(quadro.File) + ":" + strconv.Itoa(quadro.Line)
+		}
+		if !mais {
+			return "?"
+		}
+	}
+}
+
 // lerDoEndereco busca a planilha no endereço e a lê: a lista em JSON e quantos contatos ela tem, ou o tipo do erro.
 func (l *Leitor) lerDoEndereco(ctx context.Context, endereco string) (contatos []byte, quantos int, erro string) {
 	pedido, err := http.NewRequestWithContext(ctx, http.MethodGet, endereco, nil)
@@ -303,7 +351,7 @@ func (l *Leitor) lerDoEndereco(ctx context.Context, endereco string) (contatos [
 	case BuscaGrande:
 		return nil, 0, ErroGrande
 	}
-	lidos, erroDaPlanilha := LerPlanilha(corpo)
+	lidos, erroDaPlanilha := lerPlanilha(corpo)
 	switch erroDaPlanilha {
 	case PlanilhaIlegivel:
 		return nil, 0, ErroIlegivel

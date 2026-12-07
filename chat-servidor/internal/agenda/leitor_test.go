@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -710,6 +711,43 @@ func TestLeitor_LogSemLinkNemContatos(t *testing.T) {
 		if strings.Contains(saida, proibido) {
 			t.Errorf("o log tem %q:\n%s", proibido, saida)
 		}
+	}
+}
+
+// Um pânico na leitura (a planilha vem de fora) não derruba o servidor do chat de todas as empresas: a leitura vale
+// como a planilha ilegível, o log diz só a empresa, o tipo e o lugar do pânico (nunca o valor dele, que pode levar um
+// pedaço da planilha), e a leitura seguinte, com o LerPlanilha de verdade, lê a lista.
+func TestLeitor_PanicoNaLeitura(t *testing.T) {
+	log := capturarLog(t)
+	a := novoAmbiente(t)
+	p := novaPlanilha(t)
+	id := a.empresa(p.link())
+	const valor = "Helena Costa;2005;Financeiro" // um pedaço da planilha no valor do pânico
+	_, _, linha, _ := runtime.Caller(0)
+	encurtar(t, &lerPlanilha, func([]byte) ([]Contato, ErroDaPlanilha) {
+		panic(valor) // a linha + 2
+	})
+
+	if l := a.ler(id); l.Erro != ErroIlegivel || l.Versao != "" {
+		t.Fatalf("depois do pânico, lista = %+v; queria o erro ilegivel, sem lista", l)
+	}
+	saida := log.String()
+	for _, quer := range []string{`msg="lista da empresa: erro"`, fmt.Sprintf("empresa=%d ", id), "erro=pânico",
+		fmt.Sprintf("lugar=leitor_test.go:%d", linha+2)} {
+		if !strings.Contains(saida, quer) {
+			t.Errorf("falta %s no log:\n%s", quer, saida)
+		}
+	}
+	for _, proibido := range []string{"Helena", "2005", "Financeiro", p.link()} {
+		if strings.Contains(saida, proibido) {
+			t.Errorf("o log tem %q:\n%s", proibido, saida)
+		}
+	}
+
+	// A leitura seguinte, com o LerPlanilha de verdade, lê a lista.
+	lerPlanilha = LerPlanilha
+	if l := a.ler(id); l.Erro != "" || l.Quantos != 3 || l.Contatos != contatosPadrao {
+		t.Fatalf("a leitura seguinte deu %+v; queria os 3 contatos, sem erro", l)
 	}
 }
 
