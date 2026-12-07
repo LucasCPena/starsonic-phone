@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -392,4 +393,22 @@ func TestPlanilha_LogSemLink(t *testing.T) {
 			t.Fatalf("o log tem o link (%q):\n%s", nao, todo)
 		}
 	}
+}
+
+// O campo do link não é type="url": o navegador barraria as aspas e os brancos colados antes de o servidor vê-los, e é o
+// servidor quem limpa e valida.
+func TestPlanilha_CampoDoLinkAceitaOQueFoiColado(t *testing.T) {
+	p, _, _ := painelDaLista(t)
+	n := p.logado(t)
+	e := p.a.Empresa("ACME Comércio Ltda")
+	corpo := paginaDe(t, n, fmt.Sprintf("/admin/empresas/%d", e.ID))
+
+	campo := regexp.MustCompile(`<input[^>]*name="link"[^>]*>`).FindString(corpo)
+	if campo == "" {
+		t.Fatalf("a página não tem o campo do link:\n%s", corpo)
+	}
+	if strings.Contains(campo, `type="url"`) {
+		t.Fatalf("o campo do link é type=\"url\": %s", campo)
+	}
+	esperarTextos(t, campo, `type="text"`, `inputmode="url"`, `autocomplete="off"`, `spellcheck="false"`)
 }

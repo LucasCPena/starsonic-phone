@@ -76,7 +76,7 @@
   <form class="lista-form" method="post" action="{{$.Pagina.Endereco}}/planilha">
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
     <label class="campo-fuso campo-link">Planilha da empresa
-      <input class="campo campo-largo" type="url" name="link" value="{{.Link}}" autocomplete="off">
+      <input class="campo campo-largo" type="text" inputmode="url" name="link" value="{{.Link}}" autocomplete="off" spellcheck="false">
     </label>
     <div><button type="submit" class="botao botao-primario">Salvar</button></div>
   </form>
