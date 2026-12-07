@@ -67,7 +67,7 @@
   - uma leitura com erro (o celular fica com a lista que tem);
   - o Salvar de um link novo (a lista de antes fica até a primeira leitura boa do link novo, que avisa se mudou).
 - **Para quem:** os celulares daquela empresa que estão com o canal aberto agora. Os PCs não recebem.
-- **O registro (log):** só a empresa e quantos celulares receberam. Nunca a versão, o link, um nome ou um número.
+- **O registro (log):** só a empresa e para quantos celulares o aviso foi. Nunca a versão, o link, um nome ou um número.
 - **Os documentos:** a seção 7 e a seção 14 do protocolo, e a seção 15 do guia do servidor.
 
 ### O celular (Android 0.2.3-rc.2)
