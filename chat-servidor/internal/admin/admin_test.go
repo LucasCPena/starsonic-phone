@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/admin"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/agenda"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/apitest"
 )
 
@@ -44,9 +45,21 @@ func novoPainel(t *testing.T) *painel { return novoPainelCom(t) }
 // novoPainelCom é o novoPainel com opções do ambiente da API (o mapa, por exemplo), as mesmas da página.
 func novoPainelCom(t *testing.T, opcoes ...apitest.Opcao) *painel {
 	t.Helper()
+	return novoPainelComAgenda(t, nil, opcoes...)
+}
+
+// novoPainelComAgenda é o novoPainelCom com o leitor das planilhas das empresas, que a função devolve a partir do
+// ambiente. Sem a função, a página não tem a lista de contatos.
+func novoPainelComAgenda(t *testing.T, leitor func(*apitest.Ambiente) *agenda.Leitor,
+	opcoes ...apitest.Opcao) *painel {
+	t.Helper()
 	a := apitest.Novo(t, opcoes...)
-	h := admin.Novo(admin.Deps{Banco: a.Banco, Hub: a.Hub, Armazem: a.Armazem, Teste: true, Gerente: a.Gerente, Base: a.Base,
-		Localizacao: a.Localizacao, Mapa: a.Mapa})
+	deps := admin.Deps{Banco: a.Banco, Hub: a.Hub, Armazem: a.Armazem, Teste: true, Gerente: a.Gerente, Base: a.Base,
+		Localizacao: a.Localizacao, Mapa: a.Mapa}
+	if leitor != nil {
+		deps.Agenda = leitor(a)
+	}
+	h := admin.Novo(deps)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if e := r.Header.Get(cabecalhoEndereco); e != "" {
 			r.RemoteAddr = e

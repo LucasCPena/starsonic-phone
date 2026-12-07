@@ -716,3 +716,52 @@ O celular aparece como um desenho entre os aparelhos da pessoa. **O estado do ra
 - **O motorista não aparece:** confira se está marcado `Manda a localização`, se não está `pausada pelo gerente`, se é expediente agora (no fuso certo) e se o celular tem a permissão de localização no Android.
 
 O que conferir depois, na administração, está na seção 33 do roteiro de teste (`docs/teste-manual.md`).
+
+## 15. A lista de contatos da empresa
+
+A partir do chat `0.5.0`, cada empresa pode ter uma lista de contatos: uma planilha (nome, número e, se quiser, uma observação) que a empresa mantém na internet. O servidor lê a planilha sozinho e guarda a lista, para os celulares das pessoas da empresa mostrarem esses contatos. Não há nada para instalar. Uma empresa sem link continua como sempre.
+
+**Onde configurar.** Na página da empresa, na administração (`https://<endereço>/admin/`, `Abrir` na lista das empresas), o cartão `LISTA DE CONTATOS` fica depois do cartão da localização e antes de `PESSOAS NO CHAT`.
+
+1. **Cole o link** no campo `Planilha da empresa` e clique em `Salvar`. O servidor lê a planilha na hora. O link vale destes serviços, e a planilha tem de estar compartilhada para qualquer pessoa com o link:
+   - Google Planilhas (inclusive a planilha publicada na web) e Google Drive;
+   - OneDrive e SharePoint;
+   - Dropbox.
+2. **`Salvar` com o campo vazio** faz o mesmo que `Tirar a lista`.
+3. **`Atualizar agora`** lê a planilha de novo na hora. O botão só aparece quando a empresa tem um link.
+4. **`Tirar a lista`** apaga o link e a lista da empresa.
+5. **Um link que não vale** mostra a página `Link inválido`, com `Use um link https://.`, e não muda nada: o link e a lista de antes ficam como estavam. Não valem um caminho de arquivo (`C:\...`, `\\servidor\...`, `file://`), um endereço `http://` ou um link com mais de 2048 caracteres.
+6. Brancos e aspas colados nas pontas do link (de quem usa o `Copiar como caminho`, por exemplo) não atrapalham.
+
+**A linha de situação.** Abaixo da ajuda do cartão, uma linha diz como está a lista. Ela se atualiza sozinha, como o resto da página.
+
+| Linha | O que quer dizer |
+|---|---|
+| `Lendo a planilha…` | O servidor está lendo a planilha agora. |
+| `Atualizada às 14:32 · 230 contatos` | A última leitura deu certo, hoje, e a lista tem 230 contatos (`1 contato`, quando é só um). Em outro dia, a linha diz `Atualizada em 03/12 às 14:32 · 230 contatos`. O horário é o de Brasília. |
+| Um dos erros abaixo | A última leitura falhou. Se já houve uma leitura boa, vem uma segunda linha, `Última lista: às 14:32 · 230 contatos`, porque os celulares continuam com a última lista boa. |
+| Nenhuma linha | A empresa não tem link, ou tem e a primeira leitura ainda não aconteceu. |
+
+Os erros:
+
+- `Use um link https://.`: o link guardado não vale.
+- `Não consegui abrir o link. Confira se a planilha está compartilhada para qualquer pessoa com o link.`: a planilha está fechada (pede entrada), não existe, ou o endereço dela é interno e o servidor recusou.
+- `Sem conexão com a planilha. Fica a última lista.`: o serviço da planilha não respondeu (fora do ar, lento ou com erro). O servidor tenta de novo sozinho.
+- `A planilha é grande demais (o máximo é 10.000 contatos).`: passou de 10.000 contatos, ou de 10 MiB.
+- `Não consegui ler a planilha. Ela precisa das colunas Nome e Número.`: a primeira linha da planilha não tem as colunas `Nome` e `Número`.
+
+**Quando o servidor lê.** Ao salvar o link, ao clicar em `Atualizar agora`, na partida do serviço e, depois disso, a cada 15 minutos, para cada empresa com link. Ele lê no máximo 4 planilhas ao mesmo tempo, somando todas as empresas, e nunca duas vezes ao mesmo tempo a da mesma empresa. Uma planilha trocada aparece na lista em até 15 minutos.
+
+**A saída para a internet.** A VM precisa sair pela porta 443 para os sites das planilhas. Se um firewall ou o roteador limita o que a VM acessa, libere estes nomes:
+
+- `docs.google.com`, `drive.google.com` e `drive.usercontent.google.com`;
+- `*.sharepoint.com`, `onedrive.live.com` e `1drv.ms`;
+- `www.dropbox.com` e `*.dropboxusercontent.com`.
+
+Sem a saída, a linha de situação diz `Sem conexão com a planilha. Fica a última lista.`
+
+**O que o servidor recusa.** Por segurança, o servidor só abre `https://`, e recusa qualquer endereço interno: o da própria VM, os de redes privadas, os de loopback e os parecidos. A recusa vale também para um endereço para onde o site da planilha mande o servidor. Ele não usa proxy. Um link recusado por isso aparece como o link fechado (`Não consegui abrir o link...`). (No modo de teste, `servir --teste`, o servidor abre também o `http://127.0.0.1`.)
+
+**A cópia de segurança.** O link e a lista ficam no banco, e vão junto com ele na cópia da seção 5. Voltar uma cópia (seção 6) traz o link e a última lista da hora da cópia, e o servidor lê de novo na partida.
+
+**Os registros.** Os registros da seção 10 não levam o link da planilha (ele pode ter uma chave de acesso), nem nome, número ou observação de contato. Eles levam só a empresa, o tipo do link (`Google Planilhas`, `Dropbox` e assim por diante), a quantidade de contatos e o tipo do erro.

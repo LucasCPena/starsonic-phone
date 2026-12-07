@@ -27,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/agenda"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/api"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/armazem"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
@@ -115,6 +116,9 @@ type Deps struct {
 	Localizacao *localizacao.Servico
 	// Mapa são as cópias das imagens do mapa, as mesmas da API: apagar uma empresa apaga as dela. Nil: nada a apagar.
 	Mapa *mapa.Mapa
+	// Agenda é o leitor das planilhas de contatos das empresas, o mesmo do servidor. Nil: a página não tem a lista de
+	// contatos, e as rotas dela não existem.
+	Agenda *agenda.Leitor
 }
 
 type painel struct {
@@ -125,6 +129,7 @@ type painel struct {
 	gerente     *reunioes.Gerente
 	localizacao *localizacao.Servico // nil: sem a localização, as saídas não mexem nela
 	mapa        *mapa.Mapa           // nil: sem as cópias do mapa
+	agenda      *agenda.Leitor       // nil: sem a lista de contatos da empresa
 	base        string
 	entradas    *limites.Janela // as entradas, por endereço
 	teste       bool
@@ -146,7 +151,7 @@ func Novo(d Deps) http.Handler {
 		panic("admin.Novo: Deps.Gerente é obrigatório, e tem de ser o mesmo da API")
 	}
 	p := &painel{banco: d.Banco, hub: d.Hub, armazem: d.Armazem, avisos: api.NovoAvisador(d.Banco, d.Hub),
-		gerente: d.Gerente, base: d.Base, localizacao: d.Localizacao, mapa: d.Mapa,
+		gerente: d.Gerente, base: d.Base, localizacao: d.Localizacao, mapa: d.Mapa, agenda: d.Agenda,
 		entradas: limites.Nova(maxEntradas, periodoEntradas, d.Banco.Relogio()),
 		teste:    d.Teste, telas: map[string]*template.Template{}}
 	for _, nome := range []string{"entrar", "empresas", "nova", "empresa", "apagar", "reunioes", "erro"} {
@@ -170,6 +175,11 @@ func Novo(d Deps) http.Handler {
 		mux.HandleFunc("POST /admin/empresas/{id}/expediente", p.comSessao(p.guardarExpediente))
 		mux.HandleFunc("POST /admin/empresas/{id}/pessoas/{pid}/localizacao", p.comSessao(p.marcarManda))
 		mux.HandleFunc("POST /admin/empresas/{id}/computadores/{cid}/mapa", p.comSessao(p.marcarMapa))
+	}
+	if p.agenda != nil { // sem o leitor, estas rotas não existem
+		mux.HandleFunc("POST /admin/empresas/{id}/planilha", p.comSessao(p.salvarPlanilha))
+		mux.HandleFunc("POST /admin/empresas/{id}/planilha/atualizar", p.comSessao(p.atualizarPlanilha))
+		mux.HandleFunc("POST /admin/empresas/{id}/planilha/tirar", p.comSessao(p.tirarPlanilha))
 	}
 	mux.HandleFunc("GET /admin/empresas/{id}/apagar", p.comSessao(p.paginaApagar))
 	mux.HandleFunc("POST /admin/empresas/{id}/apagar", p.comSessao(p.apagarEmpresa))
@@ -414,6 +424,7 @@ type telaEmpresa struct {
 	Pessoas                        []linhaPessoa
 	Localizacao                    *cartaoLocalizacao // nil sem a localização: sem o cartão, sem as marcas
 	Colunas                        int                // as colunas da tabela das pessoas
+	Lista                          *cartaoLista       // nil sem o leitor das planilhas: sem o cartão da lista de contatos
 }
 
 // GET /admin/empresas/{id}: a empresa, com o código, as pessoas, o estado do ramal de cada uma e
@@ -433,6 +444,12 @@ func (p *painel) empresa(w http.ResponseWriter, r *http.Request, s sessao) {
 	t := telaEmpresa{Nome: e.Nome, Codigo: e.Codigo, Endereco: enderecoEmpresa(e.ID), Contas: contar(vistas),
 		Resumo:  fmt.Sprintf("%d %s · %s de arquivos", e.Pessoas, plural(e.Pessoas, "pessoa", "pessoas"), espaco(e.Bytes)),
 		Colunas: 5}
+	if p.agenda != nil {
+		if t.Lista, err = p.cartaoDaLista(r, e.ID, agora); err != nil {
+			p.erroServidor(w, s, err)
+			return
+		}
+	}
 	dentro := false
 	var memoria map[int64]localizacao.Dado // o que a memória tem de cada pessoa: só o "há quanto tempo", nunca o lugar
 	if p.localizacao != nil {

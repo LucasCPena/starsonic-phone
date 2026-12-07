@@ -70,6 +70,34 @@
   {{- end}}
 </section>
 {{- end}}
+{{with .Lista -}}
+<section class="cartao lista-cartao" aria-labelledby="lista-titulo">
+  <h2 class="rotulo" id="lista-titulo">LISTA DE CONTATOS</h2>
+  <form class="lista-form" method="post" action="{{$.Pagina.Endereco}}/planilha">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <label class="campo-fuso campo-link">Planilha da empresa
+      <input class="campo campo-largo" type="url" name="link" value="{{.Link}}" autocomplete="off">
+    </label>
+    <div><button type="submit" class="botao botao-primario">Salvar</button></div>
+  </form>
+  <p class="ajuda">Cole o link do Google Planilhas, do Google Drive, do OneDrive/SharePoint ou do Dropbox, compartilhado para qualquer pessoa com o link.</p>
+  <p class="ajuda situacao-lista" data-ao-vivo="lista" role="status">
+    {{- range .Situacao}}<span class="linha-estado">{{.}}</span>{{end -}}
+  </p>
+  {{- if .TemLink}}
+  <div class="botoes">
+    <form method="post" action="{{$.Pagina.Endereco}}/planilha/atualizar">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button type="submit" class="botao botao-secundario">Atualizar agora</button>
+    </form>
+    <form method="post" action="{{$.Pagina.Endereco}}/planilha/tirar">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button type="submit" class="botao botao-secundario">Tirar a lista</button>
+    </form>
+  </div>
+  {{- end}}
+</section>
+{{- end}}
 <section class="cartao cartao-tabela" aria-labelledby="pessoas-titulo" data-ao-vivo="pessoas">
   <div class="cabeca-tabela">
     <h2 class="rotulo" id="pessoas-titulo">PESSOAS NO CHAT</h2>
