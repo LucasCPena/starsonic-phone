@@ -17,13 +17,15 @@ import kotlinx.coroutines.flow.StateFlow
  *   até o [parar]; no [conferirAgora] (logo depois de ligar ao chat); e no [voltouAoApp], se a última conferência foi
  *   há 15 minutos ou mais (a que falhou também conta). Com o serviço de pé, cada conferência marca a seguinte para dali
  *   a uma hora.
- * - **Uma conferência:** sem a ligação, a lista sai. Com ela, a lista de agora é a da memória ou, se a da memória é de
- *   outra ligação, a do arquivo com a dona desta. Ela vai à [lista] antes do pedido, e o pedido leva a versão dela. O
- *   200 com uma lista a põe na memória e no arquivo; o 200 com a versão vazia (a empresa sem lista) a tira; o 304 a
+ * - **Uma conferência:** sem a ligação, a lista sai. Com ela, a lista de agora é a da memória ou a do arquivo, só com a
+ *   dona desta ligação: a de outra ligação (gravada por cima desta sem o clear(), como no ChatLinker.ligar) sai da
+ *   memória e do disco antes do pedido. A lista de agora vai à [lista] antes do pedido, e o pedido leva a versão dela.
+ *   O 200 com uma lista a põe na memória e no arquivo; o 200 com a versão vazia (a empresa sem lista) a tira; o 304 a
  *   deixa.
- * - **A ligação que sai no meio de uma conferência** nunca traz a lista de volta: antes de guardar a resposta, a
- *   ligação é lida de novo, e sem ela, ou com outra chave, a resposta é jogada fora. Um [apagar] no meio também a joga
- *   fora, mesmo o que chega logo depois dessa leitura.
+ * - **A ligação que sai, ou é trocada, no meio de uma conferência** nunca deixa a lista dela no celular: chegada a
+ *   resposta, qualquer que seja, a ligação é lida de novo, e sem ela, ou com outra chave, a resposta é jogada fora e a
+ *   lista sai, como no [apagar]. Um [apagar] no meio também joga a resposta fora, mesmo a que chega logo depois dessa
+ *   leitura.
  * - **O 401 `chave`** (o celular tirado do chat) tira a lista, e a ligação também, se a chave gravada ainda é a
  *   recusada (uma ligação nova, feita nesse meio-tempo, fica). **As outras falhas** (sem rede, um corpo que não é a
  *   lista, o 404 de um chat sem a lista, um 5xx, o 429) deixam a lista como está, e o pedido seguinte é o do horário de
@@ -124,20 +126,30 @@ class AgendaDaEmpresa(
             apagar()   // sem a ligação, a lista não vale
             return
         }
+        // A lista de agora é a desta ligação: a da memória, se é de outra (gravada por cima desta sem o clear()), sai
+        // antes do pedido, e a do arquivo com outra dona, a leitura apaga.
         val dona = donaDa(chave)
-        val atual = mutableLista.value?.takeIf { donaDaMemoria == dona } ?: arquivo.ler(dona)
+        val naMemoria = mutableLista.value
+        val deOutraLigacao = naMemoria != null && donaDaMemoria != dona
+        val atual = (if (deOutraLigacao) null else naMemoria) ?: arquivo.ler(dona)
         if (!mostrar(desde, dona, atual)) return
-        when (val resposta = api.buscar(chave, atual?.versao)) {
-            is Resposta.Ok -> respondeu(resposta.valor, chave, dona, desde)
+        if (deOutraLigacao) note("lista da empresa: apagada")
+        val resposta = api.buscar(chave, atual?.versao)
+        // A ligação pode ter saído, ou outra pode ter sido gravada por cima desta, enquanto o servidor respondia: a
+        // resposta, qualquer que seja, é jogada fora, e a lista desta ligação sai.
+        if (ligacao.load()?.chave != chave) {
+            apagar()
+            return
+        }
+        when (resposta) {
+            is Resposta.Ok -> respondeu(resposta.valor, dona, desde)
             is Resposta.Recusa -> recusou(resposta, chave)
             Resposta.SemRede -> note("lista da empresa: sem resposta")
         }
     }
 
-    // A resposta Ok do pedido feito com a [chave] (null: o 304). Ela só vale com a ligação ainda na mesma chave: a
-    // ligação pode ter saído, ou mudado, enquanto o servidor respondia.
-    private fun respondeu(nova: ListaGuardada?, chave: String, dona: String, desde: Int) {
-        if (ligacao.load()?.chave != chave) return
+    // A resposta Ok (null: o 304) do pedido desta ligação, que ainda é a gravada.
+    private fun respondeu(nova: ListaGuardada?, dona: String, desde: Int) {
         when {
             nova == null -> note("lista da empresa: sem mudança")
             nova.versao.isEmpty() -> {

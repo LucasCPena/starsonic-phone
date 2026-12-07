@@ -336,6 +336,68 @@ class AgendaDaEmpresaTest {
     }
 
     @Test
+    fun `a list of another link leaves before the request and does not come back on a failure`() {
+        // A lista da ligação A, na memória e no disco.
+        ligar()
+        guardar(V1)
+        conferirAgora()
+        assertEquals(V1, agenda.lista.value)
+        // A ligação B é gravada por cima da A, sem o clear() (como no ChatLinker.ligar).
+        ligacao.save(ChatLink(OUTRA_CHAVE, "Beta", null))
+        var naHoraDoPedido: ListaGuardada? = null
+        var arquivoNaHoraDoPedido = false
+        api.durante = {
+            naHoraDoPedido = agenda.lista.value
+            arquivoNaHoraDoPedido = caminho.exists()
+        }
+        for (falha in listOf(Resposta.SemRede, Resposta.Recusa(500, ""), Resposta.Recusa(404, "naoEncontrado"))) {
+            naHoraDoPedido = V1
+            arquivoNaHoraDoPedido = true
+            api.resposta = falha
+            conferirAgora()
+            assertNull("$falha", naHoraDoPedido)
+            assertFalse("$falha", arquivoNaHoraDoPedido)
+            assertNull("$falha", agenda.lista.value)
+            assertFalse("$falha", caminho.exists())
+        }
+        assertEquals(listOf(CHAVE to "v1") + List(3) { OUTRA_CHAVE to null }, api.pedidos)
+    }
+
+    @Test
+    fun `a list of a link replaced during a check leaves when the answer comes, whatever it is`() {
+        val respostas = listOf(
+            Resposta.SemRede,
+            Resposta.Recusa(500, ""),
+            Resposta.Recusa(404, "naoEncontrado"),
+            Resposta.Recusa(401, "chave"),
+            Resposta.Ok(null),
+            Resposta.Ok(V2),
+        )
+        for (resposta in respostas) {
+            // A lista da ligação A, na memória e no disco.
+            ligar()
+            guardar(V1)
+            api.durante = {}
+            api.resposta = Resposta.Ok(null)
+            conferirAgora()
+            assertEquals("$resposta", V1, agenda.lista.value)
+            // A ligação B é gravada por cima da A durante o pedido, sem o clear(); a resposta chega depois.
+            api.durante = { ligacao.save(ChatLink(OUTRA_CHAVE, "Beta", null)) }
+            api.resposta = resposta
+            conferirAgora()
+            assertNull("$resposta", agenda.lista.value)
+            assertFalse("$resposta", caminho.exists())
+            assertEquals("$resposta", OUTRA_CHAVE, ligacao.load()?.chave)
+        }
+        // A conferência seguinte, com a ligação B, pede sem versão.
+        api.durante = {}
+        api.resposta = Resposta.SemRede
+        conferirAgora()
+        assertEquals(OUTRA_CHAVE to null, api.pedidos.last())
+        assertNull(agenda.lista.value)
+    }
+
+    @Test
     fun `apagar empties the memory at once, from any thread`() {
         ligar()
         guardar(V1)
