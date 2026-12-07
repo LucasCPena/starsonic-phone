@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
  *   dona desta ligação: a de outra ligação (gravada por cima desta sem o clear(), como no ChatLinker.ligar) sai da
  *   memória e do disco antes do pedido. A lista de agora vai à [lista] antes do pedido, e o pedido leva a versão dela.
  *   O 200 com uma lista a põe na memória e no arquivo; o 200 com a versão vazia (a empresa sem lista) a tira; o 304 a
- *   deixa.
+ *   deixa, e muda só a hora da última leitura ([lidaEm]).
  * - **A ligação que sai, ou é trocada, no meio de uma conferência** nunca deixa a lista dela no celular: chegada a
  *   resposta, qualquer que seja, a ligação é lida de novo, e sem ela, ou com outra chave, a resposta é jogada fora e a
  *   lista sai, como no [apagar]. Um [apagar] no meio também joga a resposta fora, mesmo a que chega logo depois dessa
@@ -35,7 +35,8 @@ import kotlinx.coroutines.flow.StateFlow
  *   um nome, um número, uma observação ou a chave.
  *
  * - **Os [nomes]** (os da lista, por número, para as ligações, o Recentes e o Rediscar) são refeitos cada vez que a
- *   lista de agora vira outra, na mesma trava, e saem (null) com ela.
+ *   lista de agora vira outra, na mesma trava, e saem (null) com ela. Eles e a [lidaEm] mudam antes da [lista]: quem
+ *   vê a lista mudar já vê os nomes e a hora dela.
  *
  * Threads: tudo roda na thread do [clock] (um relógio só da lista), uma coisa por vez: a leitura do arquivo, a rede e a
  * gravação. Os métodos voltam na hora e servem a qualquer thread. O [apagar] tira a lista da memória na hora; o arquivo
@@ -50,9 +51,18 @@ class AgendaDaEmpresa(
     private val note: (String) -> Unit,
 ) {
     private val mutableLista = MutableStateFlow<ListaGuardada?>(null)
+    private val mutableLidaEm = MutableStateFlow<Long?>(null)
 
     /** A lista de agora (null: nenhuma). Qualquer thread lê. */
     val lista: StateFlow<ListaGuardada?> = mutableLista
+
+    /**
+     * A hora da última leitura boa da [lista] de agora no servidor, em ms desde 1970 (null: sem lista). Qualquer thread
+     * lê. É o lidaEm da lista e, depois, o de cada 304 (o cabeçalho `Lista-Lida-Em`), que muda a cada leitura, mesmo
+     * com a mesma lista. A hora fica fora da lista: o 304 a muda sem trocar a instância da lista, que segura os [nomes]
+     * e as linhas da aba. O arquivo guarda só a hora da lista; depois de reiniciar, vale ela até a primeira conferência.
+     */
+    val lidaEm: StateFlow<Long?> = mutableLidaEm
 
     /**
      * Os nomes da [lista] de agora (null: sem lista), feitos uma vez por lista, na mesma trava em que a lista muda
@@ -118,8 +128,10 @@ class AgendaDaEmpresa(
         val tinha = synchronized(trava) {
             geracao++
             val tinha = mutableLista.value != null
-            mutableLista.value = null
+            // Os nomes e a hora saem antes da lista: quem vê a lista sair já não vê os dela.
             nomes = null
+            mutableLidaEm.value = null
+            mutableLista.value = null
             tinha
         }
         if (tinha) note("lista da empresa: apagada")
@@ -161,25 +173,30 @@ class AgendaDaEmpresa(
         }
     }
 
-    // A resposta Ok (null: o 304) do pedido desta ligação, que ainda é a gravada.
-    private fun respondeu(nova: ListaGuardada?, dona: String, desde: Int) {
-        when {
-            nova == null -> note("lista da empresa: sem mudança")
-            nova.versao.isEmpty() -> {
-                if (!mostrar(desde, null, null)) return
-                arquivo.apagar()
-                note("lista da empresa: a empresa não tem lista")
+    // A resposta Ok do pedido desta ligação, que ainda é a gravada: o 304 (a lista sem mudança, com a hora da última
+    // leitura, quando ela vem) ou a lista nova.
+    private fun respondeu(conferida: ListaConferida, dona: String, desde: Int) {
+        val nova = when (conferida) {
+            is ListaConferida.SemMudanca -> {
+                conferida.lidaEm?.let { mostrarHora(desde, it) }
+                note("lista da empresa: sem mudança")
+                return
             }
-            else -> {
-                if (!mostrar(desde, dona, nova)) return
-                note("lista da empresa: ${contatos(nova.contatos.size)}")
-                try {
-                    arquivo.gravar(dona, nova)
-                } catch (e: IOException) {
-                    // Sem espaço, por exemplo: a lista fica na memória, e o arquivo, como estava.
-                    note("lista da empresa: não foi gravada no celular")
-                }
-            }
+            is ListaConferida.Nova -> conferida.lista
+        }
+        if (nova.versao.isEmpty()) {
+            if (!mostrar(desde, null, null)) return
+            arquivo.apagar()
+            note("lista da empresa: a empresa não tem lista")
+            return
+        }
+        if (!mostrar(desde, dona, nova)) return
+        note("lista da empresa: ${contatos(nova.contatos.size)}")
+        try {
+            arquivo.gravar(dona, nova)
+        } catch (e: IOException) {
+            // Sem espaço, por exemplo: a lista fica na memória, e o arquivo, como estava.
+            note("lista da empresa: não foi gravada no celular")
         }
     }
 
@@ -200,12 +217,24 @@ class AgendaDaEmpresa(
     private fun mostrar(desde: Int, dona: String?, nova: ListaGuardada?): Boolean {
         synchronized(trava) {
             if (geracao != desde) return false
-            // A mesma lista de novo (o 304, a conferência seguinte) fica com os mesmos nomes.
-            if (nova !== mutableLista.value) nomes = nova?.let { NomesDaEmpresa(it, normalizar) }
+            // A mesma lista de novo (o 304, a conferência seguinte) fica com os mesmos nomes e a mesma hora. Os de uma
+            // lista nova mudam antes dela (como no [apagar]): quem vê a lista mudar já vê os dela.
+            if (nova !== mutableLista.value) {
+                nomes = nova?.let { NomesDaEmpresa(it, normalizar) }
+                mutableLidaEm.value = nova?.lidaEm
+            }
             mutableLista.value = nova
             donaDaMemoria = if (nova == null) null else dona
         }
         return true
+    }
+
+    // Põe a hora de uma leitura mais nova da lista de agora (a do 304), sem trocar a lista, se nenhum [apagar] veio
+    // desde o começo da conferência ([desde]).
+    private fun mostrarHora(desde: Int, lida: Long) {
+        synchronized(trava) {
+            if (geracao == desde && mutableLista.value != null) mutableLidaEm.value = lida
+        }
     }
 
     private fun contatos(n: Int): String = if (n == 1) "1 contato" else "$n contatos"

@@ -365,6 +365,7 @@ class MainActivity : ComponentActivity() {
                             CompanyChatScreen(
                                 ui = app.location.ui.collectAsState().value,
                                 lista = listaDaEmpresa,
+                                lidaEm = app.agendaDaEmpresa.lidaEm.collectAsState().value,
                                 needsName = needsName,
                                 link = { code, name ->
                                     withContext(Dispatchers.IO) { app.chatLinker.ligar(code, name) }

@@ -59,7 +59,8 @@ import kotlinx.coroutines.launch
  *   sem nome ([needsName] true) ganha antes do botão o campo "Nome da conta". Os erros são só as mensagens do
  *   [ChatLinker]; o texto do servidor nunca chega aqui.
  * - Ligado (o [ui] com a empresa, ou a que acabou de ligar): as [linhasDoChat], a linha da lista da empresa
- *   ([linhaDaLista], quando a [lista] existe; tag chat-lista) e como tirar o celular do chat.
+ *   ([linhaDaLista], quando a [lista] existe, com a hora da última leitura boa, [lidaEm]; tag chat-lista) e como tirar
+ *   o celular do chat.
  *
  * [link] liga o celular (fora da thread principal: quem chama a manda para o disco e a rede) com o código e o nome que
  * faltava ([needsName] false: null); [onLinked] roda depois de ligar (a consulta da localização, o chat e a conferência
@@ -71,6 +72,7 @@ import kotlinx.coroutines.launch
 fun CompanyChatScreen(
     ui: LocationUi,
     lista: ListaGuardada?,
+    lidaEm: Long?,
     needsName: Boolean?,
     link: suspend (code: String, name: String?) -> ResultadoDaLigacao,
     onLinked: () -> Unit,
@@ -78,8 +80,9 @@ fun CompanyChatScreen(
 ) {
     val colors = LocalStarsonicColors.current
     val scope = rememberCoroutineScope()
-    // A hora de agora para a linha da lista ("às 14:32" no mesmo dia), vista de novo quando a lista muda.
-    val agora = remember(lista) { System.currentTimeMillis() }
+    // A hora de agora para a linha da lista ("às 14:32" no mesmo dia), vista de novo quando a lista ou a hora da
+    // leitura muda.
+    val agora = remember(lista, lidaEm) { System.currentTimeMillis() }
     var code by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var linking by remember { mutableStateOf(false) }
@@ -131,7 +134,7 @@ fun CompanyChatScreen(
                     if (shown.empresa != null) {
                         Column(Modifier.testTag("chat-ligado"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             for (line in linhasDoChat(shown)) Text(line, style = Lead, color = colors.textStrong)
-                            linhaDaLista(lista, agora)?.let { line ->
+                            linhaDaLista(lista, agora, lidaEm = lidaEm)?.let { line ->
                                 Text(
                                     line,
                                     style = Lead,

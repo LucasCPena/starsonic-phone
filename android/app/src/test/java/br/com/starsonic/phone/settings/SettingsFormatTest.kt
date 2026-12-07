@@ -133,6 +133,21 @@ class SettingsFormatTest {
     }
 
     @Test
+    fun testLinhaDaListaComAHoraDaUltimaLeitura() {
+        // Um 304 trouxe a hora de uma leitura mais nova da mesma lista, no dia seguinte às 09:05: a linha mostra essa.
+        val noDiaSeguinte = lidaEm + 18 * HORA + 33 * MINUTO   // 04/12, 09:05
+        assertEquals(
+            "Lista da empresa: 230 contatos · atualizada às 09:05",
+            linhaDaLista(lista(230), noDiaSeguinte, saoPaulo, lidaEm = noDiaSeguinte),
+        )
+        // Sem ela, vale a da lista.
+        assertEquals(
+            "Lista da empresa: 230 contatos · atualizada em 03/12 às 14:32",
+            linhaDaLista(lista(230), noDiaSeguinte, saoPaulo, lidaEm = null),
+        )
+    }
+
+    @Test
     fun testLinhaDaListaSemLista() {
         assertNull("sem lista", linhaDaLista(null, lidaEm, saoPaulo))
         val semLista = ListaGuardada("", 0, emptyList())
@@ -140,6 +155,7 @@ class SettingsFormatTest {
     }
 
     private companion object {
-        const val HORA = 60 * 60_000L
+        const val MINUTO = 60_000L
+        const val HORA = 60 * MINUTO
     }
 }

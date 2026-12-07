@@ -51,12 +51,18 @@ const val NOT_LINKED = "Este celular não está ligado ao chat."
  * A linha da lista da empresa na tela Chat da empresa (a spec da agenda no celular, 3.2), com o readTime e o
  * contactCount do PC: "Lista da empresa: 230 contatos · atualizada às 14:32", com a lista lida no mesmo dia de [agora],
  * e "Lista da empresa: 1 contato · atualizada em 03/12 às 14:32", lida em outro dia; a hora e o dia no [fuso] do
- * celular. Null sem lista: [lista] null, ou a da empresa sem lista (a versão vazia).
+ * celular. A hora é a [lidaEm], a da última leitura boa que o celular sabe (a do AgendaDaEmpresa.lidaEm, que o 304
+ * também muda); sem ela, a da [lista]. Null sem lista: [lista] null, ou a da empresa sem lista (a versão vazia).
  */
-fun linhaDaLista(lista: ListaGuardada?, agora: Long, fuso: TimeZone = TimeZone.getDefault()): String? {
+fun linhaDaLista(
+    lista: ListaGuardada?,
+    agora: Long,
+    fuso: TimeZone = TimeZone.getDefault(),
+    lidaEm: Long? = null,
+): String? {
     if (lista == null || lista.versao.isEmpty()) return null
     val zona = fuso.toZoneId()
-    val lida = Instant.ofEpochMilli(lista.lidaEm).atZone(zona)
+    val lida = Instant.ofEpochMilli(lidaEm ?: lista.lidaEm).atZone(zona)
     val hora = "às ${lida.format(HORA)}"
     val quando = if (lida.toLocalDate() == Instant.ofEpochMilli(agora).atZone(zona).toLocalDate()) {
         hora

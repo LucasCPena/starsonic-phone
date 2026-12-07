@@ -36,11 +36,17 @@ class OkListaApiTest {
 
     private fun api(base: String = base()) = OkListaApi(clienteDoChat(), { base }, AGENTE)
 
-    private fun responder(status: Int, corpo: String? = null) {
+    // A próxima resposta do servidor, com o [corpo] e o cabeçalho Lista-Lida-Em ([lidaEm]), quando vêm.
+    private fun responder(status: Int, corpo: String? = null, lidaEm: String? = null) {
         val resposta = MockResponse.Builder().code(status)
         if (corpo != null) resposta.body(corpo)
+        if (lidaEm != null) resposta.addHeader("Lista-Lida-Em", lidaEm)
         servidor.enqueue(resposta.build())
     }
+
+    // A lista de um 200.
+    private fun listaDo(resposta: Resposta<ListaConferida>): ListaGuardada =
+        ((resposta as Resposta.Ok).valor as ListaConferida.Nova).lista
 
     private fun responderEmGzip(corpo: String) {
         val compactado = ByteArrayOutputStream()
@@ -89,19 +95,24 @@ class OkListaApiTest {
                 ContatoDaEmpresa("Igor Mendes", "11933334444", ""),
             ),
         )
-        assertEquals(Resposta.Ok(esperada), api().buscar(CHAVE, null))
+        assertEquals(Resposta.Ok(ListaConferida.Nova(esperada)), api().buscar(CHAVE, null))
     }
 
     @Test
     fun `the 200 of a company without a list gives the empty version`() {
         responder(200, SEM_LISTA)
-        assertEquals(Resposta.Ok(ListaGuardada("", 0, emptyList())), api().buscar(CHAVE, null))
+        assertEquals(Resposta.Ok(ListaConferida.Nova(ListaGuardada("", 0, emptyList()))), api().buscar(CHAVE, null))
     }
 
     @Test
-    fun `the 304 is Ok with no list`() {
-        responder(304)
-        assertEquals(Resposta.Ok(null), api().buscar(CHAVE, VERSAO))
+    fun `the 304 is the list without a change, with the time of the last read from the header`() {
+        responder(304, lidaEm = "1793790900000")
+        assertEquals(Resposta.Ok(ListaConferida.SemMudanca(1_793_790_900_000)), api().buscar(CHAVE, VERSAO))
+        // Sem o cabeçalho, ou com um que não é uma hora, o 304 vem sem a hora.
+        for (valor in listOf(null, "ontem", "0", "-5")) {
+            responder(304, lidaEm = valor)
+            assertEquals("$valor", Resposta.Ok(ListaConferida.SemMudanca(null)), api().buscar(CHAVE, VERSAO))
+        }
     }
 
     @Test
@@ -135,7 +146,7 @@ class OkListaApiTest {
     @Test
     fun `a list of exactly 10 000 contacts is read`() {
         responder(200, muitosContatos(MAX))
-        val lista = (api().buscar(CHAVE, null) as Resposta.Ok).valor!!
+        val lista = listaDo(api().buscar(CHAVE, null))
         assertEquals(MAX, lista.contatos.size)
         assertEquals(ContatoDaEmpresa("Helena Costa", "11900000000", ""), lista.contatos.first())
     }
@@ -153,14 +164,16 @@ class OkListaApiTest {
             IGOR,
         )
         responder(200, """{"versao":"$VERSAO","lidaEm":1,"contatos":[${itens.joinToString(",")}]}""")
-        val lista = (api().buscar(CHAVE, null) as Resposta.Ok).valor!!
+        val lista = listaDo(api().buscar(CHAVE, null))
         assertEquals(listOf("Helena Costa", "Igor Mendes"), lista.contatos.map { it.nome })
     }
 
+    // O servidor aceita o JSON dos contatos até 16 MiB, e o corpo tem a versão e o lidaEm em volta dele: o celular lê
+    // 1 KiB a mais.
     @Test
-    fun `a body of 16 MiB is read, and one byte more is no network, also unzipped`() {
+    fun `a body of 16 MiB and 1 KiB is read, and one byte more is no network, also unzipped`() {
         responder(200, listaDoTamanho(LIMITE))
-        val lida = (api().buscar(CHAVE, null) as Resposta.Ok).valor!!
+        val lida = listaDo(api().buscar(CHAVE, null))
         assertEquals(listOf("Helena Costa"), lida.contatos.map { it.nome })
         responder(200, listaDoTamanho(LIMITE + 1))
         assertEquals(Resposta.SemRede, api().buscar(CHAVE, null))
@@ -172,7 +185,7 @@ class OkListaApiTest {
     @Test
     fun `the gzip body is read, and the OkHttp asks for it`() {
         responderEmGzip("""{"versao":"$VERSAO","lidaEm":1793790000000,"contatos":[$HELENA,$IGOR]}""")
-        val lista = (api().buscar(CHAVE, null) as Resposta.Ok).valor!!
+        val lista = listaDo(api().buscar(CHAVE, null))
         assertEquals(listOf("Helena Costa", "Igor Mendes"), lista.contatos.map { it.nome })
         assertEquals("gzip", pedido().headers["Accept-Encoding"])
     }
@@ -192,7 +205,7 @@ class OkListaApiTest {
             listOf(ContatoDaEmpresa("Helena Costa", "11911112222", "Financeiro")),
         )
         assertEquals("ListaGuardada(versao=v1, contatos=1)", lista.toString())
-        val texto = Resposta.Ok(lista).toString() + lista.contatos.single().toString()
+        val texto = Resposta.Ok(ListaConferida.Nova(lista)).toString() + lista.contatos.single().toString()
         for (segredo in listOf("Helena", "Costa", "11911112222", "Financeiro")) {
             assertFalse("$segredo em $texto", texto.contains(segredo))
         }
@@ -206,7 +219,7 @@ class OkListaApiTest {
         const val HELENA = """{"nome":"Helena Costa","numero":"11911112222","obs":"Financeiro"}"""
         const val IGOR = """{"nome":"Igor Mendes","numero":"11933334444"}"""
         const val MAX = 10_000
-        const val LIMITE = 16 * 1024 * 1024
+        const val LIMITE = 16 * 1024 * 1024 + 1024
         val NOMES = listOf("Helena Costa", "Igor Mendes", "Carla Dias", "Bruno Lima", "Ana Souza")
 
         // A lista com [n] contatos inventados (os nomes de sempre, e números diferentes).

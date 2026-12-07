@@ -10,6 +10,10 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.After
@@ -86,7 +90,7 @@ class AgendaDaEmpresaTest {
     @Test
     fun `a 200 keeps the list in memory and on disk`() {
         ligar()
-        api.resposta = Resposta.Ok(V2)
+        api.resposta = nova(V2)
         comecar()
         assertEquals(listOf(CHAVE to null), api.pedidos)
         assertEquals(V2, agenda.lista.value)
@@ -98,7 +102,7 @@ class AgendaDaEmpresaTest {
     fun `a 304 keeps the list and the request carried its version`() {
         ligar()
         guardar(V1)
-        api.resposta = Resposta.Ok(null)
+        api.resposta = semMudanca()
         comecar()
         assertEquals(listOf(CHAVE to "v1"), api.pedidos)
         assertEquals(V1, agenda.lista.value)
@@ -113,7 +117,7 @@ class AgendaDaEmpresaTest {
     fun `an empty version means no list and deletes the file`() {
         ligar()
         guardar(V1)
-        api.resposta = Resposta.Ok(ListaGuardada("", 0, emptyList()))
+        api.resposta = nova(ListaGuardada("", 0, emptyList()))
         comecar()
         assertNull(agenda.lista.value)
         assertFalse(caminho.exists())
@@ -243,7 +247,7 @@ class AgendaDaEmpresaTest {
         assertNull(agenda.lista.value)
         assertFalse(caminho.exists())
         // Nem a lista da memória, quando outra ligação é gravada por cima da que a recebeu.
-        api.resposta = Resposta.Ok(V2)
+        api.resposta = nova(V2)
         conferirAgora()
         assertEquals(V2, agenda.lista.value)
         ligar(OUTRA_CHAVE)
@@ -295,7 +299,7 @@ class AgendaDaEmpresaTest {
     fun `a check in flight when the link leaves never brings the list back`() {
         ligar()
         guardar(V1)
-        api.resposta = Resposta.Ok(V2)
+        api.resposta = nova(V2)
         // A ligação sai durante o pedido, e a resposta 200 chega depois.
         api.durante = {
             ligacao.clear()
@@ -321,10 +325,11 @@ class AgendaDaEmpresaTest {
 
     @Test
     fun `a check in flight when another link is saved over it never keeps the old link's list`() {
-        // O ChatLinker.ligar grava a ligação nova por cima da antiga, sem o clear(): nenhum apagar() avisa a lista. Só
-        // a leitura da ligação antes de guardar a resposta segura a lista da empresa da ligação antiga.
+        // O ChatLinker.ligar grava a ligação nova por cima da antiga, sem o clear(). No app, esse save() com outra
+        // chave já tira a lista (o LigacaoComALista chama o apagar()); a ligação falsa daqui não chama, e o teste
+        // mostra que a leitura da ligação antes de guardar a resposta, sozinha, já segura a lista da ligação antiga.
         ligar()
-        api.resposta = Resposta.Ok(V1)   // a lista da empresa da ligação antiga
+        api.resposta = nova(V1)   // a lista da empresa da ligação antiga
         api.durante = { ligacao.save(ChatLink(OUTRA_CHAVE, "Beta", null)) }
         conferirAgora()
         assertNull(agenda.lista.value)
@@ -372,15 +377,15 @@ class AgendaDaEmpresaTest {
             Resposta.Recusa(500, ""),
             Resposta.Recusa(404, "naoEncontrado"),
             Resposta.Recusa(401, "chave"),
-            Resposta.Ok(null),
-            Resposta.Ok(V2),
+            semMudanca(),
+            nova(V2),
         )
         for (resposta in respostas) {
             // A lista da ligação A, na memória e no disco.
             ligar()
             guardar(V1)
             api.durante = {}
-            api.resposta = Resposta.Ok(null)
+            api.resposta = semMudanca()
             conferirAgora()
             assertEquals("$resposta", V1, agenda.lista.value)
             // A ligação B é gravada por cima da A durante o pedido, sem o clear(); a resposta chega depois.
@@ -419,12 +424,12 @@ class AgendaDaEmpresaTest {
     fun `the notes never carry a name, a number or the key`() {
         ligar()
         val respostas = listOf(
-            Resposta.Ok(V2),
-            Resposta.Ok(null),
+            nova(V2),
+            semMudanca(),
             Resposta.SemRede,
             Resposta.Recusa(404, "naoEncontrado"),
-            Resposta.Ok(ListaGuardada("", 0, emptyList())),
-            Resposta.Ok(V1),
+            nova(ListaGuardada("", 0, emptyList())),
+            nova(V1),
             Resposta.Recusa(401, "chave"),
         )
         for (resposta in respostas) {
@@ -452,12 +457,12 @@ class AgendaDaEmpresaTest {
     private class FakeApi(private val clock: Clock) : ListaApi {
         val pedidos = mutableListOf<Pair<String, String?>>()
         val horas = mutableListOf<Long>()
-        var resposta: Resposta<ListaGuardada?> = Resposta.Ok(null)
+        var resposta: Resposta<ListaConferida> = semMudanca()
 
         // O que acontece enquanto o pedido está no servidor.
         var durante: () -> Unit = {}
 
-        override fun buscar(chave: String, versao: String?): Resposta<ListaGuardada?> {
+        override fun buscar(chave: String, versao: String?): Resposta<ListaConferida> {
             pedidos += chave to versao
             horas += clock.nowMillis()
             durante()
@@ -501,7 +506,7 @@ class AgendaDaEmpresaTest {
     fun `the names are built once per list`() {
         ligar()
         guardar(V1)
-        api.resposta = Resposta.Ok(null)
+        api.resposta = semMudanca()
         comecar()
         val dosNomes = agenda.nomes
         assertNotNull(dosNomes)
@@ -509,7 +514,7 @@ class AgendaDaEmpresaTest {
         assertSame(dosNomes, agenda.nomes)
         conferirAgora()   // a mesma lista de novo (o 304): os mesmos nomes
         assertSame(dosNomes, agenda.nomes)
-        api.resposta = Resposta.Ok(V2)
+        api.resposta = nova(V2)
         conferirAgora()
         val novos = agenda.nomes
         assertNotSame(dosNomes, novos)
@@ -532,6 +537,71 @@ class AgendaDaEmpresaTest {
         assertNull(agenda.nomes)
     }
 
+    @Test
+    fun `a 304 with the time of a newer read changes the time and keeps the same list and names`() {
+        ligar()
+        guardar(V1)
+        api.resposta = semMudanca()   // um 304 sem a hora: fica a da lista
+        comecar()
+        val lista = agenda.lista.value
+        val nomes = agenda.nomes
+        assertEquals(V1.lidaEm, agenda.lidaEm.value)
+        // O servidor leu a planilha de novo, e ela não mudou: o 304 traz a hora dessa leitura.
+        val depois = V1.lidaEm + 15 * MINUTO
+        api.resposta = semMudanca(depois)
+        conferirAgora()
+        assertEquals(depois, agenda.lidaEm.value)
+        assertSame(lista, agenda.lista.value)
+        assertSame(nomes, agenda.nomes)
+        assertEquals(V1, noDisco())   // o arquivo fica como estava
+        // Na conferência seguinte, a hora nova fica enquanto o servidor responde, e o pedido leva a mesma versão.
+        var naHoraDoPedido: Long? = null
+        api.durante = { naHoraDoPedido = agenda.lidaEm.value }
+        api.resposta = semMudanca()
+        conferirAgora()
+        assertEquals(depois, naHoraDoPedido)
+        assertEquals(depois, agenda.lidaEm.value)
+        assertEquals(List(3) { CHAVE to "v1" }, api.pedidos)
+        // Depois de reiniciar, vale a hora do arquivo (a da lista) até a primeira conferência.
+        val reiniciada = AgendaDaEmpresa(api, ligacao, arquivo, clock, NORMALIZAR) {}
+        api.durante = { naHoraDoPedido = reiniciada.lidaEm.value }
+        api.resposta = semMudanca(depois + MINUTO)
+        reiniciada.comecar()
+        clock.advance()
+        assertEquals(V1.lidaEm, naHoraDoPedido)
+        assertEquals(depois + MINUTO, reiniciada.lidaEm.value)
+        // Uma lista nova traz a hora dela, e sem lista não há hora.
+        api.durante = {}
+        api.resposta = nova(V2)
+        conferirAgora()
+        assertEquals(V2.lidaEm, agenda.lidaEm.value)
+        agenda.apagar()
+        assertNull(agenda.lidaEm.value)
+    }
+
+    @Test
+    fun `whoever sees the list change already sees its names and its time`() {
+        ligar()
+        guardar(V1)
+        comecar()
+        // Quem acompanha a lista (como as telas) lê os nomes e a hora quando ela muda, na thread de quem a muda.
+        val vistos = mutableListOf<String>()
+        val escopo = CoroutineScope(Dispatchers.Unconfined)
+        escopo.launch {
+            agenda.lista.collect { lista ->
+                vistos += "${lista?.versao} ${agenda.nomes?.nomeDe("1134567890")} ${agenda.lidaEm.value}"
+            }
+        }
+        try {
+            api.resposta = nova(V2)
+            conferirAgora()
+            agenda.apagar()
+        } finally {
+            escopo.cancel()
+        }
+        assertEquals(listOf("v1 null ${V1.lidaEm}", "v2 Carla Dias ${V2.lidaEm}", "null null null"), vistos)
+    }
+
     private companion object {
         val NORMALIZAR = { numero: String -> numero.filter { it !in " -()" } }
         const val INICIO = 1_793_790_000_000L
@@ -545,6 +615,12 @@ class AgendaDaEmpresaTest {
         val V1 = ListaGuardada("v1", 1_793_790_000_000, listOf(HELENA, IGOR))
         val V2 = ListaGuardada("v2", 1_793_790_900_000, listOf(HELENA, IGOR, CARLA))
         val NOMES = listOf("Helena Costa", "Igor Mendes", "Carla Dias", "Bruno Lima", "Ana Souza")
+
+        // As respostas que deram certo: o 200 com a [lista] e o 304, com a hora do Lista-Lida-Em quando ela vem.
+        fun nova(lista: ListaGuardada): Resposta<ListaConferida> = Resposta.Ok(ListaConferida.Nova(lista))
+
+        fun semMudanca(lidaEm: Long? = null): Resposta<ListaConferida> =
+            Resposta.Ok(ListaConferida.SemMudanca(lidaEm))
 
         // A lista com [n] contatos inventados (os nomes de sempre, e números diferentes).
         fun muitosContatos(n: Int): String {
