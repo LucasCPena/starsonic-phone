@@ -161,6 +161,9 @@ func encherEmpresa(t *testing.T, b *Banco, empresaID int64, prefixo string) (com
 		t.Fatal(err)
 	}
 	marcada(t, b, empresaID, ana.ID, 3_600_000)
+	if err := b.GuardarLinkDaLista(ctx, empresaID, "https://exemplo.com.br/"+prefixo+".csv"); err != nil {
+		t.Fatal(err)
+	}
 	return []int64{c1.ID, c2.ID, c3.ID}, []string{f1, f2}
 }
 
