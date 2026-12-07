@@ -9,6 +9,10 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import br.com.starsonic.phone.about.DiagnosticsLog
+import br.com.starsonic.phone.agenda.AgendaDaEmpresa
+import br.com.starsonic.phone.agenda.ArquivoDaLista
+import br.com.starsonic.phone.agenda.LigacaoComALista
+import br.com.starsonic.phone.agenda.OkListaApi
 import br.com.starsonic.phone.call.AndroidTelecom
 import br.com.starsonic.phone.call.AudioTrackEndBeep
 import br.com.starsonic.phone.call.CallLog
@@ -249,9 +253,10 @@ class App : Application() {
     /**
      * A ligação ao chat da empresa, no arquivo "chat" do app (só dela: o Sair da conta não o apaga), com a chave
      * cifrada pelo Keystore. O arquivo é aberto ao criar ([onCreate], fora da thread principal), e quem lê ou grava a
-     * ligação (o controlador da localização, a sessão do chat e a ligação ao chat) faz isso fora dela.
+     * ligação (o controlador da localização, a sessão do chat, a ligação ao chat e a lista da empresa) faz isso fora
+     * dela. O clear() também tira a lista da empresa ([AgendaDaEmpresa.apagar]): ela vale só com a ligação.
      */
-    val chatStore: ChatStore by lazy { PreferencesChatStore(this) }
+    val chatStore: ChatStore by lazy { LigacaoComALista(PreferencesChatStore(this)) { agendaDaEmpresa.apagar() } }
 
     /**
      * Liga o celular ao chat e entra nele como a conta. O nome do aparelho é o do Android, ou o fabricante e o
@@ -284,7 +289,8 @@ class App : Application() {
         )
     }
 
-    // O cliente HTTP do chat, um só no processo: as conversas e o canal dos eventos dividem as conexões dele.
+    // O cliente HTTP do chat, um só no processo: as conversas, o canal dos eventos e a lista da empresa dividem as
+    // conexões dele.
     private val clienteHttpDoChat: OkHttpClient by lazy { clienteDoChat() }
 
     /** As conversas, as mensagens e os arquivos do chat da empresa, e o bilhete do canal dos eventos. */
@@ -347,6 +353,23 @@ class App : Application() {
             redeDosDownloads = redeDosDownloads,
             limparArquivos = pastaDoChat::limparTudo,
             note = ::note,
+        )
+    }
+
+    /**
+     * A lista da empresa: a lista de contatos que o servidor do chat lê da planilha da empresa, no arquivo
+     * lista-da-empresa.json do app (fora do cache). O serviço do ramal a começa e a para, e a volta ao app e a ligação
+     * ao chat a conferem; ela sai com a ligação ([chatStore]). Ela tem um relógio só dela (uma thread própria): um
+     * pedido ao chat, que pode esperar a rede por segundos, e o disco dela não seguram os avisos das ligações, o chat
+     * nem a localização.
+     */
+    val agendaDaEmpresa: AgendaDaEmpresa by lazy {
+        AgendaDaEmpresa(
+            OkListaApi(clienteHttpDoChat, { chatBase }, "$USER_AGENT/${BuildConfig.VERSION_NAME}"),
+            chatStore,
+            ArquivoDaLista { File(filesDir, "lista-da-empresa.json") },
+            DeviceClock(),
+            ::note,
         )
     }
 

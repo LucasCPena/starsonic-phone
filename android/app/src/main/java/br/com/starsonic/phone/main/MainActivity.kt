@@ -354,6 +354,7 @@ class MainActivity : ComponentActivity() {
                                 onLinked = {
                                     app.location.consultarAgora()
                                     app.chat.agora()   // o chat conecta já, com a ligação nova
+                                    app.agendaDaEmpresa.conferirAgora()   // e a lista da empresa vem já
                                 },
                                 onBack = ::back,
                             )
@@ -388,6 +389,8 @@ class MainActivity : ComponentActivity() {
         if (signedIn) SipService.start(this)
         // A localização do motorista consulta o servidor também ao abrir (spec 4.2): o serviço a começa e a para.
         app.location.consultarAgora()
+        // A lista da empresa confere o servidor do chat ao abrir, se a última conferência foi há 15 minutos ou mais.
+        app.agendaDaEmpresa.voltouAoApp()
         // Ao abrir: o canal de atualização, se a última verificação tem mais de 24 h (fora da thread principal).
         app.updater.onScreen(true)
         app.updater.checkSoon()
