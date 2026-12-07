@@ -6,11 +6,14 @@ import android.app.Instrumentation
 import android.content.Intent
 import android.provider.ContactsContract
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.Intents.intending
@@ -46,7 +49,8 @@ import org.junit.runner.RunWith
  * 1. liga ao chat pelo código da empresa ([br.com.starsonic.phone.chat.ChatLinker.ligar]); a MainActivity abre, e o
  *    ramal conecta;
  * 2. recebe a lista da empresa, com os 3 contatos;
- * 3. mostra, na aba Contatos, as três pílulas e, na Empresa, uma linha com a etiqueta para cada contato;
+ * 3. mostra, na aba Contatos, as três pílulas e, na Empresa, uma linha com a etiqueta para cada contato (a lista rola
+ *    até cada uma: a tela do emulador é baixa);
  * 4. liga para a Helena Costa pelo toque na linha dela (o registrador atende o 2005), com o nome na tela de chamada, e
  *    o Recentes guarda o 2005 e mostra o nome dela;
  * 5. no "+" (Contato novo), pede a tela de contato novo do app de contatos (o Espresso-Intents responde ao pedido, sem
@@ -140,7 +144,8 @@ class AgendaFlowTest {
     }
 
     // Passo 3: a aba Contatos tem as pílulas Todos, Meus e Empresa; na Empresa, uma linha por contato da lista, cada
-    // uma com a etiqueta "Empresa".
+    // uma com a etiqueta "Empresa". A tela do emulador não mostra as três linhas de uma vez: cada uma é achada rolando
+    // a lista até ela ([rolarAte]).
     private fun abaContatos() {
         compose.onNodeWithTag("aba-contatos").performClick()
         emulator.waitUntil("as pílulas dos contatos") { emulator.showsTag("filtro-contatos-empresa") }
@@ -150,15 +155,17 @@ class AgendaFlowTest {
         compose.onNodeWithTag("filtro-contatos-empresa").performClick()
         for (nome in listOf(HELENA, IGOR, CARLA)) {
             emulator.waitUntil("a linha da empresa com $nome e a etiqueta", details = emulator::visibleTexts) {
-                linhaComEtiqueta(nome)
+                rolarAte(nome) && linhaComEtiqueta(nome)
             }
         }
     }
 
-    // Passo 4: o toque na linha da Helena Costa liga para o 2005, que o registrador atende; a tela de chamada mostra o
-    // nome dela. Depois do Desligar, o Recentes guarda o 2005 (e nenhum nome, o da central) e mostra "Helena Costa".
+    // Passo 4: o toque na linha da Helena Costa (com a lista rolada até ela) liga para o 2005, que o registrador
+    // atende; a tela de chamada mostra o nome dela. Depois do Desligar, o Recentes guarda o 2005 (e nenhum nome, o da
+    // central) e mostra "Helena Costa".
     private fun ligarParaAHelena() {
         val antes = emulator.callLog().size
+        emulator.waitUntil("a linha da Helena Costa à vista", details = emulator::visibleTexts) { rolarAte(HELENA) }
         compose.onNodeWithTag("empresa-$HELENA").performClick()
         esperarNoRegistro(antes, "inv-in $RAMAL_DA_HELENA 200")
         emulator.waitUntil("a ligação atendida") { app.calls.state.value?.phase == CallPhase.ACTIVE }
@@ -198,17 +205,29 @@ class AgendaFlowTest {
     }
 
     // Passo 6: Configurações → Chat da empresa mostra "Lista da empresa: 3 contatos · atualizada às HH:MM" (a lista foi
-    // lida agora há pouco, no mesmo dia).
+    // lida agora há pouco; "em DD/MM às HH:MM" se a meia-noite passou no meio).
     private fun linhaNasConfiguracoes() {
         emulator.openMenu("menu-configuracoes")
         emulator.waitUntil("as Configurações") { emulator.showsTag("config-chat") }
-        compose.onNodeWithTag("config-chat").performClick()
+        compose.onNodeWithTag("config-chat").performScrollTo().performClick()
         emulator.waitUntil("a linha da lista no Chat da empresa", details = emulator::visibleTexts) {
             emulator.showsTag("chat-lista")
         }
         val linha = emulator.textOf(compose.onNodeWithTag("chat-lista"))
         assertTrue("a linha da lista: \"$linha\"", LINHA_DA_LISTA.matches(linha))
     }
+
+    // Rola a lista da aba Contatos até a linha da empresa do [nome], que fica à vista. A lista é preguiçosa: uma linha
+    // abaixo da tela nem existe antes disso. False enquanto a lista não está na tela ou ainda não tem a linha.
+    private fun rolarAte(nome: String): Boolean =
+        try {
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("empresa-$nome"))
+            true
+        } catch (e: AssertionError) {
+            false   // a lista ainda não está na tela, ou ainda não tem a linha
+        } catch (e: IllegalStateException) {
+            false   // sem nenhuma tela do Compose na frente
+        }
 
     // Há uma linha da empresa do [nome] (tag empresa-<nome>) com a etiqueta "Empresa" dentro dela.
     private fun linhaComEtiqueta(nome: String): Boolean =
@@ -270,8 +289,8 @@ class AgendaFlowTest {
         const val IGOR = "Igor Mendes"
         const val CARLA = "Carla Dias"
 
-        // A linha das Configurações, com a hora de agora (o dia não aparece: a lista foi lida hoje).
-        val LINHA_DA_LISTA = Regex("Lista da empresa: 3 contatos · atualizada às \\d{2}:\\d{2}")
+        // A linha das Configurações, com a hora da leitura; o dia só aparece se a meia-noite passou depois dela.
+        val LINHA_DA_LISTA = Regex("Lista da empresa: 3 contatos · atualizada (em \\d{2}/\\d{2} )?às \\d{2}:\\d{2}")
 
         // As esperas: a ligação ao chat e a lista chegar.
         const val LIGAR_MS = 30_000L
