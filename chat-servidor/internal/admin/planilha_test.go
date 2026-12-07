@@ -436,6 +436,9 @@ func avisosDaLista(t *testing.T, c *websocket.Conn, prazo time.Duration) []event
 	for {
 		_, dados, err := c.Read(ctx)
 		if err != nil {
+			if ctx.Err() == nil {
+				t.Fatalf("a conexão fechou antes do prazo, em vez de ficar quieta: %v", err)
+			}
 			return avisos
 		}
 		var ev eventoDaLista

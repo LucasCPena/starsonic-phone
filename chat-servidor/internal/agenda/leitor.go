@@ -124,8 +124,9 @@ func NovoLeitor(c Config) *Leitor {
 	}
 	ctx, cancelar := context.WithCancel(context.Background())
 	l := &Leitor{banco: c.Banco, rel: c.Relogio, versao: c.Versao, teste: c.Teste, avisos: c.Avisos,
-		cliente: novoCliente(c.Teste), vagas: make(chan struct{}, maxLeiturasJuntas), ctx: ctx, cancelar: cancelar, leituras: map[int64]bool{},
-		ultima: map[int64]time.Time{}}
+		cliente: novoCliente(c.Teste), vagas: make(chan struct{}, maxLeiturasJuntas), ctx: ctx, cancelar: cancelar,
+		leituras: map[int64]bool{},
+		ultima:   map[int64]time.Time{}}
 	l.acabou = sync.NewCond(&l.mu)
 	return l
 }
