@@ -746,19 +746,21 @@ Os erros:
 
 - `Use um link https://.`: o link guardado não vale.
 - `Não consegui abrir o link. Confira se a planilha está compartilhada para qualquer pessoa com o link.`: a planilha está fechada (pede entrada), não existe, ou o endereço dela é interno e o servidor recusou.
-- `Sem conexão com a planilha. Fica a última lista.`: o serviço da planilha não respondeu (fora do ar, lento ou com erro). O servidor tenta de novo sozinho.
+- `Sem conexão com a planilha. Fica a última lista.`: o serviço da planilha não respondeu (fora do ar, lento ou com erro), ou a saída da VM para ele está bloqueada (veja `A saída para a internet`, abaixo). O servidor tenta de novo sozinho.
 - `A planilha é grande demais (o máximo é 10.000 contatos).`: passou de 10.000 contatos, ou de 10 MiB.
 - `Não consegui ler a planilha. Ela precisa das colunas Nome e Número.`: a primeira linha da planilha não tem as colunas `Nome` e `Número`.
 
 **Quando o servidor lê.** Ao salvar o link, ao clicar em `Atualizar agora`, na partida do serviço e, depois disso, a cada 15 minutos, para cada empresa com link. Ele lê no máximo 4 planilhas ao mesmo tempo, somando todas as empresas, e nunca duas vezes ao mesmo tempo a da mesma empresa. Uma planilha trocada aparece na lista em até 15 minutos.
 
-**A saída para a internet.** A VM precisa sair pela porta 443 para os sites das planilhas. Se um firewall ou o roteador limita o que a VM acessa, libere estes nomes:
+**A saída para a internet.** A VM precisa sair pela porta 443 para os sites das planilhas. O recomendado é liberar a saída 443 da VM para a internet: os sites mandam o download da planilha para outros endereços deles, e esses endereços mudam. O Google Planilhas, por exemplo, manda o servidor baixar a planilha de um endereço `*.googleusercontent.com`.
 
-- `docs.google.com`, `drive.google.com` e `drive.usercontent.google.com`;
+Se um firewall ou o roteador só deixa a VM sair para uma lista de endereços permitidos, a lista precisa ter também os endereços de download, e não só os dos links. Os conhecidos são estes:
+
+- `docs.google.com`, `drive.google.com`, `drive.usercontent.google.com` e `*.googleusercontent.com`;
 - `*.sharepoint.com`, `onedrive.live.com` e `1drv.ms`;
 - `www.dropbox.com` e `*.dropboxusercontent.com`.
 
-Sem a saída, a linha de situação diz `Sem conexão com a planilha. Fica a última lista.`
+Sem a saída, a linha de situação diz `Sem conexão com a planilha. Fica a última lista.` Essa linha logo depois do `Salvar` é o sinal de um endereço bloqueado na saída da VM: libere a saída 443 para a internet, ou ponha na lista de permitidos o endereço que falta.
 
 **O que o servidor recusa.** Por segurança, o servidor só abre `https://`, e recusa qualquer endereço interno: o da própria VM, os de redes privadas, os de loopback e os parecidos. A recusa vale também para um endereço para onde o site da planilha mande o servidor. Ele não usa proxy. Um link recusado por isso aparece como o link fechado (`Não consegui abrir o link...`). (No modo de teste, `servir --teste`, o servidor abre também o `http://127.0.0.1`.)
 

@@ -600,7 +600,7 @@ Com o app de debug instalado num celular (como no começo da seção), entrado, 
 
 ## 20. A lista da empresa (0.2.3-rc.1)
 
-A lista de contatos da empresa no celular: o técnico cola o link da planilha na página da empresa, o servidor do chat a lê, e o celular ligado ao chat a mostra na aba Contatos, nas ligações e no Recentes. Faça esta seção com **um celular** (o A1) e **um computador** com a página de administração do chat.
+A lista de contatos da empresa no celular: o técnico cola o link da planilha na página da empresa, o servidor do chat a lê, e o celular ligado ao chat a mostra na aba Contatos, nas ligações e no Recentes. Faça esta seção com **um celular** (o A1) e **um computador** com a página de administração do chat. O 20.21, no fim, usa o celular mais simples que vocês têm (pode ser o próprio A1).
 
 O que você precisa, tudo fora do repositório:
 - **O chat de teste** na versão `0.5.0` ou mais nova, com a empresa de teste **ACME Comércio Ltda** (a da seção 19) e a saída para a internet liberada: é o servidor que abre o link da planilha (Google, Microsoft e Dropbox).
@@ -615,7 +615,7 @@ Os tempos abaixo são "até": com a internet de pé, o servidor lê a planilha e
 
 | # | Passo | Resultado esperado | A1 |
 |---|-------|--------------------|----|
-| 20.1 | No computador, abra a página da empresa na administração do chat. Procure o quadro "LISTA DE CONTATOS". Cole, no campo "Planilha da empresa", o link do **Google Planilhas** e aperte "Salvar". | O quadro mostra "Lendo a planilha…" e, em poucos segundos, "Atualizada às HH:MM · 3 contatos" (a hora de agora, no horário de Brasília). Aparecem também os botões "Atualizar agora" e "Tirar a lista". | ☐ |
+| 20.1 | No computador, abra a página da empresa na administração do chat. Procure o quadro "LISTA DE CONTATOS". Cole, no campo "Planilha da empresa", o link do **Google Planilhas** e aperte "Salvar". | O quadro mostra "Lendo a planilha…" e, em até 30 segundos (ou recarregue a página), "Atualizada às HH:MM · 3 contatos" (a hora de agora, no horário de Brasília). Aparecem também os botões "Atualizar agora" e "Tirar a lista". | ☐ |
 | 20.2 | Cole o link do **arquivo do Google Drive** e aperte "Salvar". | Igual ao 20.1: "Atualizada às HH:MM · 3 contatos". | ☐ |
 | 20.3 | Cole o link do **OneDrive** e aperte "Salvar". | Igual ao 20.1. | ☐ |
 | 20.4 | Cole o link do **SharePoint** e aperte "Salvar". | Igual ao 20.1. | ☐ |
@@ -626,7 +626,7 @@ Os tempos abaixo são "até": com a internet de pé, o servidor lê a planilha e
 
 | # | Passo | Resultado esperado | A1 |
 |---|-------|--------------------|----|
-| 20.7 | No A1, abra o app, vá a Menu → Configurações → Chat da empresa e volte. Se a lista ainda não chegou, saia do app e volte depois de 15 minutos, ou use Configurações do Android → Apps → Starsonic Phone → "Forçar parada" e abra o app de novo. | Em Configurações → Chat da empresa, abaixo da ligação, aparece "Lista da empresa: 3 contatos · atualizada às HH:MM". | ☐ |
+| 20.7 | No A1, use Configurações do Android → Apps → Starsonic Phone → "Forçar parada" e abra o app de novo (ou saia do app e volte depois de 15 minutos da última conferência): só assim o celular confere a lista na hora. Abrir as Configurações do app não faz o celular conferir a lista. Depois, vá a Menu → Configurações → Chat da empresa. | Em Configurações → Chat da empresa, abaixo da ligação, aparece "Lista da empresa: 3 contatos · atualizada às HH:MM". | ☐ |
 | 20.8 | Toque na aba Contatos. | Aparecem as pílulas "Todos", "Meus" e "Empresa". Toque em "Empresa": estão lá "Helena Costa" (com "2005 · Financeiro"), "Igor Mendes" e "Carla Dias", cada um com a etiqueta "Empresa" e sem menu. Toque em "Meus": só a agenda do celular. Em "Todos", os dois grupos juntos, em ordem alfabética. | ☐ |
 | 20.9 | Com o contato "Helena Costa" e o número `2005` na agenda do A1 (como no começo da seção), olhe o "Todos" e o "Empresa". | No "Todos", a "Helena Costa" aparece **uma vez só**, a da agenda do celular, sem a etiqueta (a regra R16 do PC). No "Empresa", a lista inteira continua, com a Helena Costa. | ☐ |
 | 20.10 | Na busca, escreva "igor", depois "3456" (parte do número fixo da Carla Dias) e depois apague. Com o "Empresa" escolhido, repita. | A busca vale para os dois grupos, pelo nome ou pelos dígitos do número. Sem texto, a lista volta inteira. | ☐ |
@@ -647,9 +647,25 @@ Os tempos abaixo são "até": com a internet de pé, o servidor lê a planilha e
 |---|-------|--------------------|----|
 | 20.16 | Na planilha, troque o nome da "Carla Dias" por "Carla Dias Souza". Na página da empresa, aperte "Atualizar agora". No A1, volte ao app depois de 15 minutos da última conferência (ou use o "Forçar parada" e abra o app de novo). | A página mostra "Atualizada às HH:MM · 3 contatos". No A1, o "Empresa" passa a mostrar "Carla Dias Souza", e a linha das Configurações mostra a hora nova. | ☐ |
 | 20.17 | Na página da empresa, aperte "Tirar a lista". No A1, volte ao app depois de 15 minutos (ou o "Forçar parada" e abra o app de novo). | A página fica sem o link e sem a situação. No A1, a aba Contatos volta a ser a de antes, sem as pílulas e sem a etiqueta, e a linha "Lista da empresa" some das Configurações. Cole o link de novo, aperte "Salvar" e espere a lista voltar ao A1 antes de seguir. | ☐ |
-| 20.18 | No A1, Menu → Configurações → o lápis de Editar conta: troque o ramal para `2009` e o nome para `Diego Rocha`, ponha a senha e toque em Entrar. Olhe a aba Contatos e a linha das Configurações. Depois, Configurações → Sair da conta → "Sair", e entre de novo. | A lista **fica** depois do Editar e depois do Sair: a ligação ao chat fica, e a lista é da empresa, não da pessoa. As três pílulas e a linha "Lista da empresa: 3 contatos · atualizada às HH:MM" continuam. Volte à conta do Bruno Lima antes de seguir. | ☐ |
+| 20.18 | No A1, Menu → Configurações → o lápis de Editar conta: troque o ramal para `2009` e o nome para `Diego Rocha`, ponha a senha e toque em Entrar. Olhe a aba Contatos e a linha das Configurações. Depois, Configurações → Sair da conta → "Sair", e entre de novo com a conta do Bruno Lima (o ramal `2001`, o nome `Bruno Lima` e a senha dele): o 20.19 precisa dele ativo no chat. | A lista **fica** depois do Editar e depois do Sair: a ligação ao chat fica, e a lista é da empresa, não da pessoa. As três pílulas e a linha "Lista da empresa: 3 contatos · atualizada às HH:MM" continuam. | ☐ |
 | 20.19 | Na página da empresa, em "PESSOAS NO CHAT", aperte "Tirar do chat" na linha do "Bruno Lima". No A1, volte ao app (ou use o "Forçar parada" e abra o app de novo). | O celular perde a lista **junto com a ligação ao chat**: a aba Contatos fica sem pílulas e sem a etiqueta, o Recentes volta a mostrar só o nome da central, e a aba Chat volta a pedir "Ligar ao chat". | ☐ |
 | 20.20 | Menu → Sobre → Enviar diagnóstico (para o Gmail ou o WhatsApp) e abra o arquivo. Procure o link da planilha, os nomes da lista e os números dela. | Nenhum deles está lá. Da lista, o arquivo só tem estados e contagens, como "lista da empresa: 3 contatos", "lista da empresa: sem mudança" e "lista da empresa: apagada". | ☐ |
+
+### A lista de 10.000 contatos num celular simples
+
+Este passo confere a lista no tamanho máximo (10.000 contatos) no celular mais simples que vocês têm. O celular precisa estar entrado e ligado ao chat da ACME (Configurações → Chat da empresa, como no 19.3; depois do 20.19, ligue-o de novo).
+
+Antes, monte no Google Planilhas a planilha de teste, só com nomes inventados. As fórmulas são as do Planilhas em português, com o `;` como separador:
+
+1. Na linha 1, escreva os títulos: `Nome` na A1, `Número` na B1 e `Observação` na C1.
+2. Na A2, escreva `="Contato "&TEXTO(LIN()-1;"00000")`.
+3. Na B2, escreva `=11900000000+LIN()`.
+4. Selecione a A2 e a B2 e arraste as duas fórmulas até a linha 10001. A planilha fica com 10.000 contatos, do "Contato 00001" ao "Contato 10000".
+5. Compartilhe a planilha para qualquer pessoa com o link.
+
+| # | Passo | Resultado esperado | Celular simples |
+|---|-------|--------------------|-----------------|
+| 20.21 | No computador, cole o link dessa planilha na página da empresa, aperte "Salvar" e espere o quadro mostrar "Atualizada às HH:MM · 10000 contatos". No celular, use Configurações do Android → Apps → Starsonic Phone → "Forçar parada" e abra o app de novo. Toque na aba Contatos e em "Empresa". Na busca, escreva "Contato 09999", uma letra de cada vez, e depois apague. Role a lista para baixo e para cima, rápido, por uns 10 segundos. Por fim, vá a Menu → Configurações → Chat da empresa. | A aba Contatos abre sem travar. Cada letra aparece no campo na hora, e a lista acompanha a busca sem o app travar. A lista rola sem travar. A linha das Configurações diz "Lista da empresa: 10000 contatos · atualizada às HH:MM". No fim, cole de novo o link da planilha de três contatos e aperte "Salvar". | ☐ |
 
 ## Onde cada critério de sucesso é verificado
 
@@ -747,4 +763,5 @@ Os tempos abaixo são "até": com a internet de pé, o servidor lê a planilha e
 | O nome da lista nas ligações e no Recentes, com a agenda do celular primeiro; o Teclado só com a agenda | `NomesDaEmpresaTest` e `AgendaComAEmpresaTest` (JVM), `AgendaFlowTest` (passo 4: a ligação para a Helena Costa, o nome na tela e no Recentes) | 20.13 a 20.15 |
 | A linha "Lista da empresa: <n> contatos · atualizada <quando>" em Configurações → Chat da empresa | `SettingsFormatTest` (`linhaDaLista`, JVM), `AgendaFlowTest` (passo 6) | 20.7 |
 | A planilha de teste servida no 127.0.0.1 pelo modo de teste, a lista chegando ao celular de ponta a ponta | `test_chat_de_teste.py` e `AgendaFlowTest` (emulador, com o servidor do chat de verdade) | 20.1 a 20.8 |
+| 10.000 contatos num celular simples: a aba Contatos abre, a busca responde a cada letra e a lista rola, sem travar | `ContactsListTest` (JVM: as 10.000 linhas da empresa e os 1.000 contatos do celular filtrados em até 1 segundo, numa máquina de mesa); o celular simples, só no manual | 20.21 |
 | Nenhum link, nome, número ou observação da lista no diagnóstico, no log ou numa mensagem de erro | `AgendaDaEmpresaTest` (as linhas do diagnóstico), `TestPlanilha_LogSemLink` (chat-servidor) | 20.20 |
