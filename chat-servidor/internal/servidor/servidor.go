@@ -21,6 +21,7 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/admin"
+	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/agenda"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/api"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/armazem"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
@@ -420,6 +421,8 @@ func rodar(ctx context.Context, c Config, teste bool, base string, servicos func
 	if err != nil {
 		return err
 	}
+	// O leitor das planilhas de contatos das empresas: no modo de teste, ele lê também o http://127.0.0.1.
+	leitor := agenda.NovoLeitor(agenda.Config{Banco: b, Relogio: tempo.Real(), Versao: c.Versao, Teste: teste})
 	ligarVideo(ctx, b, gerente, teste)
 	h, sockets, canais := montar(Deps{Banco: b, Hub: hub, Armazem: a, Origens: c.Origens, Teste: teste, Gerente: gerente, Base: base,
 		Localizacao: loc, Mapa: mp})
@@ -452,12 +455,20 @@ func rodar(ctx context.Context, c Config, teste bool, base string, servicos func
 		defer close(mapaFeito)
 		mp.Rodar(ctxTarefas)
 	}()
+	// As leituras das planilhas (na partida e a cada 15 minutos) também param junto das tarefas: no fim, o Rodar do
+	// leitor cancela as leituras abertas e espera por elas, e só então o banco fecha.
+	leitorFeito := make(chan struct{})
+	go func() {
+		defer close(leitorFeito)
+		leitor.Rodar(ctxTarefas)
+	}()
 	defer func() {
 		pararTarefas()
 		<-tarefasFeitas
 		<-gerenteFeito
 		<-locFeita
 		<-mapaFeito
+		<-leitorFeito
 	}()
 
 	lista := servicos(h)
