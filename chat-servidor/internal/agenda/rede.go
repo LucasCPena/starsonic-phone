@@ -3,10 +3,12 @@ package agenda
 import (
 	"crypto/tls"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -30,12 +32,21 @@ const maxRedirecionamentos = 5
 // errEnderecoRecusado é o erro da conexão a um endereço que o leitor não abre. Ele não leva o endereço.
 var errEnderecoRecusado = errors.New("agenda: endereço recusado")
 
-// faixasRecusadas são as faixas recusadas além das que o netip confere (IsLoopback, IsPrivate...): a do NAT das
-// operadoras (100.64.0.0/10), a do IETF (192.0.0.0/24) e a dos testes de desempenho (198.18.0.0/15).
+// faixasRecusadas são as faixas recusadas além das que o netip confere (IsLoopback, IsPrivate...):
+//   - a do NAT das operadoras (100.64.0.0/10), a do IETF (192.0.0.0/24) e a dos testes de desempenho (198.18.0.0/15);
+//   - o resto do 0.0.0.0/8 e o reservado 240.0.0.0/4 (com o 255.255.255.255);
+//   - os IPv6 que levam a um IPv4, que pode ser um da rede de dentro: o NAT64 (64:ff9b::/96), o NAT64 local
+//     (64:ff9b:1::/48), o 6to4 (2002::/16) e o Teredo (2001::/32).
 var faixasRecusadas = []netip.Prefix{
 	netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2001::/32"),
 }
 
 // localDeTeste é o único endereço recusado que o modo de teste abre.
@@ -44,9 +55,13 @@ var localDeTeste = netip.MustParseAddr("127.0.0.1")
 // enderecosDaMaquina são os endereços desta máquina. É uma variável para o teste poder trocar.
 var enderecosDaMaquina = net.InterfaceAddrs
 
+// avisoSemEnderecos põe no log, uma vez só, que o leitor não abre nada porque não leu os endereços desta máquina. É
+// uma variável para o teste poder começar de novo.
+var avisoSemEnderecos = new(sync.Once)
+
 // permitido diz se o leitor abre uma conexão para o ip. Ele recusa os endereços de loopback, privados, link-local,
-// multicast e não especificados, os de 100.64.0.0/10, 192.0.0.0/24 e 198.18.0.0/15 e os desta máquina. O IPv4 dentro
-// do IPv6 (::ffff:a.b.c.d) é julgado como IPv4. No modo de teste, só o 127.0.0.1 passa, entre esses.
+// multicast e não especificados, os das faixasRecusadas e os desta máquina. O IPv4 dentro do IPv6 (::ffff:a.b.c.d) é
+// julgado como IPv4. No modo de teste, só o 127.0.0.1 passa, entre esses.
 func permitido(ip netip.Addr, teste bool) bool {
 	ip = ip.Unmap().WithZone("")
 	if teste && ip == localDeTeste {
@@ -65,10 +80,14 @@ func permitido(ip netip.Addr, teste bool) bool {
 }
 
 // daMaquina diz se o ip é um endereço desta máquina. Os endereços são lidos a cada conexão (eles mudam); sem a lista
-// deles, diz que sim: o leitor não sabe o que é desta máquina, e não abre nada.
+// deles, diz que sim: o leitor não sabe o que é desta máquina, e não abre nada. O log diz isso uma vez só (sem ele,
+// toda leitura mostraria só o "Não consegui abrir o link", e o técnico iria mexer no compartilhamento da planilha).
 func daMaquina(ip netip.Addr) bool {
 	enderecos, err := enderecosDaMaquina()
 	if err != nil {
+		avisoSemEnderecos.Do(func() {
+			slog.Warn("lista da empresa: nenhum endereço é aberto, porque não deu para ler os endereços desta máquina")
+		})
 		return true
 	}
 	for _, e := range enderecos {

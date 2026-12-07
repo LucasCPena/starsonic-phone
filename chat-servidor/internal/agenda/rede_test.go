@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -38,6 +40,14 @@ func TestPermitido(t *testing.T) {
 		{"100.64.0.1", false, false},
 		{"192.0.0.8", false, false},
 		{"198.18.0.1", false, false},
+		// O resto do 0.0.0.0/8 e o 240.0.0.0/4 (o reservado, com o 255.255.255.255).
+		{"0.1.2.3", false, false},
+		{"240.0.0.1", false, false},
+		// Os IPv6 que levam a um IPv4: o NAT64 (o 64:ff9b::a00:1 chega ao 10.0.0.1), o NAT64 local, o 6to4 e o Teredo.
+		{"64:ff9b::a00:1", false, false},
+		{"64:ff9b:1::a00:1", false, false},
+		{"2002:a00:1::1", false, false},
+		{"2001::a00:1", false, false},
 		// O multicast.
 		{"224.0.0.1", false, false},
 		// O IPv4 dentro do IPv6 é julgado como IPv4.
@@ -48,6 +58,7 @@ func TestPermitido(t *testing.T) {
 		{"8.8.8.8", true, true},
 		{"200.160.2.3", true, true},
 		{"2606:4700::1111", true, true},
+		{"2001:4860:4860::8888", true, true}, // fora do 2001::/32 do Teredo
 	}
 	for _, c := range casos {
 		ip := netip.MustParseAddr(c.ip)
@@ -109,6 +120,20 @@ func TestPermitido_SemOsEnderecosDestaMaquina(t *testing.T) {
 	enderecosDaMaquina = func() ([]net.Addr, error) { return nil, errors.New("sem a lista") }
 	if permitido(netip.MustParseAddr("8.8.8.8"), false) {
 		t.Error("permitido(8.8.8.8) sem a lista desta máquina = true; queria false")
+	}
+}
+
+// Sem a lista dos endereços desta máquina, o log diz por que o leitor não abre nada, uma vez só (e não a cada conexão).
+func TestPermitido_SemOsEnderecosDestaMaquinaAvisaUmaVez(t *testing.T) {
+	log := capturarLog(t)
+	encurtar(t, &avisoSemEnderecos, new(sync.Once))
+	encurtar(t, &enderecosDaMaquina, func() ([]net.Addr, error) { return nil, errors.New("sem a lista") })
+	for range 3 {
+		permitido(netip.MustParseAddr("8.8.8.8"), false)
+	}
+	aviso := "nenhum endereço é aberto, porque não deu para ler os endereços desta máquina"
+	if n := strings.Count(log.String(), aviso); n != 1 {
+		t.Fatalf("o aviso apareceu %d vezes; queria 1:\n%s", n, log.String())
 	}
 }
 
