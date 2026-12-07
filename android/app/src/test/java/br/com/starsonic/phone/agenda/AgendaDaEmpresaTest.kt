@@ -318,6 +318,24 @@ class AgendaDaEmpresaTest {
     }
 
     @Test
+    fun `a check in flight when another link is saved over it never keeps the old link's list`() {
+        // O ChatLinker.ligar grava a ligação nova por cima da antiga, sem o clear(): nenhum apagar() avisa a lista. Só
+        // a leitura da ligação antes de guardar a resposta segura a lista da empresa da ligação antiga.
+        ligar()
+        api.resposta = Resposta.Ok(V1)   // a lista da empresa da ligação antiga
+        api.durante = { ligacao.save(ChatLink(OUTRA_CHAVE, "Beta", null)) }
+        conferirAgora()
+        assertNull(agenda.lista.value)
+        assertFalse(caminho.exists())
+        assertEquals(OUTRA_CHAVE, ligacao.load()?.chave)
+        // A conferência seguinte, já com a ligação nova, pede sem versão.
+        api.durante = {}
+        api.resposta = Resposta.SemRede
+        conferirAgora()
+        assertEquals(listOf(CHAVE to null, OUTRA_CHAVE to null), api.pedidos)
+    }
+
+    @Test
     fun `apagar empties the memory at once, from any thread`() {
         ligar()
         guardar(V1)

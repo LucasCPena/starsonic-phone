@@ -110,6 +110,26 @@ fun clienteDoChat(): OkHttpClient =
         .build()
 
 /**
+ * O corpo da [resposta] como texto UTF-8, ou null se ele passa de [limite] bytes: com um tamanho maior no cabeçalho,
+ * ele nem é lido, e a leitura para logo depois do limite. Com o gzip, a OkHttp entrega o corpo já descompactado e sem o
+ * tamanho, e o limite conta o que ela descompacta. O das conversas ([OkConversasApi]) e o da lista da empresa
+ * ([br.com.starsonic.phone.agenda.OkListaApi]).
+ */
+internal fun textoDoCorpo(resposta: Response, limite: Long): String? {
+    val corpo = resposta.body
+    if (corpo.contentLength() > limite) return null
+    val origem = corpo.source()
+    val lido = Buffer()
+    while (lido.size <= limite) {
+        if (origem.read(lido, BLOCO_DA_LEITURA) < 0) return lido.readUtf8()
+    }
+    return null
+}
+
+// O corpo é lido em blocos de 8 KiB.
+private const val BLOCO_DA_LEITURA = 8L * 1024
+
+/**
  * O [ConversasApi] de verdade (OkHttp). O [base] é lido a cada pedido (o gancho de teste do emulador troca o
  * endereço); o [userAgent] é o do app. A resposta JSON é lida até 2 MiB e o corpo de um erro até 64 KiB; acima disso,
  * valem como ilegíveis. Uma falha de conexão, de tempo ou de TLS, e um endereço que não vale, viram
@@ -254,7 +274,7 @@ class OkConversasApi(
     private fun <T> pedirJson(pedido: () -> Request, ler: (JSONObject) -> T): Resposta<T> =
         executar(pedido) { resposta ->
             if (!resposta.isSuccessful) return@executar recusa(resposta)
-            val texto = lerTexto(resposta, LIMITE_DA_RESPOSTA) ?: return@executar Resposta.Recusa(resposta.code, "")
+            val texto = textoDoCorpo(resposta, LIMITE_DA_RESPOSTA) ?: return@executar Resposta.Recusa(resposta.code, "")
             try {
                 Resposta.Ok(ler(JSONObject(texto.ifBlank { "{}" })))
             } catch (e: JSONException) {
@@ -294,19 +314,7 @@ class OkConversasApi(
         }
 
     private fun recusa(resposta: Response): Resposta.Recusa =
-        recusaDoCorpo(resposta.code, lerTexto(resposta, LIMITE_DO_ERRO) ?: "")
-
-    // O corpo como texto UTF-8, ou null se passa de [limite] bytes.
-    private fun lerTexto(resposta: Response, limite: Long): String? {
-        val corpo = resposta.body
-        if (corpo.contentLength() > limite) return null
-        val origem = corpo.source()
-        val lido = Buffer()
-        while (lido.size <= limite) {
-            if (origem.read(lido, BLOCO.toLong()) < 0) return lido.readUtf8()
-        }
-        return null
-    }
+        recusaDoCorpo(resposta.code, textoDoCorpo(resposta, LIMITE_DO_ERRO) ?: "")
 
     // O nome em UTF-8 com percent-encoding: só as letras, os números e "-", ".", "_" e "~" ficam como são.
     private fun nomeNoCabecalho(nome: String): String = buildString {
