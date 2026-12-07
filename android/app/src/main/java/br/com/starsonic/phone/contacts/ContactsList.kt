@@ -1,13 +1,15 @@
 package br.com.starsonic.phone.contacts
 
 import br.com.starsonic.phone.agenda.ContatoDaEmpresa
+import br.com.starsonic.phone.agenda.ListaGuardada
 import java.text.CollationKey
 import java.text.Collator
 
 // A lista da aba Contatos com a lista da empresa (a spec da agenda no celular, 3.2; a lista-de-contatos.ts do PC): os
 // contatos do celular e os da empresa juntos, em ordem alfabética, com os filtros Todos, Meus e Empresa e a busca. A
 // lista da empresa pode ter 10.000 contatos: cada linha dela leva o que a busca e a ordem usam já calculado
-// ([companyRows], uma vez por lista), e a aba só filtra e junta ([contactsRows]), fora da thread principal.
+// ([companyRows], uma vez por lista: [PreparedCompanyRows]), e a aba só filtra e junta ([contactsRows]), fora da
+// thread principal.
 
 /** Os filtros da aba com a lista da empresa: Todos (os dois juntos), Meus (a agenda do celular) e Empresa (a lista). */
 enum class ContactsFilter { ALL, MINE, COMPANY }
@@ -45,6 +47,28 @@ fun companyRows(contatos: List<ContatoDaEmpresa>): List<CompanyRow> {
 }
 
 /**
+ * As linhas da lista da empresa de agora, preparadas uma vez por lista ([companyRows]): a mesma lista (a mesma
+ * instância de [ListaGuardada]) devolve as mesmas linhas, sem preparar de novo; outra lista prepara as dela, e as da
+ * anterior saem; sem lista (null, ou a da empresa sem lista: a versão vazia), nenhuma, e as da anterior saem também.
+ * Preparar uma lista grande leva tempo: fora da thread principal, uma chamada por vez.
+ */
+internal class PreparedCompanyRows {
+    private val lock = Any()
+    private var list: ListaGuardada? = null
+    private var rows: List<CompanyRow>? = null
+
+    /** As linhas da [list] (null: nenhuma), preparadas agora só se ela não é a da chamada anterior. */
+    fun of(list: ListaGuardada?): List<CompanyRow>? = synchronized(lock) {
+        val now = list?.takeIf { it.versao.isNotEmpty() }
+        if (now !== this.list) {
+            rows = now?.let { companyRows(it.contatos) }
+            this.list = now
+        }
+        rows
+    }
+}
+
+/**
  * As linhas da aba no filtro [filter] com a busca [query]:
  * - **Meus:** os contatos do celular ([mine], em ordem, como a agenda os dá: [searchContacts]).
  * - **Empresa:** a lista da empresa inteira ([company], das [companyRows]).
@@ -52,8 +76,9 @@ fun companyRows(contatos: List<ContatoDaEmpresa>): List<CompanyRow> {
  *   sem o da empresa repetido: o que tem o mesmo nome (sem maiúsculas e sem acentos) e os mesmos dígitos de um dos
  *   números de um contato do celular (o R16 do PC: fica o do celular).
  *
- * A busca é a do celular ([searchContacts]) nos dois: o nome tem o texto (sem os espaços das pontas, sem diferença de
- * maiúsculas e acentos) ou, num texto sem letras, um número tem os dígitos dele; a observação não entra; "" acha todos.
+ * A busca é a da agenda do celular nos dois ([Search], a do [searchContacts]): o nome tem o texto (sem os espaços das
+ * pontas, sem diferença de maiúsculas e acentos) ou, num texto sem letras, um número tem os dígitos dele; a observação
+ * não entra; "" acha todos.
  */
 fun contactsRows(
     mine: List<Contact>,
@@ -99,19 +124,4 @@ private fun merged(phone: List<Contact>, company: List<CompanyRow>): List<Contac
         rows += if (phoneFirst) ContactsRow.Phone(phone[p++]) else ContactsRow.Company(company[c++])
     }
     return rows
-}
-
-// A busca de [text], a do searchContacts: o texto sem os espaços das pontas, sem maiúsculas e sem acentos, e os dígitos
-// dele, só num texto sem letras.
-private class Search(text: String) {
-    private val wanted = text.trim()
-    private val name = fold(wanted)
-    private val digits = digitsOf(wanted).takeIf { wanted.none(Char::isLetter) }.orEmpty()
-
-    fun finds(contact: Contact): Boolean =
-        wanted.isEmpty() || name in fold(contact.name) ||
-            (digits.isNotEmpty() && contact.numbers.any { digits in digitsOf(it) })
-
-    fun finds(row: CompanyRow): Boolean =
-        wanted.isEmpty() || name in row.folded || (digits.isNotEmpty() && digits in row.digits)
 }

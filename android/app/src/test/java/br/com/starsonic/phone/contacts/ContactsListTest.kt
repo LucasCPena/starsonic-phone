@@ -1,14 +1,19 @@
 package br.com.starsonic.phone.contacts
 
 import br.com.starsonic.phone.agenda.ContatoDaEmpresa
+import br.com.starsonic.phone.agenda.ListaGuardada
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * A aba Contatos com a lista da empresa na JVM (a spec da agenda no celular, 3.2): as linhas da empresa
- * ([companyRows]), os filtros Todos, Meus e Empresa, a junção em ordem alfabética, o contato repetido (o R16 do PC) e a
- * busca ([contactsRows]). Os contatos do celular chegam como a agenda os dá: em ordem ([searchContacts]).
+ * ([companyRows]), preparadas uma vez por lista ([PreparedCompanyRows]), os filtros Todos, Meus e Empresa, a junção em
+ * ordem alfabética, o contato repetido (o R16 do PC) e a busca ([contactsRows]). Os contatos do celular chegam como a
+ * agenda os dá: em ordem ([searchContacts]).
  */
 class ContactsListTest {
     private val bruno = Contact("Bruno Lima", listOf("(11) 98765-4321"))
@@ -160,6 +165,31 @@ class ContactsListTest {
         val company = companyRows(listOf(ana, carla, helena))
         assertEquals(emptyList<String>(), shown(emptyList(), company, ContactsFilter.ALL, "finan"))
         assertEquals(emptyList<String>(), shown(emptyList(), company, ContactsFilter.COMPANY, "Recepção"))
+    }
+
+    @Test
+    fun `the company rows are prepared once per list`() {
+        val prepared = PreparedCompanyRows()
+        val lista = ListaGuardada("v1", 1_000, listOf(carla, ana))
+        val rows = prepared.of(lista)
+        assertEquals("as linhas em ordem", listOf(ana, carla), rows?.map { it.contato })
+        assertSame("a mesma lista: as mesmas linhas, sem preparar de novo", rows, prepared.of(lista))
+        // Uma lista nova prepara as dela (também uma igual, noutra instância: a lista é a da instância).
+        val nova = ListaGuardada("v2", 2_000, listOf(helena, carla, ana))
+        val daNova = prepared.of(nova)
+        assertNotSame(rows, daNova)
+        assertEquals(listOf(ana, carla, helena), daNova?.map { it.contato })
+        assertSame(daNova, prepared.of(nova))
+        val igual = nova.copy()
+        val daIgual = prepared.of(igual)
+        assertNotSame("uma igual, noutra instância", daNova, daIgual)
+        assertSame(daIgual, prepared.of(igual))
+        // Sem lista, nenhuma; e as linhas saem com a lista: a mesma lista, de volta, é preparada de novo.
+        assertNull("sem lista", prepared.of(null))
+        assertNull("a empresa sem lista (a versão vazia)", prepared.of(ListaGuardada("", 3_000, emptyList())))
+        val deVolta = prepared.of(igual)
+        assertNotSame("preparada de novo", daIgual, deVolta)
+        assertEquals(daIgual?.map { it.contato }, deVolta?.map { it.contato })
     }
 
     @Test

@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -89,9 +90,10 @@ import kotlinx.coroutines.withContext
 /**
  * A aba Contatos (spec da 0.2, 4.1 e 7.5; spec 3.2 e o quadro Contatos do canvas; com a lista da empresa, a spec da
  * agenda no celular, 3.2). O desenho é o [ContactsContent]; aqui ficam o pedido da permissão de contatos e a volta ao
- * app. A [company] é a lista da empresa de agora (null, ou com a versão vazia: sem lista); [onCall] liga para o número
- * de um contato (com a regra dos números dos contatos) e [onAdd] abre a tela de contato novo do app de contatos do
- * Android.
+ * app. A [company] é a lista da empresa de agora (null, ou com a versão vazia: sem lista), e [companyRows], as linhas
+ * dela já preparadas por quem fica por fora das abas ([rememberCompanyRows]; null enquanto as de uma lista nova ficam
+ * prontas). [onCall] liga para o número de um contato (com a regra dos números dos contatos) e [onAdd] abre a tela de
+ * contato novo do app de contatos do Android.
  *
  * A permissão de contatos é pedida pela janela do Android na primeira abertura da aba (uma vez por processo: nada é
  * guardado). Sem ela, o Permitir pede de novo, ou abre os ajustes do app quando o Android já não pergunta (negada de
@@ -99,7 +101,13 @@ import kotlinx.coroutines.withContext
  * nos ajustes vale na volta ao app.
  */
 @Composable
-fun ContactsScreen(source: ContactsSource, company: ListaGuardada?, onCall: (String) -> Unit, onAdd: () -> Unit) {
+fun ContactsScreen(
+    source: ContactsSource,
+    company: ListaGuardada?,
+    companyRows: List<CompanyRow>?,
+    onCall: (String) -> Unit,
+    onAdd: () -> Unit,
+) {
     val activity = LocalContext.current.findActivity()
     var granted by remember { mutableStateOf(source.available()) }
     var blocked by remember { mutableStateOf(askedThisProcess && activity?.refusedForGood() == true) }
@@ -123,6 +131,7 @@ fun ContactsScreen(source: ContactsSource, company: ListaGuardada?, onCall: (Str
         granted = granted,
         search = source::search,
         company = company,
+        companyRows = companyRows,
         resumes = resumes,
         onAllow = {
             if (blocked) {
@@ -153,14 +162,16 @@ fun ContactsScreen(source: ContactsSource, company: ListaGuardada?, onCall: (Str
  *   o Todos, o aviso numa linha com o Permitir, em cima da lista da empresa; e o Empresa é o de sempre.
  *
  * Nada disso roda na thread principal: a agenda do celular inteira ([search] com "") é lida a cada abertura da aba e a
- * cada volta ao app ([resumes]); as linhas da empresa são preparadas uma vez por lista ([companyRows]); e cada busca e
- * cada filtro juntam as duas de novo. Nada da agenda fica guardado.
+ * cada volta ao app ([resumes]); as linhas da empresa ([companyRows]) chegam prontas, preparadas uma vez por lista por
+ * fora das abas ([rememberCompanyRows]); e cada busca e cada filtro juntam as duas de novo. Enquanto a agenda ou as
+ * linhas da lista de agora não estão prontas, a lista não aparece. Nada da agenda fica guardado.
  */
 @Composable
 internal fun ContactsContent(
     granted: Boolean,
     search: (String) -> List<Contact>,
     company: ListaGuardada?,
+    companyRows: List<CompanyRow>?,
     resumes: Int,
     onAllow: () -> Unit,
     onCall: (String) -> Unit,
@@ -179,17 +190,16 @@ internal fun ContactsContent(
     LaunchedEffect(granted, resumes) {
         mine = if (granted) withContext(Dispatchers.IO) { search("") } else emptyList()
     }
-    // As linhas da lista da empresa; null até as da primeira lista ficarem prontas. Uma lista nova mostra as da
-    // anterior até as dela ficarem prontas, e a lista que sai leva as dela na hora.
-    var prepared by remember { mutableStateOf<List<CompanyRow>?>(null) }
-    LaunchedEffect(list) {
-        prepared = list?.let { withContext(Dispatchers.Default) { companyRows(it.contatos) } }
-    }
-    val companyNow = if (list == null) emptyList() else prepared
+    // As linhas da lista da empresa de agora: nenhuma sem lista; null enquanto as de uma lista nova ficam prontas.
+    val companyNow = if (list == null) emptyList() else companyRows
     var shown by remember { mutableStateOf<Shown?>(null) }
     LaunchedEffect(mine, companyNow, filter, query) {
-        val phone = mine ?: return@LaunchedEffect
-        val rows = companyNow ?: return@LaunchedEffect
+        val phone = mine
+        val rows = companyNow
+        if (phone == null || rows == null) {
+            shown = null   // nem as linhas de uma lista que já saiu
+            return@LaunchedEffect
+        }
         shown = withContext(Dispatchers.Default) {
             Shown(filter, query, contactsRows(phone, rows, filter, query).groupBy { it.letter }.toList())
         }
@@ -246,6 +256,22 @@ internal fun ContactsContent(
             onDismiss = { choosing = null },
         )
     }
+}
+
+/**
+ * As linhas da lista da empresa ([list]) para a aba Contatos, preparadas fora da thread principal uma vez por lista
+ * ([PreparedCompanyRows]). Quem chama fica por fora das abas e das telas (a MainActivity): voltar à aba com a mesma
+ * lista não as prepara de novo. Null sem lista e enquanto as de uma lista nova ficam prontas; a lista que sai (sem
+ * lista, ou outra) leva as dela.
+ */
+@Composable
+internal fun rememberCompanyRows(list: ListaGuardada?): List<CompanyRow>? {
+    val prepared = remember { PreparedCompanyRows() }
+    val rows by produceState<List<CompanyRow>?>(null, list) {
+        value = null   // as da lista que saiu deixam a tela já, antes das da nova
+        value = withContext(Dispatchers.Default) { prepared.of(list) }
+    }
+    return rows
 }
 
 // A busca (o .search do canvas): a pílula de 48 dp com a lupa e "Buscar contato"; o contorno fica ciano com o foco. A

@@ -25,6 +25,7 @@ import br.com.starsonic.phone.agenda.ContatoDaEmpresa
 import br.com.starsonic.phone.agenda.ListaGuardada
 import br.com.starsonic.phone.contacts.Contact
 import br.com.starsonic.phone.contacts.ContactsContent
+import br.com.starsonic.phone.contacts.rememberCompanyRows
 import br.com.starsonic.phone.contacts.searchContacts
 import br.com.starsonic.phone.ui.LocalStarsonicColors
 import br.com.starsonic.phone.ui.StarsonicTheme
@@ -191,14 +192,15 @@ class AgendaScreensTest {
         assertEquals(listOf("contato novo"), chamadas.lista)
     }
 
-    // A aba com a agenda do celular em memória e a [lista] da empresa ([permitido]: a permissão de contatos), com os
-    // toques anotados em [chamadas].
+    // A aba com a agenda do celular em memória e a [lista] da empresa, com as linhas dela preparadas como no app
+    // ([rememberCompanyRows]; [permitido]: a permissão de contatos), e os toques anotados em [chamadas].
     @Composable
     private fun Aba(chamadas: Chamadas, lista: ListaGuardada? = LISTA, permitido: Boolean = true) {
         ContactsContent(
             granted = permitido,
             search = { searchContacts(AGENDA, it) },
             company = lista,
+            companyRows = rememberCompanyRows(lista),
             resumes = 0,
             onAllow = { chamadas.add("permitir") },
             onCall = { chamadas.add("ligar $it") },

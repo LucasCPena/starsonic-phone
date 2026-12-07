@@ -33,13 +33,27 @@ interface ContactsSource {
  */
 fun searchContacts(all: List<Contact>, text: String): List<Contact> {
     val listed = all.filter { it.numbers.isNotEmpty() }.sortedWith(compareBy(alphabeticalOrder()) { it.name })
-    val wanted = text.trim()
-    if (wanted.isEmpty()) return listed
-    val name = fold(wanted)
-    val digits = digitsOf(wanted).takeIf { wanted.none(Char::isLetter) }.orEmpty()
-    return listed.filter { contact ->
-        name in fold(contact.name) || (digits.isNotEmpty() && contact.numbers.any { digits in digitsOf(it) })
-    }
+    return listed.filter(Search(text)::finds)
+}
+
+/**
+ * A busca de [text] na agenda do celular ([searchContacts]) e na lista da empresa ([contactsRows]): o nome tem o texto
+ * (sem os espaços das pontas, sem diferença de maiúsculas e acentos) ou, num texto sem letras, um número tem os dígitos
+ * dele; a observação de um contato da empresa não entra; o texto vazio acha todos.
+ */
+internal class Search(text: String) {
+    private val wanted = text.trim()
+    private val name = fold(wanted)
+    private val digits = digitsOf(wanted).takeIf { wanted.none(Char::isLetter) }.orEmpty()
+
+    /** O contato do celular tem o texto no nome, ou os dígitos dele num dos números. */
+    fun finds(contact: Contact): Boolean =
+        wanted.isEmpty() || name in fold(contact.name) ||
+            (digits.isNotEmpty() && contact.numbers.any { digits in digitsOf(it) })
+
+    /** O contato da empresa tem o texto no nome, ou os dígitos dele no número. */
+    fun finds(row: CompanyRow): Boolean =
+        wanted.isEmpty() || name in row.folded || (digits.isNotEmpty() && digits in row.digits)
 }
 
 /**

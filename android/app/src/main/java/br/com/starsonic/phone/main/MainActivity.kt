@@ -56,6 +56,7 @@ import br.com.starsonic.phone.App
 import br.com.starsonic.phone.BuildConfig
 import br.com.starsonic.phone.about.AboutScreen
 import br.com.starsonic.phone.about.SEND_DIAGNOSTICS
+import br.com.starsonic.phone.agenda.ListaGuardada
 import br.com.starsonic.phone.call.CallActivity
 import br.com.starsonic.phone.call.CallPhase
 import br.com.starsonic.phone.call.rememberKeyTones
@@ -64,7 +65,9 @@ import br.com.starsonic.phone.chat.telas.ChatTab
 import br.com.starsonic.phone.chat.telas.ChatTela
 import br.com.starsonic.phone.chat.telas.chatTelaDe
 import br.com.starsonic.phone.chat.telas.paraTexto
+import br.com.starsonic.phone.contacts.CompanyRow
 import br.com.starsonic.phone.contacts.ContactsScreen
+import br.com.starsonic.phone.contacts.rememberCompanyRows
 import br.com.starsonic.phone.data.Account
 import br.com.starsonic.phone.data.CallSettings
 import br.com.starsonic.phone.engine.Transport
@@ -113,11 +116,12 @@ import kotlinx.coroutines.withContext
  * - Com conta, a tela principal no visual do Windows (spec 3): o cabeçalho da marca com o menu, o cartão da conta (a
  *   bolinha, o ramal e a linha do status) e as pílulas Não perturbe e Atender automático (spec 4 e 5); a faixa de
  *   avisos; as abas Teclado (com o Rediscar, spec 6), Recentes, Contatos (a agenda do celular, spec da 0.2, 7.5, com
- *   a lista da empresa; o "+" abre a tela de contato novo do app de contatos do Android e, num celular sem um, mostra o
- *   aviso por 2 s) e Chat (a spec do chat no celular, 3.1), com a volta para a ligação em andamento; e a navegação de
- *   baixo, com o número de não lidas do chat. A notificação de ligação perdida abre o Recentes ([ACTION_RECENTS]). O
- *   menu do cabeçalho tem Configurações e Sobre (spec 3.3). Com a letra grande numa tela pequena, o cabeçalho e as
- *   faixas sobem junto com a aba quando tomam a tela ([ScrollAwayHeader], F3).
+ *   a lista da empresa, cujas linhas são preparadas uma vez por lista, por fora das telas e das abas; o "+" abre a tela
+ *   de contato novo do app de contatos do Android e, num celular sem um, mostra o aviso por 2 s) e Chat (a spec do chat
+ *   no celular, 3.1), com a volta para a ligação em andamento; e a navegação de baixo, com o número de não lidas do
+ *   chat. A notificação de ligação perdida abre o Recentes ([ACTION_RECENTS]). O menu do cabeçalho tem Configurações e
+ *   Sobre (spec 3.3). Com a letra grande numa tela pequena, o cabeçalho e as faixas sobem junto com a aba quando tomam
+ *   a tela ([ScrollAwayHeader], F3).
  * - O chat: as telas dele (a conversa, a nova conversa, o novo grupo, o pôr pessoas, os membros e a foto grande) ficam
  *   por cima da tela principal, sem o cabeçalho e sem a navegação de baixo ([chatTela], com o voltar do Android dentro
  *   delas, [ChatPorCima]). A conversa escolhe os anexos nos apps do Android (a galeria, a câmera e os arquivos, pelos
@@ -308,6 +312,10 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(resumes, sendsNow, accountChanges) {
                         if (sendsNow) explanationSeen = withContext(Dispatchers.IO) { app.chatStore.explicacaoVista() }
                     }
+                    // A lista da empresa e as linhas dela para a aba Contatos, aqui, por fora das telas e das abas: as
+                    // linhas são preparadas uma vez por lista, fora da thread principal, e saem com ela.
+                    val listaDaEmpresa by app.agendaDaEmpresa.lista.collectAsState()
+                    val linhasDaEmpresa = rememberCompanyRows(listaDaEmpresa)
                     BackHandler(enabled = screen in INNER_SCREENS) { back() }
                     when (screen) {
                         null -> {}   // a tela de abertura está na frente
@@ -329,7 +337,7 @@ class MainActivity : ComponentActivity() {
                                 onContinue = ::continueExplanation,
                             )
                         }
-                        Screen.MAIN -> MainScreen()
+                        Screen.MAIN -> MainScreen(listaDaEmpresa, linhasDaEmpresa)
                         Screen.EDIT -> EditScreen()
                         Screen.ABOUT -> AboutScreen(BuildConfig.VERSION_NAME, onBack = ::back, onSendDiagnostics = ::sendDiagnostics)
                         Screen.SETTINGS -> {
@@ -356,7 +364,7 @@ class MainActivity : ComponentActivity() {
                             }
                             CompanyChatScreen(
                                 ui = app.location.ui.collectAsState().value,
-                                lista = app.agendaDaEmpresa.lista.collectAsState().value,
+                                lista = listaDaEmpresa,
                                 needsName = needsName,
                                 link = { code, name ->
                                     withContext(Dispatchers.IO) { app.chatLinker.ligar(code, name) }
@@ -503,8 +511,10 @@ class MainActivity : ComponentActivity() {
         LoginScreen(model)
     }
 
+    // A tela principal, com a lista da empresa de agora ([listaDaEmpresa]) e as linhas dela já preparadas para a aba
+    // Contatos ([linhasDaEmpresa]; null enquanto as de uma lista nova ficam prontas).
     @Composable
-    private fun MainScreen() {
+    private fun MainScreen(listaDaEmpresa: ListaGuardada?, linhasDaEmpresa: List<CompanyRow>?) {
         val status by app.status.collectAsState()
         val ramal by app.connection.ramal.collectAsState()
         val settings by app.callSettings.settings.collectAsState()
@@ -528,9 +538,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val message by app.calls.endMessage.collectAsState()
-        // A lista da empresa: a aba Contatos a mostra, e os nomes do Recentes e do Rediscar se refazem quando ela chega
-        // ou muda (a versão dela).
-        val listaDaEmpresa by app.agendaDaEmpresa.lista.collectAsState()
+        // Os nomes do Recentes e do Rediscar se refazem quando a lista da empresa chega ou muda (a versão dela).
         val nomesMudaram = listaDaEmpresa?.versao
         val update by app.updater.ui.collectAsState()
         val (redial, redialName) = rememberRedial(app.recents, app.contacts, nomesMudaram)
@@ -597,6 +605,7 @@ class MainActivity : ComponentActivity() {
                             TAB_CONTACTS -> ContactsScreen(
                                 app.contacts,
                                 listaDaEmpresa,
+                                linhasDaEmpresa,
                                 onCall = { dialContact(it) },
                                 onAdd = ::addContact,
                             )
