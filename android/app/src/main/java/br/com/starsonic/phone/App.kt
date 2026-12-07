@@ -36,6 +36,7 @@ import br.com.starsonic.phone.chat.PastaDoChat
 import br.com.starsonic.phone.chat.PreferencesChatStore
 import br.com.starsonic.phone.chat.clienteDoChat
 import br.com.starsonic.phone.chat.nomeDoAparelho
+import br.com.starsonic.phone.agenda.AgendaComAEmpresa
 import br.com.starsonic.phone.contacts.AndroidContactsSource
 import br.com.starsonic.phone.contacts.ContactsSource
 import br.com.starsonic.phone.core.Clock
@@ -191,7 +192,9 @@ class App : Application() {
     }
 
     /** A agenda do celular (só para ler: nada dela fica no app). */
-    val contacts: ContactsSource by lazy { AndroidContactsSource(this) }
+    val contacts: ContactsSource by lazy {
+        AgendaComAEmpresa(AndroidContactsSource(this)) { agendaDaEmpresa.nomes }
+    }
 
     // O ddi e o prefixo externo do perfil, para os números dos contatos. Lê o disco (o perfil) na primeira vez.
     private val contactDial: Pair<String, String> by lazy { core.profileDial(profileText) }
@@ -370,6 +373,7 @@ class App : Application() {
             chatStore,
             ArquivoDaLista { File(filesDir, "lista-da-empresa.json") },
             DeviceClock(),
+            core::normalizeDialString,
             ::note,
         )
     }

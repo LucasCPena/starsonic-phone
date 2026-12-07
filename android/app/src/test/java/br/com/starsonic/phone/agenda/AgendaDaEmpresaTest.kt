@@ -16,7 +16,9 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -33,7 +35,7 @@ class AgendaDaEmpresaTest {
     private val caminho = File(pasta, "lista-da-empresa.json")
     private val arquivo = ArquivoDaLista { caminho }
     private val notas = CopyOnWriteArrayList<String>()
-    private val agenda = AgendaDaEmpresa(api, ligacao, arquivo, clock) { notas += it }
+    private val agenda = AgendaDaEmpresa(api, ligacao, arquivo, clock, NORMALIZAR) { notas += it }
 
     @After
     fun apagarAPasta() {
@@ -188,7 +190,7 @@ class AgendaDaEmpresaTest {
         servidor.start()
         try {
             val deVerdade = OkListaApi(clienteDoChat(), { servidor.url("/").toString().trimEnd('/') }, AGENTE)
-            val comAApiDeVerdade = AgendaDaEmpresa(deVerdade, ligacao, arquivo, clock) { notas += it }
+            val comAApiDeVerdade = AgendaDaEmpresa(deVerdade, ligacao, arquivo, clock, NORMALIZAR) { notas += it }
             ligar()
             guardar(V1)
             val corpos = listOf(
@@ -495,7 +497,43 @@ class AgendaDaEmpresaTest {
         }
     }
 
+    @Test
+    fun `the names are built once per list`() {
+        ligar()
+        guardar(V1)
+        api.resposta = Resposta.Ok(null)
+        comecar()
+        val dosNomes = agenda.nomes
+        assertNotNull(dosNomes)
+        assertEquals("Helena Costa", dosNomes?.nomeDe("11911112222"))
+        assertSame(dosNomes, agenda.nomes)
+        conferirAgora()   // a mesma lista de novo (o 304): os mesmos nomes
+        assertSame(dosNomes, agenda.nomes)
+        api.resposta = Resposta.Ok(V2)
+        conferirAgora()
+        val novos = agenda.nomes
+        assertNotSame(dosNomes, novos)
+        assertEquals("Carla Dias", novos?.nomeDe("1134567890"))
+        agenda.apagar()
+        assertNull(agenda.nomes)
+        assertNull(agenda.lista.value)
+    }
+
+    @Test
+    fun `the names follow the list when the link leaves or changes owner`() {
+        ligar()
+        guardar(V1)
+        api.resposta = Resposta.SemRede
+        comecar()
+        assertNotNull(agenda.nomes)
+        ligar(OUTRA_CHAVE)   // outra ligação gravada por cima, sem o clear()
+        conferirAgora()
+        assertNull(agenda.lista.value)
+        assertNull(agenda.nomes)
+    }
+
     private companion object {
+        val NORMALIZAR = { numero: String -> numero.filter { it !in " -()" } }
         const val INICIO = 1_793_790_000_000L
         const val MINUTO = 60_000L
         const val AGENTE = "Starsonic Phone Android/0.2.3"

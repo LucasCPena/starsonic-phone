@@ -66,14 +66,14 @@ import kotlinx.coroutines.withContext
  *
  * O nome (spec da 0.2, 7.5): o do contato do celular com o número ([ContactsSource.lookup], procurado na hora de
  * mostrar, na mesma leitura, uma vez por número), senão o que a central mandou (o que os Recentes guardam), senão o
- * número.
+ * número. O [nomesMudaram] (a versão da lista da empresa) refaz os nomes quando a lista chega ou sai.
  */
 @Composable
-fun RecentsScreen(store: RecentsStore, contacts: ContactsSource, onDial: (String) -> Unit) {
+fun RecentsScreen(store: RecentsStore, contacts: ContactsSource, nomesMudaram: Any?, onDial: (String) -> Unit) {
     val version by store.version.collectAsState()
     var recents by remember { mutableStateOf<List<Pair<Recent, String>>?>(null) }
     var missedOnly by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(version) {
+    LaunchedEffect(version, nomesMudaram) {
         recents = withContext(Dispatchers.IO) {
             val names = HashMap<String, String?>()
             store.list().map { recent ->

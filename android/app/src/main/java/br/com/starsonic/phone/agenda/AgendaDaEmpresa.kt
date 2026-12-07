@@ -34,6 +34,9 @@ import kotlinx.coroutines.flow.StateFlow
  *   empresa: 230 contatos", "lista da empresa: sem mudança"), e a da lista que sai ("lista da empresa: apagada"). Nunca
  *   um nome, um número, uma observação ou a chave.
  *
+ * - **Os [nomes]** (os da lista, por número, para as ligações, o Recentes e o Rediscar) são refeitos cada vez que a
+ *   lista de agora vira outra, na mesma trava, e saem (null) com ela.
+ *
  * Threads: tudo roda na thread do [clock] (um relógio só da lista), uma coisa por vez: a leitura do arquivo, a rede e a
  * gravação. Os métodos voltam na hora e servem a qualquer thread. O [apagar] tira a lista da memória na hora; o arquivo
  * sai na thread do relógio, sem quem chamou esperar o disco.
@@ -43,12 +46,21 @@ class AgendaDaEmpresa(
     private val ligacao: ChatStore,
     private val arquivo: ArquivoDaLista,
     private val clock: Clock,
+    private val normalizar: (String) -> String,
     private val note: (String) -> Unit,
 ) {
     private val mutableLista = MutableStateFlow<ListaGuardada?>(null)
 
     /** A lista de agora (null: nenhuma). Qualquer thread lê. */
     val lista: StateFlow<ListaGuardada?> = mutableLista
+
+    /**
+     * Os nomes da [lista] de agora (null: sem lista), feitos uma vez por lista, na mesma trava em que a lista muda
+     * (na thread do relógio, ou no [apagar]). Só esta classe o escreve.
+     */
+    @Volatile
+    var nomes: NomesDaEmpresa? = null
+        private set
 
     // A [lista] só muda com a trava: no [apagar], de qualquer thread, e na conferência, na thread do relógio. Cada
     // [apagar] sobe a [geracao]; a conferência guarda a geração do começo dela, e só põe uma lista na memória se a
@@ -107,6 +119,7 @@ class AgendaDaEmpresa(
             geracao++
             val tinha = mutableLista.value != null
             mutableLista.value = null
+            nomes = null
             tinha
         }
         if (tinha) note("lista da empresa: apagada")
@@ -187,6 +200,8 @@ class AgendaDaEmpresa(
     private fun mostrar(desde: Int, dona: String?, nova: ListaGuardada?): Boolean {
         synchronized(trava) {
             if (geracao != desde) return false
+            // A mesma lista de novo (o 304, a conferência seguinte) fica com os mesmos nomes.
+            if (nova !== mutableLista.value) nomes = nova?.let { NomesDaEmpresa(it, normalizar) }
             mutableLista.value = nova
             donaDaMemoria = if (nova == null) null else dona
         }

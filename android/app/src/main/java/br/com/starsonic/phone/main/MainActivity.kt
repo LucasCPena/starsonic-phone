@@ -518,8 +518,10 @@ class MainActivity : ComponentActivity() {
             }
         }
         val message by app.calls.endMessage.collectAsState()
+        // Os nomes do Recentes e do Rediscar se refazem quando a lista da empresa chega ou muda (a versão dela).
+        val nomesMudaram = app.agendaDaEmpresa.lista.collectAsState().value?.versao
         val update by app.updater.ui.collectAsState()
-        val (redial, redialName) = rememberRedial(app.recents, app.contacts)
+        val (redial, redialName) = rememberRedial(app.recents, app.contacts, nomesMudaram)
         var menuOpen by remember { mutableStateOf(false) }
         val chat by app.chat.ui.collectAsState()
         // A hora das conversas da aba Chat, vista de novo a cada volta ao app e a cada mudança da lista.
@@ -579,7 +581,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     Box(Modifier.fillMaxSize()) {
                         when (tab) {
-                            TAB_RECENTS -> RecentsScreen(app.recents, app.contacts, onDial = { dial(it) })
+                            TAB_RECENTS -> RecentsScreen(app.recents, app.contacts, nomesMudaram, onDial = { dial(it) })
                             TAB_CONTACTS -> ContactsScreen(app.contacts, onCall = { dialContact(it) })
                             TAB_CHAT -> ChatTab(
                                 ui = chat,
