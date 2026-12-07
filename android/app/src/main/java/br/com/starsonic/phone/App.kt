@@ -254,7 +254,8 @@ class App : Application() {
      * A ligação ao chat da empresa, no arquivo "chat" do app (só dela: o Sair da conta não o apaga), com a chave
      * cifrada pelo Keystore. O arquivo é aberto ao criar ([onCreate], fora da thread principal), e quem lê ou grava a
      * ligação (o controlador da localização, a sessão do chat, a ligação ao chat e a lista da empresa) faz isso fora
-     * dela. O clear() também tira a lista da empresa ([AgendaDaEmpresa.apagar]): ela vale só com a ligação.
+     * dela. O clear(), e o save() de uma ligação com outra chave, também tiram a lista da empresa
+     * ([AgendaDaEmpresa.apagar]): ela vale só com a ligação que a recebeu ([LigacaoComALista]).
      */
     val chatStore: ChatStore by lazy { LigacaoComALista(PreferencesChatStore(this)) { agendaDaEmpresa.apagar() } }
 
