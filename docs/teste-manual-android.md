@@ -598,6 +598,59 @@ Com o app de debug instalado num celular (como no começo da seção), entrado, 
 |---|-------|--------------------|----|----|
 | 19.39 | Com o A1 entrado, ligado ao chat e com tudo concedido, carregue até 100 % e use o celular num dia de trabalho (umas 9 horas), quase sempre com a tela apagada, recebendo umas 20 mensagens ao longo do dia (do PC ou do A2). Anote a carga no começo e no fim e o consumo do Starsonic Phone em Configurações → Bateria. Compare com a medida da seção 8. | A1: `____` % em `____` h (app: `____` %). O responsável aprova o consumo do canal do chat, que fica aberto com o app fechado (spec do chat no celular, §11). | ☐ | |
 
+## 20. A lista da empresa (0.2.3-rc.1)
+
+A lista de contatos da empresa no celular: o técnico cola o link da planilha na página da empresa, o servidor do chat a lê, e o celular ligado ao chat a mostra na aba Contatos, nas ligações e no Recentes. Faça esta seção com **um celular** (o A1) e **um computador** com a página de administração do chat.
+
+O que você precisa, tudo fora do repositório:
+- **O chat de teste** na versão `0.5.0` ou mais nova, com a empresa de teste **ACME Comércio Ltda** (a da seção 19) e a saída para a internet liberada: é o servidor que abre o link da planilha (Google, Microsoft e Dropbox).
+- **Uma planilha de teste** com as colunas `Nome`, `Número` e `Observação` e **três contatos inventados**. Ponha nela o `2005` (como "Helena Costa", com a observação "Financeiro"), o `2006` (como "Igor Mendes") e um número fixo (como "Carla Dias"). O `2005` e o `2006` são ramais de teste do mesmo servidor SIP, e você pode ligar deles ao A1.
+- **Um link de cada tipo para essa mesma planilha**, compartilhado para qualquer pessoa com o link: o do Google Planilhas, o de um arquivo do Google Drive, o do OneDrive, o do SharePoint e o do Dropbox.
+- **O A1** entrado com o ramal `2001` e o nome `Bruno Lima`, **ligado ao chat** da empresa (Configurações → Chat da empresa, como no 19.3), com a permissão dos contatos dada. Na agenda do A1, ponha o contato "Helena Costa" com o número `2005` (o 20.9 usa esse contato; ponha-o depois do 20.8, para o 20.8 mostrar a lista como veio).
+- **O app do PC** não entra nesta seção: ele não muda.
+
+Os tempos abaixo são "até": com a internet de pé, o servidor lê a planilha em poucos segundos.
+
+### O técnico cola o link na página da empresa
+
+| # | Passo | Resultado esperado | A1 |
+|---|-------|--------------------|----|
+| 20.1 | No computador, abra a página da empresa na administração do chat. Procure o quadro "LISTA DE CONTATOS". Cole, no campo "Planilha da empresa", o link do **Google Planilhas** e aperte "Salvar". | O quadro mostra "Lendo a planilha…" e, em poucos segundos, "Atualizada às HH:MM · 3 contatos" (a hora de agora, no horário de Brasília). Aparecem também os botões "Atualizar agora" e "Tirar a lista". | ☐ |
+| 20.2 | Cole o link do **arquivo do Google Drive** e aperte "Salvar". | Igual ao 20.1: "Atualizada às HH:MM · 3 contatos". | ☐ |
+| 20.3 | Cole o link do **OneDrive** e aperte "Salvar". | Igual ao 20.1. | ☐ |
+| 20.4 | Cole o link do **SharePoint** e aperte "Salvar". | Igual ao 20.1. | ☐ |
+| 20.5 | Cole o link do **Dropbox** e aperte "Salvar". | Igual ao 20.1. | ☐ |
+| 20.6 | Cole um texto que não é um link `https://` (um caminho de arquivo, como `C:\contatos\lista.csv`) e aperte "Salvar". Depois, cole o link de uma planilha que **não** está compartilhada e aperte "Salvar". | O primeiro mostra uma página de erro com o título "Link inválido" e o texto "Use um link https://."; a lista de antes não muda. O segundo mostra, no quadro, "Não consegui abrir o link. Confira se a planilha está compartilhada para qualquer pessoa com o link." e, embaixo, "Última lista: às HH:MM · 3 contatos". Volte ao link bom e aperte "Salvar" antes de seguir. | ☐ |
+
+### A lista chega ao celular
+
+| # | Passo | Resultado esperado | A1 |
+|---|-------|--------------------|----|
+| 20.7 | No A1, abra o app, vá a Menu → Configurações → Chat da empresa e volte. Se a lista ainda não chegou, saia do app e volte depois de 15 minutos, ou use Configurações do Android → Apps → Starsonic Phone → "Forçar parada" e abra o app de novo. | Em Configurações → Chat da empresa, abaixo da ligação, aparece "Lista da empresa: 3 contatos · atualizada às HH:MM". | ☐ |
+| 20.8 | Toque na aba Contatos. | Aparecem as pílulas "Todos", "Meus" e "Empresa". Toque em "Empresa": estão lá "Helena Costa" (com "2005 · Financeiro"), "Igor Mendes" e "Carla Dias", cada um com a etiqueta "Empresa" e sem menu. Toque em "Meus": só a agenda do celular. Em "Todos", os dois grupos juntos, em ordem alfabética. | ☐ |
+| 20.9 | Com o contato "Helena Costa" e o número `2005` na agenda do A1 (como no começo da seção), olhe o "Todos" e o "Empresa". | No "Todos", a "Helena Costa" aparece **uma vez só**, a da agenda do celular, sem a etiqueta (a regra R16 do PC). No "Empresa", a lista inteira continua, com a Helena Costa. | ☐ |
+| 20.10 | Na busca, escreva "igor", depois "3456" (parte do número fixo da Carla Dias) e depois apague. Com o "Empresa" escolhido, repita. | A busca vale para os dois grupos, pelo nome ou pelos dígitos do número. Sem texto, a lista volta inteira. | ☐ |
+| 20.11 | Tire a permissão dos contatos do app (Configurações do Android → Apps → Starsonic Phone → Permissões) e abra a aba Contatos. | O "Meus" mostra o aviso da permissão, com o "Permitir". O "Empresa" funciona, e o "Todos" mostra a lista da empresa com o aviso em cima. Dê a permissão de novo. | ☐ |
+| 20.12 | Toque no "+" ao lado da busca. | Abre a tela de contato novo do app de contatos do Android, sem pedir permissão nenhuma. Num celular sem app de contatos, o app avisa "Este celular não tem um app de contatos." por uns 2 segundos. | ☐ |
+
+### Ligações e Recentes
+
+| # | Passo | Resultado esperado | A1 |
+|---|-------|--------------------|----|
+| 20.13 | Na aba Contatos, no "Empresa", toque na linha do "Igor Mendes" (ou no botão redondo de ligar dela). Espere atender e desligue. | A ligação sai para o `2006`, sem menu antes. A tela de chamada mostra "Igor Mendes". Depois do Desligar, o Recentes mostra a ligação feita com o nome "Igor Mendes". | ☐ |
+| 20.14 | Digite no Teclado um número da lista que **não** está na agenda do celular (o `2006`) e ligue. | A tela de chamada e o Recentes mostram o nome "Igor Mendes". As sugestões do Teclado, enquanto você digita, são só as da agenda do celular. | ☐ |
+| 20.15 | Do ramal `2006`, ligue para o A1 e deixe tocar. Atenda ou recuse. | A ligação que toca (na tela e na notificação) mostra "Igor Mendes", e o Recentes guarda o nome. Se o número também está na agenda do celular, vale o nome da agenda (ela vem primeiro). | ☐ |
+
+### Mudar a planilha, tirar a lista e as trocas
+
+| # | Passo | Resultado esperado | A1 |
+|---|-------|--------------------|----|
+| 20.16 | Na planilha, troque o nome da "Carla Dias" por "Carla Dias Souza". Na página da empresa, aperte "Atualizar agora". No A1, volte ao app depois de 15 minutos da última conferência (ou use o "Forçar parada" e abra o app de novo). | A página mostra "Atualizada às HH:MM · 3 contatos". No A1, o "Empresa" passa a mostrar "Carla Dias Souza", e a linha das Configurações mostra a hora nova. | ☐ |
+| 20.17 | Na página da empresa, aperte "Tirar a lista". No A1, volte ao app depois de 15 minutos (ou o "Forçar parada" e abra o app de novo). | A página fica sem o link e sem a situação. No A1, a aba Contatos volta a ser a de antes, sem as pílulas e sem a etiqueta, e a linha "Lista da empresa" some das Configurações. Cole o link de novo, aperte "Salvar" e espere a lista voltar ao A1 antes de seguir. | ☐ |
+| 20.18 | No A1, Menu → Configurações → o lápis de Editar conta: troque o ramal para `2009` e o nome para `Diego Rocha`, ponha a senha e toque em Entrar. Olhe a aba Contatos e a linha das Configurações. Depois, Configurações → Sair da conta → "Sair", e entre de novo. | A lista **fica** depois do Editar e depois do Sair: a ligação ao chat fica, e a lista é da empresa, não da pessoa. As três pílulas e a linha "Lista da empresa: 3 contatos · atualizada às HH:MM" continuam. Volte à conta do Bruno Lima antes de seguir. | ☐ |
+| 20.19 | Na página da empresa, em "PESSOAS NO CHAT", aperte "Tirar do chat" na linha do "Bruno Lima". No A1, volte ao app (ou use o "Forçar parada" e abra o app de novo). | O celular perde a lista **junto com a ligação ao chat**: a aba Contatos fica sem pílulas e sem a etiqueta, o Recentes volta a mostrar só o nome da central, e a aba Chat volta a pedir "Ligar ao chat". | ☐ |
+| 20.20 | Menu → Sobre → Enviar diagnóstico (para o Gmail ou o WhatsApp) e abra o arquivo. Procure o link da planilha, os nomes da lista e os números dela. | Nenhum deles está lá. Da lista, o arquivo só tem estados e contagens, como "lista da empresa: 3 contatos", "lista da empresa: sem mudança" e "lista da empresa: apagada". | ☐ |
+
 ## Onde cada critério de sucesso é verificado
 
 | Critério (spec §3) | Automático (a cada build) | Neste roteiro |
@@ -679,3 +732,19 @@ Com o app de debug instalado num celular (como no começo da seção), entrado, 
 | O diagnóstico e o logcat só com os estados do chat: nunca uma mensagem, um nome, um arquivo, a chave ou o código | `ChatSessaoTest` (`linhasDoDiagnostico_soOsEstados`, `textoDosObjetos_soIdsETipos`), `ItensDaConversaTest` (`oTextoDeCadaItem_soIdsETipos`) | 19.38 |
 | Nenhuma permissão nova do Android | `check_apk.py` (a lista exata das permissões) | 19.15 |
 | A bateria num dia de trabalho, com o canal do chat aberto | — | 19.39 |
+
+### Critérios da 0.2.3-rc.1 (a lista da empresa no celular, spec da agenda no celular, §2, §3, §4, §7 e §8)
+
+| Critério | Automático (a cada build) | Neste roteiro |
+|----------|---------------------------|---------------|
+| O link fica na página da empresa; o Salvar, o Atualizar agora e o Tirar a lista; a situação e os erros com os textos do PC; o link recusado | `TestPlanilha_*` (chat-servidor, a página), `TestListas_*` (o banco), `test_chat_de_teste.py` (a planilha colada pela página da empresa) | 20.1 a 20.6, 20.16, 20.17 |
+| Os mesmos links do PC (Google Planilhas, Google Drive, OneDrive, SharePoint, Dropbox) e a mesma planilha (as colunas, os limites, os erros) | `link_test.go` e `planilha_test.go` (chat-servidor, os casos do PC portados); o servidor lendo cada site de verdade, só no manual | 20.1 a 20.6 |
+| O leitor do servidor nunca abre um endereço privado, segue só redirecionamentos seguros, tem tamanho e tempo limitados e deixa a última lista na falha | `rede_test.go`, `leitor_test.go` e `corrida_test.go` (chat-servidor, com o servidor de teste no 127.0.0.1) | 20.6 |
+| O celular recebe a lista só da própria empresa e só baixa o que mudou (304), com a lista tirada, o 401 "chave" e a falha de rede | `TestContatosDaEmpresa_*` (chat-servidor, a API), `OkListaApiTest` e `AgendaDaEmpresaTest` (JVM) | 20.7, 20.16, 20.17, 20.19 |
+| A lista guardada no celular num arquivo privado, que sai com a ligação ao chat e fica na troca de pessoa e no Sair | `ArquivoDaListaTest`, `AgendaDaEmpresaTest` e `LigacaoComAListaTest` (JVM), `AgendaFlowTest` (emulador: o arquivo some ao tirar a ligação) | 20.18, 20.19 |
+| A aba Contatos com os filtros Todos, Meus e Empresa, a etiqueta, o contato repetido (R16), a busca e o aviso sem a permissão | `ContactsListTest` (JVM), `AgendaScreensTest` (emulador, no claro e no escuro), `AgendaFlowTest` (passo 3) | 20.8 a 20.11 |
+| O "+" abre a tela de contato novo do app de contatos, sem permissão nova | `AgendaScreensTest` (`oMais`), `AgendaFlowTest` (passo 5: o `ACTION_INSERT` com o tipo dos contatos), `check_apk.py` (a lista exata das permissões) | 20.12 |
+| O nome da lista nas ligações e no Recentes, com a agenda do celular primeiro; o Teclado só com a agenda | `NomesDaEmpresaTest` e `AgendaComAEmpresaTest` (JVM), `AgendaFlowTest` (passo 4: a ligação para a Helena Costa, o nome na tela e no Recentes) | 20.13 a 20.15 |
+| A linha "Lista da empresa: <n> contatos · atualizada <quando>" em Configurações → Chat da empresa | `SettingsFormatTest` (`linhaDaLista`, JVM), `AgendaFlowTest` (passo 6) | 20.7 |
+| A planilha de teste servida no 127.0.0.1 pelo modo de teste, a lista chegando ao celular de ponta a ponta | `test_chat_de_teste.py` e `AgendaFlowTest` (emulador, com o servidor do chat de verdade) | 20.1 a 20.8 |
+| Nenhum link, nome, número ou observação da lista no diagnóstico, no log ou numa mensagem de erro | `AgendaDaEmpresaTest` (as linhas do diagnóstico), `TestPlanilha_LogSemLink` (chat-servidor) | 20.20 |

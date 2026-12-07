@@ -1,0 +1,1 @@
+A lista de contatos da empresa no celular: na aba Contatos, nas ligações e no Recentes (precisa do chat 0.5.0).
