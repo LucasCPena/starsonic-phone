@@ -333,8 +333,8 @@ jobs:
       # cada pedido. Com o --planilha-porta 8092, o script serve a planilha de teste (três contatos inventados) em
       # 127.0.0.1:8092 (num processo próprio), cola o link dela na página da empresa e espera o chat lê-la. A planilha
       # continua no ar: o passo 7 do AgendaFlowTest a troca (POST /trocar em 10.0.2.2:8092, que serve um contato a mais
-      # e pede o "Atualizar agora" ao chat) e vê a lista nova chegar. Nada sai para a internet. Ele fica rodando nos
-      # passos seguintes. O workflow não roda a cada mudança do
+      # e pede o "Atualizar agora" ao chat) e vê a lista nova chegar. Nada sai para a internet. O chat de teste fica
+      # rodando nos passos seguintes (e a planilha, no processo dela). O workflow não roda a cada mudança do
       # chat-servidor/ (é caro; o chat.yml confere o servidor): uma mudança dele chega aqui na rodada seguinte do
       # Android.
       - name: Versão do Go do chat-servidor

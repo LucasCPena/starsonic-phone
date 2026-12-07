@@ -225,10 +225,10 @@ class AgendaFlowTest {
     }
 
     // Passo 7: sem sair do app, a planilha de teste é trocada (POST <planilha>/trocar, fora da thread principal: o
-    // chat de teste serve a planilha com o Diego Rocha e pede o "Atualizar agora" ao chat), e a linha "Diego Rocha" aparece na
-    // lista da empresa em até 30 s (rolando a lista até ela, como no passo 3); depois, Configurações → Chat da empresa
-    // diz "Lista da empresa: 4 contatos". Nenhuma conferência de 15 minutos ou de hora em hora cabe nesses 30 s: quem
-    // traz a lista nova é o aviso do chat.
+    // chat de teste serve a planilha com o Diego Rocha e pede o "Atualizar agora" ao chat), e a linha "Diego Rocha"
+    // aparece na lista da empresa em até 30 s (rolando a lista até ela, como no passo 3); depois, Configurações → Chat
+    // da empresa diz "Lista da empresa: 4 contatos". Nenhuma conferência de 15 minutos ou de hora em hora cabe nesses
+    // 30 s: quem traz a lista nova é o aviso do chat.
     private fun listaTrocada() {
         assertTrue("falta o argumento planilha (a planilha de teste, do android.yml)", planilha.isNotEmpty())
         val status = AtomicReference<Int>()

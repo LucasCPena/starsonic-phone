@@ -11,7 +11,7 @@ Os passos, na ordem:
 3. Espera o GET /admin/entrar responder 200, por até 30 s.
 4. Entra na administração (o csrf da página, com o cookie dela) e cria a empresa "ACME Comércio Ltda", como o
    novaEmpresa de windows/ui/tests/chat/servidor.ts.
-5. Com --planilha-porta, sobe o servidor do CSV de teste num processo próprio (numa sessão própria, com a entrada e as
+5. Com --planilha-porta, sobe o servidor do CSV de teste num processo próprio (numa sessão própria, com as
    saídas em /dev/null), que continua no ar depois do script: http://127.0.0.1:<porta>/contatos.csv dá o CSV de teste
    (três contatos) e, depois do POST /trocar, o CSV trocado (com o Diego Rocha). O /trocar também faz o "Atualizar
    agora" da página da empresa, com a sessão da administração, que o script passa a esse processo pela entrada dele (e
@@ -23,7 +23,8 @@ Os passos, na ordem:
 O link da planilha nunca vai à saída. A senha só existe na memória do script e na entrada do admin-criar; a sessão da
 administração (o cookie), na memória do script e na entrada do processo da planilha; e o código, só no arquivo. Nada
 disso vai para a saída ou para um erro: um erro diz o passo e o status (nunca a saída do
-programa do chat nem uma página), e um erro inesperado diz só o tipo e a linha. Um passo que falha depois de o chat subir o para, e a planilha também: nada fica rodando.
+programa do chat nem uma página), e um erro inesperado diz só o tipo e a linha. Um passo que falha depois de o chat
+subir o para, e a planilha também: nada fica rodando.
 
 Uso: chat_de_teste.py --bin <starsonic-chat> --dados <pasta> --porta 8091 --codigo-em <arquivo> --registro <log>
      [--planilha-porta <porta>]

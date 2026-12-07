@@ -423,13 +423,18 @@ class UpdaterTest {
         assertTrue(runCatching { release.useTestChannel(TEST_URL, TEST_PREFIX) }.exceptionOrNull() is IllegalStateException)
 
         store.lastCheckMillis = now   // conferido agora há pouco, no canal de antes
+        store.postponedVersion = "9.9.9"   // e o "Agora não" da 9.9.9 de um teste anterior
+        store.postponedAtMillis = now
         val debug = updater(channel = null, testChannels = true)
         debug.useTestChannel(TEST_URL, TEST_PREFIX)
         assertEquals("o canal novo nunca foi conferido", 0L, store.lastCheckMillis)
+        assertEquals("o Agora não do canal de antes some", "", store.postponedVersion)
+        assertEquals(0L, store.postponedAtMillis)
         network.texts[TEST_URL] = manifestJson("9.9.9", "${TEST_PREFIX}StarsonicPhone-android-9.9.9.apk", sha256(APK))
         debug.checkSoon()
         assertEquals(listOf(TEST_URL), network.fetched)
         assertEquals("9.9.9", (debug.ui.value as UpdateUi.Offer).manifest.versionText)
+        assertTrue("a procura de fundo também avisa a 9.9.9", debug.checkNow() is Decision.PROMPT)
     }
 
     @Test

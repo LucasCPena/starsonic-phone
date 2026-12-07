@@ -601,7 +601,7 @@ Com o app de debug instalado num celular (como no começo da seção), entrado, 
 
 ## 20. A lista da empresa (0.2.3-rc.2)
 
-A lista de contatos da empresa no celular: o técnico cola o link da planilha na página da empresa, o servidor do chat a lê, e o celular ligado ao chat a mostra na aba Contatos, nas ligações e no Recentes. Faça esta seção com **um celular** (o A1) e **um computador** com a página de administração do chat. O 20.21, no fim, usa o celular mais simples que vocês têm (pode ser o próprio A1).
+A lista de contatos da empresa no celular: o técnico cola o link da planilha na página da empresa, o servidor do chat a lê, e o celular ligado ao chat a mostra na aba Contatos, nas ligações e no Recentes. Faça esta seção com **um celular** (o A1) e **um computador** com a página de administração do chat. O 20.21 usa o celular mais simples que vocês têm (pode ser o próprio A1); o 20.22 e o 20.23 voltam ao A1.
 
 O que você precisa, tudo fora do repositório:
 - **O chat de teste** na versão `0.5.0-rc.2` ou mais nova (com o `0.5.0-rc.1`, o celular só confere a lista como no 20.7, sem o aviso dos passos 20.22 e 20.23), com a empresa de teste **ACME Comércio Ltda** (a da seção 19) e a saída para a internet liberada: é o servidor que abre o link da planilha (Google, Microsoft e Dropbox).

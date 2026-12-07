@@ -104,14 +104,14 @@ interface UpdateStore {
 
 /**
  * O atualizador (spec 7.6): confere o canal ao abrir o app ([checkSoon]: se a última verificação tem 15 minutos ou
- * mais) e a cada 24 h ([checkNow], pelo UpdateWorker, sem a regra dos 15 minutos), mostra o aviso ([ui]) e, com o Atualizar
- * ([accept]), baixa o APK para cacheDir/update.apk, confere o SHA-256 e o entrega ao instalador do Android.
+ * mais) e a cada 24 h ([checkNow], pelo UpdateWorker, sem a regra dos 15 minutos), mostra o aviso ([ui]) e, com o
+ * Atualizar ([accept]), baixa o APK para cacheDir/update.apk, confere o SHA-256 e o entrega ao instalador do Android.
  *
  * - A hora da verificação ([UpdateStore]) conta quando o canal respondeu sem versão nova, ou quando a pessoa responde
  *   ao aviso (Agora não, Atualizar, ou o aviso da ligação). O Agora não (ou o aviso fechado) deixa só aquela versão de
  *   lado por 24 h, na abertura e na verificação de 24 h; uma versão mais nova aparece na abertura seguinte. Um aviso
- *   que ninguém respondeu (o processo morreu, o app
- *   estava em segundo plano, a pessoa foi ao ajuste de instalar apps) volta na próxima abertura.
+ *   que ninguém respondeu (o processo morreu, o app estava em segundo plano, a pessoa foi ao ajuste de instalar apps)
+ *   volta na próxima abertura.
  * - Só o download e um aviso na tela ([visible]) seguram a verificação. Fora da tela, uma versão nova sem resposta (a
  *   notificação arrastada, ou bloqueada) não segura: a verificação de 24 h pede o canal de novo e troca o aviso. Um
  *   aviso com OK (a ligação, a falha) sai com a última tela.
@@ -182,8 +182,7 @@ class Updater(
 
     /**
      * A verificação de 24 h (o UpdateWorker), sem a regra dos 15 minutos (ela já roda a cada 24 h, como o timer do
-     * Windows):
-     * espera e devolve a decisão. Nunca na thread principal.
+     * Windows): espera e devolve a decisão. Nunca na thread principal.
      */
     fun checkNow(): Decision = FutureTask { checkChannel(opening = false) }.also(background::execute).get()
 
@@ -217,14 +216,15 @@ class Updater(
         FutureTask {
             channel = UpdateChannel(url, installerPrefix)
             store.lastCheckMillis = 0
+            store.postponedVersion = ""
+            store.postponedAtMillis = 0
             mutableUi.value = null
             log("canal de teste: $url")
         }.also(background::execute).get()
     }
 
     // Na thread do atualizador: confere o canal e põe o aviso em [ui]. A abertura ([opening]) segue a regra dos 15
-    // minutos
-    // (UpdateDecider.decide); a verificação de 24 h, não (evaluate).
+    // minutos (UpdateDecider.decide); a verificação de 24 h, não (evaluate).
     private fun checkChannel(opening: Boolean): Decision {
         val channel = channel ?: return Decision.NONE
         // Só o download e um aviso na tela seguram a verificação. Fora da tela, um aviso sem resposta (a notificação
