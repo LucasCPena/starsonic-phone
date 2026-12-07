@@ -176,11 +176,11 @@ class UpdaterTest {
         assertEquals(UpdateUi.Notice("Termine a chamada para atualizar."), updater.ui.value)
         assertTrue("nada foi baixado", network.opened.isEmpty())
         assertTrue(installer.installed.isEmpty())
-        assertEquals("a próxima verificação, em 24 h", now, store.lastCheckMillis)
-        // OK: o aviso sai, e nada volta antes de 24 h.
+        assertEquals("a próxima abertura que confere, em 15 min", now, store.lastCheckMillis)
+        // OK: o aviso sai, e nada volta antes de 15 minutos.
         updater.dismiss()
         inCall = false
-        now += 60 * 60 * 1000
+        now += 10 * 60 * 1000
         updater.checkSoon()
         assertNull(updater.ui.value)
         assertEquals(1, network.fetched.size)
@@ -223,32 +223,76 @@ class UpdaterTest {
         updater.checkSoon()   // a mesma versão
         assertEquals(now, store.lastCheckMillis)
         assertNull(updater.ui.value)
-        // Uma versão nova publicada 1 h depois só é vista 24 h depois da última verificação.
+        // Uma versão nova publicada 10 min depois só é vista 15 min depois da última verificação.
         network.texts[CHANNEL.url] = manifestJson("0.1.1", APK_URL, sha256(APK))
-        now += 60 * 60 * 1000
+        now += 10 * 60 * 1000
         updater.checkSoon()
         assertEquals(2, network.fetched.size)
         assertNull(updater.ui.value)
-        now += 23 * 60 * 60 * 1000
+        now += 5 * 60 * 1000
         updater.checkSoon()
         assertEquals(3, network.fetched.size)
         assertTrue(updater.ui.value is UpdateUi.Offer)
     }
 
     @Test
-    fun `Agora nao closes the offer and the next one comes after 24 hours`() {
+    fun agoraNaoSeguraAMesmaVersaoPor24h() {
         val updater = updater()
         offered(updater)
+        val postponedAt = now
         updater.dismiss()
         assertNull(updater.ui.value)
         assertEquals(now, store.lastCheckMillis)
-        now += 23 * 60 * 60 * 1000
+        assertEquals("0.1.1", store.postponedVersion)
+        assertEquals(postponedAt, store.postponedAtMillis)
+        now += 14 * 60 * 1000
         updater.checkSoon()
-        assertNull(updater.ui.value)
-        assertEquals(1, network.fetched.size)
-        now += 60 * 60 * 1000
+        assertEquals("antes dos 15 min a abertura não pede o canal", 1, network.fetched.size)
+        now += 6 * 60 * 1000   // 20 min depois
         updater.checkSoon()
+        assertEquals("a abertura pede o canal", 2, network.fetched.size)
+        assertNull("mas a mesma versão não aparece", updater.ui.value)
+        now = postponedAt + 24 * 60 * 60 * 1000 - 16 * 60 * 1000
+        updater.checkSoon()
+        assertNull("16 min antes das 24 h", updater.ui.value)
+        now = postponedAt + 24 * 60 * 60 * 1000 + 60 * 1000
+        updater.checkSoon()
+        assertTrue("24 h e 1 min depois, o aviso volta", updater.ui.value is UpdateUi.Offer)
+    }
+
+    @Test
+    fun versaoMaisNovaDepoisDoAgoraNaoApareceNaAbertura() {
+        val updater = updater()
+        offered(updater)
+        updater.dismiss()
+        now += 20 * 60 * 1000
+        network.texts[CHANNEL.url] = manifestJson("0.1.2", apkUrl("0.1.2"), sha256(APK), "Mais correções.")
+        updater.checkSoon()
+        val shown = updater.ui.value
+        assertTrue("o aviso da versão mais nova: $shown", shown is UpdateUi.Offer)
+        assertEquals("0.1.2", (shown as UpdateUi.Offer).manifest.versionText)
+    }
+
+    @Test
+    fun agoraNaoNoFuturoNaoSegura() {
+        val updater = updater()
+        store.postponedVersion = "0.1.1"
+        store.postponedAtMillis = now + 60 * 60 * 1000   // o relógio voltou: o "Agora não" parece estar no futuro
+        offered(updater)
         assertTrue(updater.ui.value is UpdateUi.Offer)
+    }
+
+    @Test
+    fun procuraDeFundoRespeitaOAgoraNao() {
+        val updater = updater()
+        offered(updater)
+        updater.dismiss()
+        now += 5 * 60 * 60 * 1000
+        assertEquals(Decision.NONE, updater.checkNow())
+        assertNull(updater.ui.value)
+        assertEquals("o canal foi pedido", 2, network.fetched.size)
+        now += 20 * 60 * 60 * 1000   // passou das 24 h
+        assertTrue(updater.checkNow() is Decision.PROMPT)
     }
 
     @Test
@@ -316,8 +360,8 @@ class UpdaterTest {
         updater.checkSoon()   // a abertura: nada novo, e a verificação conta
         assertEquals(now, store.lastCheckMillis)
         network.texts[CHANNEL.url] = manifestJson("0.1.1", APK_URL, sha256(APK))
-        now += 60 * 60 * 1000
-        updater.checkSoon()   // a abertura 1 h depois espera as 24 h
+        now += 10 * 60 * 1000
+        updater.checkSoon()   // a abertura 10 min depois espera os 15 min
         assertEquals(1, network.fetched.size)
         // O worker, como o timer do Windows, confere na hora.
         assertTrue(updater.checkNow() is Decision.PROMPT)
@@ -345,7 +389,7 @@ class UpdaterTest {
         assertEquals(Decision.BLOCKED_BY_CALL, updater.checkNow())
         assertNull(updater.ui.value)
         assertEquals(0L, store.lastCheckMillis)
-        // Na frente: o aviso, uma vez (a próxima verificação, em 24 h).
+        // Na frente: o aviso, uma vez (a próxima abertura que confere, em 15 min).
         updater.onScreen(true)
         assertTrue(updater.visible)
         updater.checkSoon()

@@ -93,18 +93,19 @@ A partir da 0.2 o ramal recebe uma segunda ligação (seção 11); a terceira ou
 
 Use duas rc seguidas: a anterior, já publicada (ex.: `android-v0.1.0-rc.1`), e a seguinte (ex.: `android-v0.1.0-rc.2`). As rc procuram atualização no pre-release fixo `canal-teste-android`, que o workflow `android-release` atualiza a cada rc. Faça num Android 11 ou mais novo e, se houver, num Android 9 ou 10.
 
-A ordem dos passos importa, por causa da regra das 24 h:
+A ordem dos passos importa, por causa da regra dos 15 minutos da abertura e do "Agora não" de 24 h:
 
-- Ao abrir, o app só confere o canal se a última verificação tem mais de 24 h. A primeira abertura depois de instalar sempre confere.
-- A verificação conta (e o aviso só volta 24 h depois) quando o canal responde sem versão nova, quando a pessoa toca em "Agora não" (ou fecha o aviso) e quando toca em "Atualizar" com uma ligação em andamento ou com o download começando.
-- Por isso, publique a rc seguinte **antes** de instalar a anterior: aberta com o canal ainda na anterior, ela só veria o aviso 24 h depois.
+- Ao abrir, o app só confere o canal se a última verificação foi há 15 minutos ou mais. A primeira abertura depois de instalar sempre confere.
+- A verificação conta (a próxima abertura que confere é 15 minutos depois) quando o canal responde sem versão nova, quando a pessoa toca em "Agora não" (ou fecha o aviso) e quando toca em "Atualizar" com uma ligação em andamento ou com o download começando.
+- O "Agora não" (ou o aviso fechado) deixa de lado só aquela versão: ela volta 24 h depois. Uma versão mais nova que a deixada de lado aparece na abertura seguinte que conferir (15 minutos ou mais depois).
+- Por isso, publique a rc seguinte **antes** de instalar a anterior: aberta com o canal ainda na anterior, ela só veria o aviso na abertura 15 minutos depois.
 - Cada vez que o roteiro pede o aviso de novo, desinstale o app e instale a rc anterior outra vez. Isso zera a verificação, mas também apaga a conta (entre de novo), tira as permissões do app (depois de entrar, siga a tela Permissões de novo: sem a de notificações, por exemplo, a notificação do 7.11 não sai) e tira a permissão de instalar apps (o primeiro "Atualizar" depois disso leva de novo ao ajuste do Android).
 
 | # | Passo | Resultado esperado | A1 | A2 |
 |---|-------|--------------------|----|----|
 | 7.1 | Publique a rc seguinte (tag `android-v…-rc.N+1`, ou Actions → android-release → Run workflow) e espere o workflow terminar. | O release da rc nova e o `canal-teste-android` têm o APK e o `versao-android.json` dela. | ☐ | ☐ |
 | 7.2 | Desinstale o app (se estiver instalado) e instale a rc anterior pelo link da página dela (`…/releases/tag/android-v…-rc.N`). Abra, entre com o ramal e siga a tela Permissões. | Na tela principal, o aviso "Nova versão do Starsonic Phone disponível (<rc nova>). Atualizar agora?", com as notas, "Atualizar" e "Agora não". | ☐ | ☐ |
-| 7.3 | Toque em "Agora não". Tire o app da lista de apps recentes e abra de novo. | O aviso sai e não volta (só 24 h depois). Menu → Sobre mostra a rc anterior. | ☐ | ☐ |
+| 7.3 | Toque em "Agora não". Tire o app da lista de apps recentes e abra de novo, antes e depois de 15 minutos. | O aviso sai e não volta, nem depois dos 15 minutos (a mesma versão só volta 24 h depois). Menu → Sobre mostra a rc anterior. | ☐ | ☐ |
 | 7.4 | Desinstale o app, instale a rc anterior de novo, abra, entre e siga a tela Permissões. Com o aviso na tela, receba uma ligação no ramal e atenda; com ela em andamento, volte ao app pelo ícone e toque em "Atualizar". Depois, desligue. | O aviso aparece de novo depois da reinstalação. Com a ligação: "Termine a chamada para atualizar." e nada mais acontece; depois da ligação, o aviso não volta. | ☐ | ☐ |
 | 7.5 | Desinstale o app, instale a rc anterior de novo, abra, entre e siga a tela Permissões. Toque em "Atualizar". | O Android abre "Instalar apps desconhecidos" do Starsonic Phone (a reinstalação tirou a permissão). | ☐ | ☐ |
 | 7.6 | Permita. No Android 11 ou mais novo, o app fecha: abra-o de novo. No Android 9 ou 10, volte ao app. | O aviso continua (no Android 11 ou mais novo, ele volta quando o app abre). | ☐ | ☐ |

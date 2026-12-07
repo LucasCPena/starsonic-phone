@@ -54,7 +54,8 @@ import org.junit.runners.MethodSorters
  * deixa o HTTP sem TLS só para 10.0.2.2 (o network security config de src/debug).
  *
  * Cada teste começa com a conta gravada por TCP (o CI confere que o último REGISTER aceito veio por TCP), o canal de
- * teste nunca conferido e o app aberto e conectado: a abertura confere o canal (a última verificação tem mais de 24 h)
+ * teste nunca conferido e o app aberto e conectado: a abertura confere o canal (a última verificação tem
+ * 15 minutos ou mais)
  * e mostra o aviso. A permissão de instalar apps vem de fora, antes dos testes (o run-update-test.sh roda a classe com
  * ela e, depois, só o teste sem ela): o Android 11+ fecha o app, e os testes com ele, quando ela muda.
  */
@@ -191,7 +192,7 @@ class UpdatePromptTest {
         compose.onNodeWithTag("atualizacao-ok").performClick()
         assertEquals("OK", emulator.control("HANGUP 2001"))
         emulator.waitUntil("a ligação acabar") { app.calls.state.value == null }
-        // Nada mais acontece: o aviso não volta depois da ligação (a próxima verificação é em 24 h).
+        // Nada mais acontece: o aviso não volta depois da ligação (a próxima abertura que confere é em 15 min).
         Thread.sleep(2_000)
         assertFalse("o aviso de novo", emulator.showsTag("atualizar"))
         assertNull(app.updater.ui.value)

@@ -90,26 +90,35 @@ fun apkProblem(archive: ApkInfo?, installed: ApkInfo): String? = when {
 fun <T> heldDuringCalls(pending: Flow<T?>, inCall: Flow<Boolean>): Flow<T?> =
     combine(pending, inCall) { item, call -> if (call) null else item }
 
-/** Onde fica a hora da última verificação: no app, o [PreferencesUpdateStore]. */
+/** Onde ficam a hora da última verificação e o "Agora não": no app, o [PreferencesUpdateStore]. */
 interface UpdateStore {
     /** A hora da última verificação (System.currentTimeMillis); 0 = nunca. */
     var lastCheckMillis: Long
+
+    /** A versão do último "Agora não" (o aviso fechado também conta); "": nenhuma. */
+    var postponedVersion: String
+
+    /** A hora do último "Agora não" (System.currentTimeMillis). */
+    var postponedAtMillis: Long
 }
 
 /**
- * O atualizador (spec 7.6): confere o canal ao abrir o app ([checkSoon]: se a última verificação tem mais de 24 h) e a
- * cada 24 h ([checkNow], pelo UpdateWorker, sem a regra das 24 h), mostra o aviso ([ui]) e, com o Atualizar
+ * O atualizador (spec 7.6): confere o canal ao abrir o app ([checkSoon]: se a última verificação tem 15 minutos ou
+ * mais) e a cada 24 h ([checkNow], pelo UpdateWorker, sem a regra dos 15 minutos), mostra o aviso ([ui]) e, com o Atualizar
  * ([accept]), baixa o APK para cacheDir/update.apk, confere o SHA-256 e o entrega ao instalador do Android.
  *
  * - A hora da verificação ([UpdateStore]) conta quando o canal respondeu sem versão nova, ou quando a pessoa responde
- *   ao aviso (Agora não, Atualizar, ou o aviso da ligação). Um aviso que ninguém respondeu (o processo morreu, o app
+ *   ao aviso (Agora não, Atualizar, ou o aviso da ligação). O Agora não (ou o aviso fechado) deixa só aquela versão de
+ *   lado por 24 h, na abertura e na verificação de 24 h; uma versão mais nova aparece na abertura seguinte. Um aviso
+ *   que ninguém respondeu (o processo morreu, o app
  *   estava em segundo plano, a pessoa foi ao ajuste de instalar apps) volta na próxima abertura.
  * - Só o download e um aviso na tela ([visible]) seguram a verificação. Fora da tela, uma versão nova sem resposta (a
  *   notificação arrastada, ou bloqueada) não segura: a verificação de 24 h pede o canal de novo e troca o aviso. Um
  *   aviso com OK (a ligação, a falha) sai com a última tela.
  * - Versão nova com uma ligação em andamento: "Termine a chamada para atualizar.", só com o app na tela; em segundo
  *   plano, nada, e a próxima abertura confere de novo. Atualizar durante uma ligação: o mesmo aviso, e nada mais
- *   acontece até a próxima verificação (24 h). Uma ligação que começa durante o download também para a instalação.
+ *   acontece até a próxima verificação (15 min na abertura). Uma ligação que começa durante o download também para
+ *   a instalação.
  * - Sem a permissão de instalar apps, o Atualizar abre o ajuste do Android e o aviso continua (de volta, Atualizar de
  *   novo). Download que falha, cortado ou com o SHA-256 diferente: o arquivo sai e aparece [DOWNLOAD_FAILED]. Uma falha
  *   do instalador (um APK de outro app ou que não é mais novo, [apkProblem]; a sessão que não abre) não mostra nada,
@@ -168,11 +177,12 @@ class Updater(
         if (waiting is UpdateUi.Notice) mutableUi.compareAndSet(waiting, null)
     }
 
-    /** A verificação de ao abrir (o onStart da tela): o canal, se a última verificação tem mais de 24 h. */
+    /** A verificação de ao abrir (o onStart da tela): o canal, se a última verificação tem 15 minutos ou mais. */
     fun checkSoon() = later { checkChannel(opening = true) }
 
     /**
-     * A verificação de 24 h (o UpdateWorker), sem a regra das 24 h (ela já roda a cada 24 h, como o timer do Windows):
+     * A verificação de 24 h (o UpdateWorker), sem a regra dos 15 minutos (ela já roda a cada 24 h, como o timer do
+     * Windows):
      * espera e devolve a decisão. Nunca na thread principal.
      */
     fun checkNow(): Decision = FutureTask { checkChannel(opening = false) }.also(background::execute).get()
@@ -189,7 +199,10 @@ class Updater(
         if (!mutableUi.compareAndSet(shown, null)) return
         if (shown is UpdateUi.Offer) {
             later {
-                store.lastCheckMillis = nowMillis()
+                val now = nowMillis()
+                store.lastCheckMillis = now
+                store.postponedVersion = shown.manifest.versionText
+                store.postponedAtMillis = now
                 log("a versão ${shown.manifest.versionText} ficou para depois")
             }
         }
@@ -209,7 +222,8 @@ class Updater(
         }.also(background::execute).get()
     }
 
-    // Na thread do atualizador: confere o canal e põe o aviso em [ui]. A abertura ([opening]) segue a regra das 24 h
+    // Na thread do atualizador: confere o canal e põe o aviso em [ui]. A abertura ([opening]) segue a regra dos 15
+    // minutos
     // (UpdateDecider.decide); a verificação de 24 h, não (evaluate).
     private fun checkChannel(opening: Boolean): Decision {
         val channel = channel ?: return Decision.NONE
@@ -222,10 +236,12 @@ class Updater(
         var answered = false
         val fetchChannel = { fetch(channel.url)?.also { answered = true } }
         val decider = UpdateDecider(core, channel.installerPrefix, log)
+        val postponed = store.postponedVersion.takeIf { it.isNotEmpty() }
+            ?.let { Postponed(it, store.postponedAtMillis) }
         val decision = if (opening) {
-            decider.decide(installedVersion, fetchChannel, store.lastCheckMillis, now, inCall())
+            decider.decide(installedVersion, fetchChannel, store.lastCheckMillis, now, inCall(), postponed)
         } else {
-            decider.evaluate(installedVersion, fetchChannel(), inCall())
+            decider.evaluate(installedVersion, fetchChannel(), inCall(), postponed, now)
         }
         when (decision) {
             Decision.NONE -> if (answered) store.lastCheckMillis = now

@@ -6,7 +6,8 @@ import br.com.starsonic.phone.core.Manifest
 /** O que fazer depois de conferir o canal de atualização (spec 7.6). */
 sealed interface Decision {
     /**
-     * Nada a oferecer: conferido há menos de 24 h (na abertura do app, sem pedir o canal), canal sem resposta,
+     * Nada a oferecer: conferido há menos de 15 minutos (na abertura do app, sem pedir o canal), a mesma versão que a
+     * pessoa deixou para depois há menos de 24 h, canal sem resposta,
      * versao-android.json que não vale (JSON, versão, APK fora do endereço permitido, SHA-256), ou versão igual ou menor
      * que a instalada.
      */
@@ -28,6 +29,9 @@ sealed interface Decision {
     }
 }
 
+/** O "Agora não" de uma versão nova: a [version] que a pessoa deixou para depois e a hora ([atMillis]). */
+data class Postponed(val version: String, val atMillis: Long)
+
 /**
  * O decisor da atualização (spec 7.6), sem rede e sem Android: o canal pela versão instalada ([channelUrl]) e, a cada
  * verificação, o que fazer com o versao-android.json, lido pelo núcleo (ParseManifest com [allowedPrefix], o começo
@@ -39,26 +43,49 @@ class UpdateDecider(
     private val log: (String) -> Unit = {},
 ) {
     /**
-     * A verificação de ao abrir o app: o canal para a versão [installed]. Menos de 24 h depois da última verificação
-     * ([lastCheckMillis]; 0 = nunca), [NONE][Decision.NONE] sem buscar: [manifest] (o texto do versao-android.json, ou
+     * A verificação de ao abrir o app: o canal para a versão [installed]. Menos de 15 minutos depois da última
+     * verificação ([lastCheckMillis]; 0 = nunca), [NONE][Decision.NONE] sem buscar: [manifest] (o texto do
+     * versao-android.json, ou
      * null se o canal não respondeu) só é chamado quando passou o prazo. Uma verificação "no futuro" (o relógio do
-     * celular voltou) não segura as próximas.
+     * celular voltou) não segura as próximas. O [postponed] (o "Agora não") segura só aquela versão, por 24 h.
      */
-    fun decide(installed: String, manifest: () -> String?, lastCheckMillis: Long, nowMillis: Long, inCall: Boolean): Decision {
+    fun decide(
+        installed: String,
+        manifest: () -> String?,
+        lastCheckMillis: Long,
+        nowMillis: Long,
+        inCall: Boolean,
+        postponed: Postponed? = null,
+    ): Decision {
         if (checkedRecently(lastCheckMillis, nowMillis)) return Decision.NONE
-        return evaluate(installed, manifest(), inCall)
+        return evaluate(installed, manifest(), inCall, postponed, nowMillis)
     }
 
     /**
      * O que fazer com o versao-android.json [json] (null: o canal não respondeu) para a versão [installed], sem a regra
-     * das 24 h: a verificação de 24 h, que já roda a cada 24 h (como o timer do Windows), decide só com o canal.
+     * dos 15 minutos: a verificação de 24 h, que já roda a cada 24 h (como o timer do Windows), decide só com o
+     * canal.
+     * A versão publicada igual à de [postponed], há menos de 24 h até [nowMillis], não é oferecida (nem avisa da
+     * ligação). Uma marca "no futuro" (o relógio voltou) não segura.
      */
-    fun evaluate(installed: String, json: String?, inCall: Boolean): Decision {
+    fun evaluate(
+        installed: String,
+        json: String?,
+        inCall: Boolean,
+        postponed: Postponed? = null,
+        nowMillis: Long = 0L,
+    ): Decision {
         if (json == null) return Decision.NONE
         val published = core.parseManifest(json, allowedPrefix) { reason -> log("o canal não vale: $reason") }
             ?: return Decision.NONE
         if (core.compareVersions(published.versionText, installed) <= 0) {
             log("nada novo (publicada ${published.versionText}, instalada $installed)")
+            return Decision.NONE
+        }
+        if (postponed != null && postponed.version == published.versionText &&
+            nowMillis - postponed.atMillis in 0 until POSTPONE_MILLIS
+        ) {
+            log("a versão ${published.versionText} ficou para depois")
             return Decision.NONE
         }
         if (inCall) {
@@ -70,8 +97,14 @@ class UpdateDecider(
     }
 
     companion object {
-        /** O prazo entre duas verificações (spec 7.6.1). */
+        /** O prazo entre duas verificações de fundo (spec 7.6.1). */
         const val CHECK_INTERVAL_MILLIS = 24L * 60 * 60 * 1000
+
+        /** O prazo entre duas verificações de ao abrir o app. */
+        const val OPENING_INTERVAL_MILLIS = 15L * 60 * 1000
+
+        /** Quanto tempo o "Agora não" deixa de lado aquela versão. */
+        const val POSTPONE_MILLIS = 24L * 60 * 60 * 1000
 
         private const val RELEASES = "https://github.com/LucasCPena/starsonic-phone/releases/download/"
 
@@ -94,6 +127,6 @@ class UpdateDecider(
         fun question(version: String): String = "Nova versão do Starsonic Phone disponível ($version). Atualizar agora?"
 
         private fun checkedRecently(lastCheckMillis: Long, nowMillis: Long): Boolean =
-            nowMillis - lastCheckMillis in 0 until CHECK_INTERVAL_MILLIS
+            nowMillis - lastCheckMillis in 0 until OPENING_INTERVAL_MILLIS
     }
 }
