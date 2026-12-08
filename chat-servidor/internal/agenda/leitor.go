@@ -74,6 +74,22 @@ type Config struct {
 	Relogio tempo.Relogio // nil vale o do sistema
 	Versao  string        // a do servidor, para o User-Agent
 	Teste   bool          // o modo de teste: também o http://127.0.0.1
+	Avisos  Avisos        // quem leva o aviso da lista aos celulares; nil: sem avisos
+}
+
+// Avisos leva um evento aos computadores (PCs e celulares) com os ids dados. O *eventos.Hub cumpre.
+type Avisos interface {
+	ParaComputadores(ids []int64, ev any)
+}
+
+// TipoDaLista é o tipo do evento que avisa os celulares de que a lista da empresa mudou.
+const TipoDaLista = "listaDeContatos"
+
+// EventoDaLista é o aviso aos celulares da empresa: a versão da lista guardada agora, ou "" quando a empresa ficou
+// sem lista. O celular confere a lista com o pedido de sempre.
+type EventoDaLista struct {
+	Tipo   string `json:"tipo"`
+	Versao string `json:"versao"`
 }
 
 // Leitor lê as planilhas das empresas: uma leitura por vez em cada empresa e no máximo maxLeiturasJuntas de uma vez,
@@ -83,6 +99,7 @@ type Leitor struct {
 	rel     tempo.Relogio
 	versao  string
 	teste   bool
+	avisos  Avisos
 	cliente *http.Client
 	vagas   chan struct{} // as vagas das leituras (maxLeiturasJuntas)
 	// ctx é o das leituras; o Parar o cancela.
@@ -106,9 +123,10 @@ func NovoLeitor(c Config) *Leitor {
 		c.Relogio = tempo.Real()
 	}
 	ctx, cancelar := context.WithCancel(context.Background())
-	l := &Leitor{banco: c.Banco, rel: c.Relogio, versao: c.Versao, teste: c.Teste, cliente: novoCliente(c.Teste),
-		vagas: make(chan struct{}, maxLeiturasJuntas), ctx: ctx, cancelar: cancelar, leituras: map[int64]bool{},
-		ultima: map[int64]time.Time{}}
+	l := &Leitor{banco: c.Banco, rel: c.Relogio, versao: c.Versao, teste: c.Teste, avisos: c.Avisos,
+		cliente: novoCliente(c.Teste), vagas: make(chan struct{}, maxLeiturasJuntas), ctx: ctx, cancelar: cancelar,
+		leituras: map[int64]bool{},
+		ultima:   map[int64]time.Time{}}
 	l.acabou = sync.NewCond(&l.mu)
 	return l
 }
@@ -267,14 +285,42 @@ func (l *Leitor) lerUmaVez(empresaID int64) {
 		return
 	}
 	soma := sha256.Sum256(contatos)
-	gravou, err := l.banco.GuardarLeituraDaLista(ctx, empresaID, link, string(contatos),
-		hex.EncodeToString(soma[:16]), quantos, l.rel.Agora().UnixMilli())
+	versao := hex.EncodeToString(soma[:16])
+	gravou, mudou, err := l.banco.GuardarLeituraDaLista(ctx, empresaID, link, string(contatos), versao, quantos,
+		l.rel.Agora().UnixMilli())
 	switch {
 	case err != nil:
 		l.avisarErroDoBanco(ctx, empresaID)
 	case gravou:
 		slog.Info("lista da empresa: lida", "empresa", empresaID, "tipo", tipo, "contatos", quantos)
+		if mudou {
+			l.avisarOsCelulares(ctx, empresaID, versao)
+		}
 	}
+}
+
+// ListaTirada avisa os celulares da empresa de que ela ficou sem lista (o aviso com a versão ""). Quem tira a lista
+// chama depois de tirar.
+func (l *Leitor) ListaTirada(ctx context.Context, empresaID int64) {
+	l.avisarOsCelulares(ctx, empresaID, "")
+}
+
+// avisarOsCelulares leva o aviso da lista aos celulares ativos da empresa; sem Avisos ou sem celular, nada. O ctx
+// cancelado não corta o aviso (ele vem depois do que já foi gravado). O log leva só a empresa e quantos celulares.
+func (l *Leitor) avisarOsCelulares(ctx context.Context, empresaID int64, versao string) {
+	if l.avisos == nil {
+		return
+	}
+	ids, err := l.banco.CelularesDaEmpresa(context.WithoutCancel(ctx), empresaID)
+	if err != nil {
+		slog.Warn("lista da empresa: aviso aos celulares", "empresa", empresaID, "erro", "banco")
+		return
+	}
+	if len(ids) == 0 {
+		return
+	}
+	l.avisos.ParaComputadores(ids, EventoDaLista{Tipo: TipoDaLista, Versao: versao})
+	slog.Info("lista da empresa: aviso aos celulares", "empresa", empresaID, "celulares", len(ids))
 }
 
 // guardarErro grava o tipo do erro da leitura, com a última lista como estava, se o link guardado ainda é o lido, e o

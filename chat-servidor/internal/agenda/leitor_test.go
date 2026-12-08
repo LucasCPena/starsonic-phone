@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -63,6 +64,31 @@ type ambiente struct {
 	banco   *banco.Banco
 	relogio *tempo.Teste
 	leitor  *Leitor
+	avisos  *avisosFalsos
+}
+
+// avisosFalsos guarda cada chamada do ParaComputadores, para o teste conferir.
+type avisosFalsos struct {
+	mu       sync.Mutex
+	chamadas []chamadaDeAviso
+}
+
+type chamadaDeAviso struct {
+	ids []int64
+	ev  any
+}
+
+func (f *avisosFalsos) ParaComputadores(ids []int64, ev any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.chamadas = append(f.chamadas, chamadaDeAviso{ids: append([]int64(nil), ids...), ev: ev})
+}
+
+// feitas são as chamadas até agora, em ordem.
+func (f *avisosFalsos) feitas() []chamadaDeAviso {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]chamadaDeAviso(nil), f.chamadas...)
 }
 
 func novoAmbiente(t *testing.T) *ambiente {
@@ -73,9 +99,10 @@ func novoAmbiente(t *testing.T) *ambiente {
 		t.Fatalf("abrir o banco: %v", err)
 	}
 	t.Cleanup(func() { b.Fechar() })
-	leitor := NovoLeitor(Config{Banco: b, Relogio: relogio, Versao: "0.5.0-teste", Teste: true})
+	avisos := &avisosFalsos{}
+	leitor := NovoLeitor(Config{Banco: b, Relogio: relogio, Versao: "0.5.0-teste", Teste: true, Avisos: avisos})
 	t.Cleanup(leitor.Parar)
-	return &ambiente{t: t, banco: b, relogio: relogio, leitor: leitor}
+	return &ambiente{t: t, banco: b, relogio: relogio, leitor: leitor, avisos: avisos}
 }
 
 // empresa cria uma empresa com o link da planilha e devolve o id dela.
@@ -567,7 +594,7 @@ func TestLeitor_TirarNoMeio(t *testing.T) {
 
 	a.leitor.Pedir(id)
 	s.esperarChegada(t)
-	if err := a.banco.TirarListaDaEmpresa(context.Background(), id); err != nil {
+	if _, err := a.banco.TirarListaDaEmpresa(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	s.soltar()
@@ -891,4 +918,161 @@ func TestTextoDoErro(t *testing.T) {
 			t.Errorf("TextoDoErro(%q) = %q; queria %q", c.erro, got, c.texto)
 		}
 	}
+}
+
+// aparelhos liga à empresa um aparelho de cada nome e tipo, e devolve os ids deles, na ordem.
+func (a *ambiente) aparelhos(empresaID int64, tipos ...string) []int64 {
+	a.t.Helper()
+	var ids []int64
+	for i, tipo := range tipos {
+		c, err := a.banco.LigarComputador(context.Background(), empresaID, fmt.Sprintf("APARELHO-%d-%d", empresaID, i),
+			[]byte(fmt.Sprintf("chave-%d-%d", empresaID, i)), tipo)
+		if err != nil {
+			a.t.Fatalf("ligar o aparelho: %v", err)
+		}
+		ids = append(ids, c.ID)
+	}
+	return ids
+}
+
+// avisosFeitos confere que houve exatamente n chamadas ao Avisos e devolve a última.
+func (a *ambiente) avisosFeitos(n int) []chamadaDeAviso {
+	a.t.Helper()
+	feitas := a.avisos.feitas()
+	if len(feitas) != n {
+		a.t.Fatalf("%d chamadas ao Avisos; queria %d: %+v", len(feitas), n, feitas)
+	}
+	return feitas
+}
+
+func TestLeitor_AvisaOsCelularesQuandoAVersaoMuda(t *testing.T) {
+	a := novoAmbiente(t)
+	p := novaPlanilha(t)
+	id := a.empresa(p.link())
+	celulares := a.aparelhos(id, banco.TipoCelular, banco.TipoComputador, banco.TipoCelular)
+	outra, err := a.banco.CriarEmpresa(context.Background(), "Outra Ltda")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.aparelhos(outra.ID, banco.TipoCelular)
+
+	l := a.ler(id)
+	feitas := a.avisosFeitos(1)
+	if quer := []int64{celulares[0], celulares[2]}; fmt.Sprint(feitas[0].ids) != fmt.Sprint(quer) {
+		t.Fatalf("ids avisados = %v; queria só os dois celulares da empresa, %v", feitas[0].ids, quer)
+	}
+	if quer := (EventoDaLista{Tipo: "listaDeContatos", Versao: l.Versao}); feitas[0].ev != any(quer) {
+		t.Fatalf("evento = %+v; queria %+v", feitas[0].ev, quer)
+	}
+	json, err := json.Marshal(feitas[0].ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if quer := `{"tipo":"listaDeContatos","versao":"` + l.Versao + `"}`; string(json) != quer {
+		t.Fatalf("JSON = %s; queria %s", json, quer)
+	}
+}
+
+func TestLeitor_NaoAvisaComAMesmaVersao(t *testing.T) {
+	a := novoAmbiente(t)
+	p := novaPlanilha(t)
+	id := a.empresa(p.link())
+	a.aparelhos(id, banco.TipoCelular)
+	a.ler(id)
+	a.ler(id)
+	a.avisosFeitos(1)
+}
+
+func TestLeitor_AvisaQuandoAPlanilhaMuda(t *testing.T) {
+	a := novoAmbiente(t)
+	p := novaPlanilha(t)
+	id := a.empresa(p.link())
+	a.aparelhos(id, banco.TipoCelular)
+	a.ler(id)
+	p.responder(http.StatusOK, csvPadrao+"Diego Rocha;2008;\n")
+	l := a.ler(id)
+	feitas := a.avisosFeitos(2)
+	primeiro, _ := feitas[0].ev.(EventoDaLista)
+	if ev, _ := feitas[1].ev.(EventoDaLista); ev.Versao != l.Versao || ev.Versao == primeiro.Versao {
+		t.Fatalf("segundo aviso = %+v; queria a versão nova %s", feitas[1].ev, l.Versao)
+	}
+}
+
+func TestLeitor_NaoAvisaNoErro(t *testing.T) {
+	a := novoAmbiente(t)
+	p := novaPlanilha(t)
+	p.responder(http.StatusInternalServerError, "erro")
+	id := a.empresa(p.link())
+	a.aparelhos(id, banco.TipoCelular)
+	a.ler(id)
+	a.avisosFeitos(0)
+}
+
+func TestLeitor_SemCelularesNaoChamaOHub(t *testing.T) {
+	a := novoAmbiente(t)
+	p := novaPlanilha(t)
+	id := a.empresa(p.link())
+	a.aparelhos(id, banco.TipoComputador)
+	a.ler(id)
+	a.avisosFeitos(0)
+}
+
+func TestLeitor_ListaTiradaAvisaComVersaoVazia(t *testing.T) {
+	a := novoAmbiente(t)
+	id := a.empresa("https://exemplo.com.br/a.csv")
+	celulares := a.aparelhos(id, banco.TipoCelular, banco.TipoComputador)
+	a.leitor.ListaTirada(context.Background(), id)
+	feitas := a.avisosFeitos(1)
+	if fmt.Sprint(feitas[0].ids) != fmt.Sprint(celulares[:1]) {
+		t.Fatalf("ids = %v; queria %v", feitas[0].ids, celulares[:1])
+	}
+	if quer := (EventoDaLista{Tipo: "listaDeContatos", Versao: ""}); feitas[0].ev != any(quer) {
+		t.Fatalf("evento = %+v; queria %+v", feitas[0].ev, quer)
+	}
+}
+
+// Com a leitura do link velho em andamento, a lista é tirada; a leitura que chega depois não devolve a lista nem
+// avisa com a versão velha.
+func TestLeitor_TiradaNoMeioDaLeituraNaoAvisaAVersaoVelha(t *testing.T) {
+	a := novoAmbiente(t)
+	s := novoSegurador(t)
+	srv := servir(t, func(w http.ResponseWriter, r *http.Request) {
+		if s.segurar(r) {
+			io.WriteString(w, csvPadrao)
+		}
+	})
+	id := a.empresa(srv.URL + "/contatos.csv")
+	a.aparelhos(id, banco.TipoCelular)
+
+	a.leitor.Pedir(id)
+	s.esperarChegada(t)
+	if _, err := a.banco.TirarListaDaEmpresa(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	a.leitor.ListaTirada(context.Background(), id)
+	s.soltar()
+	a.leitor.Esperar()
+
+	feitas := a.avisosFeitos(1)
+	if ev, _ := feitas[0].ev.(EventoDaLista); ev.Versao != "" {
+		t.Fatalf("aviso = %+v; queria só o da lista tirada (versão vazia)", feitas[0].ev)
+	}
+	if l, ok, err := a.banco.ListaDaEmpresa(context.Background(), id); ok || err != nil {
+		t.Fatalf("depois da leitura atrasada, ListaDaEmpresa = %+v, %v, %v; queria a lista tirada", l, ok, err)
+	}
+}
+
+func TestLeitor_SemAvisosNaoQuebra(t *testing.T) {
+	a := novoAmbiente(t)
+	leitor := NovoLeitor(Config{Banco: a.banco, Relogio: a.relogio, Versao: "0.5.0-teste", Teste: true})
+	t.Cleanup(leitor.Parar)
+	p := novaPlanilha(t)
+	id := a.empresa(p.link())
+	a.aparelhos(id, banco.TipoCelular)
+	leitor.Pedir(id)
+	leitor.Esperar()
+	if l := a.lista(id); l.Quantos != 3 {
+		t.Fatalf("lista = %+v; queria os 3 contatos", l)
+	}
+	leitor.ListaTirada(context.Background(), id) // também sem Avisos
 }

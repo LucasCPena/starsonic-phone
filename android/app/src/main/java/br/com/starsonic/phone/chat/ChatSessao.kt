@@ -36,6 +36,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
  * - **A pessoa** é o ramal da conta gravada (o servidor guarda a pessoa pelo ramal). Outro ramal, no [agora] ou numa
  *   conexão, fecha o canal e limpa na hora a memória, os avisos e os arquivos ([limparArquivos]), antes de entrar como
  *   a pessoa nova. Só o nome mudou: nada limpa, e a entrada leva o nome novo ao servidor.
+ * - **A lista da empresa** ([listaDaEmpresa]): o aviso `listaDeContatos` entrega a versão dele, e cada abertura do
+ *   canal (a primeira e cada volta) entrega null, para quem a recebe conferir a lista. Ela roda na thread do chat.
  * - **O diagnóstico** ([note]) recebe só os estados: "chat: conectado", "chat: caiu (código N)", "chat: nova tentativa
  *   em N s", "chat: fora do chat" e "chat: outra pessoa".
  * - **A conversa aberta** ([abrir], a [Abertura] do ConversaAberta.kt) é a da tela: as páginas dela, a volta do canal e
@@ -87,6 +89,7 @@ class ChatSessao(
     private val redeDosDownloads: Executor,
     private val limparArquivos: () -> Unit,
     private val note: (String) -> Unit,
+    private val listaDaEmpresa: (versao: String?) -> Unit = {},
 ) {
     private val mutableUi = MutableStateFlow(ChatUi())
 
@@ -518,6 +521,8 @@ class ChatSessao(
         mostrar()
         reler()
         abertura?.conectou()
+        // A lista da empresa pode ter mudado com o canal fechado: confere (o aviso dessa mudança se perdeu).
+        listaDaEmpresa(null)
     }
 
     // O canal fechou sozinho. O 4001 é o celular fora do chat; o resto (outra conexão deste aparelho, o servidor que
@@ -553,6 +558,7 @@ class ChatSessao(
                 aplicarNaLista(DaLista.DoEvento(e))
             }
             is Evento.ConversaMudou, is Evento.ConversaSaiu -> aplicarNaLista(DaLista.DoEvento(e))
+            is Evento.ListaDeContatos -> listaDaEmpresa(e.versao)
         }
     }
 

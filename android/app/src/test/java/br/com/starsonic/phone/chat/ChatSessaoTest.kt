@@ -233,6 +233,7 @@ class ChatSessaoTest {
     private var emLigacao = false
     private var naoPerturbe = false
     private var arquivosLimpos = 0
+    private val listaDaEmpresa = mutableListOf<String?>()
     private val sessao = ChatSessao(
         api, canal, linker, store, contas, avisos, clock, rede, { 0.5 },
         emLigacao = { emLigacao },
@@ -247,6 +248,7 @@ class ChatSessaoTest {
         redeDosDownloads = { error("não usado") },
         limparArquivos = { arquivosLimpos++ },
         note = { notas += it },
+        listaDaEmpresa = { listaDaEmpresa += it },
     )
 
     private val ui: ChatUi
@@ -539,6 +541,36 @@ class ChatSessaoTest {
         clock.advance(HORA)
         assertEquals(aberturas, canal.aberturas.size)
         assertEquals(pedidos, bilhetes())
+    }
+
+    @Test
+    fun avisoDaListaChegaAoParametro() {
+        pronto(dupla(7, ANA, msg(100, 7, ANA)))
+        listaDaEmpresa.clear()   // a conferência da abertura do canal não é a do aviso
+        val antiga = canal.ultima
+        chegou("""{"tipo":"listaDeContatos","versao":"ab12"}""")
+        assertEquals(listOf<String?>("ab12"), listaDaEmpresa)
+        // Um evento de uma conexão antiga (o canal caiu e voltou) não entrega.
+        fechou(null)
+        abriu()
+        listaDaEmpresa.clear()
+        antiga.ouvinte.chegou("""{"tipo":"listaDeContatos","versao":"cd34"}""")
+        clock.advance()
+        assertTrue(listaDaEmpresa.isEmpty())
+    }
+
+    @Test
+    fun canalAbriu_confereALista() {
+        ligar()
+        api.conversas = Ok(emptyList())
+        comecar()
+        assertTrue(listaDaEmpresa.isEmpty())
+        abriu()
+        assertEquals(listOf<String?>(null), listaDaEmpresa)
+        // A volta depois de uma queda confere de novo, uma vez.
+        fechou(null)
+        abriu()
+        assertEquals(listOf<String?>(null, null), listaDaEmpresa)
     }
 
     @Test

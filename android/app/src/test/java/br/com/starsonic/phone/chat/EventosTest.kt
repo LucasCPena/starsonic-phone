@@ -33,6 +33,17 @@ class EventosTest {
     }
 
     @Test
+    fun `the contact list notice carries the version and nothing else`() {
+        assertEquals(
+            Evento.ListaDeContatos("ab12"),
+            eventoDe("""{"tipo":"listaDeContatos","versao":"ab12"}"""),
+        )
+        assertEquals(Evento.ListaDeContatos(""), eventoDe("""{"tipo":"listaDeContatos","versao":""}"""))
+        assertNull(eventoDe("""{"tipo":"listaDeContatos"}"""))
+        assertNull(eventoDe("""{"tipo":"listaDeContatos","versao":7}"""))
+    }
+
+    @Test
     fun `other types, broken JSON and a missing type are not events`() {
         assertNull(eventoDe("""{"tipo":"reuniaoAgora","reuniao":"abc"}"""))
         assertNull(eventoDe("""{"tipo":"posicao"}"""))

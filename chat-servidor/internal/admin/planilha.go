@@ -140,9 +140,13 @@ func (p *painel) tirarPlanilha(w http.ResponseWriter, r *http.Request, s sessao)
 }
 
 func (p *painel) tirarListaDe(w http.ResponseWriter, r *http.Request, s sessao, empresaID int64) {
-	if err := p.banco.TirarListaDaEmpresa(r.Context(), empresaID); err != nil {
+	tinha, err := p.banco.TirarListaDaEmpresa(r.Context(), empresaID)
+	if err != nil {
 		p.erroDoBanco(w, r, s, err)
 		return
+	}
+	if tinha && p.agenda != nil {
+		p.agenda.ListaTirada(r.Context(), empresaID)
 	}
 	slog.Info("admin: lista da empresa tirada", "usuario", s.Usuario, "empresa", empresaID)
 	http.Redirect(w, r, enderecoEmpresa(empresaID), http.StatusSeeOther)

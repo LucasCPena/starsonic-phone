@@ -2,6 +2,7 @@ package admin_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +13,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/agenda"
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/apitest"
@@ -65,7 +69,8 @@ func painelDaLista(t *testing.T) (*painel, *planilhaDeTeste, *agenda.Leitor) {
 	t.Helper()
 	var leitor *agenda.Leitor
 	p := novoPainelComAgenda(t, func(a *apitest.Ambiente) *agenda.Leitor {
-		leitor = agenda.NovoLeitor(agenda.Config{Banco: a.Banco, Relogio: a.Relogio, Versao: "teste", Teste: true})
+		leitor = agenda.NovoLeitor(agenda.Config{Banco: a.Banco, Relogio: a.Relogio, Versao: "teste", Teste: true,
+			Avisos: a.Hub})
 		return leitor
 	})
 	pl := &planilhaDeTeste{status: http.StatusOK, corpo: csvDeTres, chegadas: make(chan struct{}, 100)}
@@ -413,4 +418,107 @@ func TestPlanilha_CampoDoLinkAceitaOQueFoiColado(t *testing.T) {
 		t.Fatalf("o campo do link é type=\"url\": %s", campo)
 	}
 	esperarTextos(t, campo, `type="text"`, `inputmode="url"`, `autocomplete="off"`, `spellcheck="false"`)
+}
+
+// eventoDaLista é o aviso da lista aos celulares; Versao nil quando o evento não tem o campo.
+type eventoDaLista struct {
+	Tipo   string  `json:"tipo"`
+	Versao *string `json:"versao"`
+}
+
+// avisosDaLista lê os eventos da conexão até o prazo e devolve os que são da lista de contatos (outros tipos podem
+// chegar por motivos legítimos). Depois disso a conexão fica fechada (o prazo de uma leitura fecha o coder/websocket).
+func avisosDaLista(t *testing.T, c *websocket.Conn, prazo time.Duration) []eventoDaLista {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), prazo)
+	defer cancel()
+	var avisos []eventoDaLista
+	for {
+		_, dados, err := c.Read(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				t.Fatalf("a conexão fechou antes do prazo, em vez de ficar quieta: %v", err)
+			}
+			return avisos
+		}
+		var ev eventoDaLista
+		if json.Unmarshal(dados, &ev) == nil && ev.Tipo == "listaDeContatos" {
+			avisos = append(avisos, ev)
+		}
+	}
+}
+
+// celularDaEmpresa liga um celular da empresa, entra como uma pessoa e conecta o canal de eventos.
+func celularDaEmpresa(t *testing.T, p *painel, e banco.Empresa, aparelho, ramal, nome string) *websocket.Conn {
+	t.Helper()
+	resp := p.a.Pedir("", "POST", "/api/v1/computadores",
+		map[string]string{"codigo": e.Codigo, "computador": aparelho, "tipo": "celular"})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("ligar o celular: %d", resp.StatusCode)
+	}
+	chave := apitest.LerJSON[struct {
+		Chave string `json:"chave"`
+	}](t, resp).Chave
+	p.a.Entrar(chave, ramal, nome)
+	return p.a.Conectar(chave)
+}
+
+func TestPlanilha_SalvarAvisaOCelularConectado(t *testing.T) {
+	p, pl, leitor := painelDaLista(t)
+	n := p.logado(t)
+	e := p.a.Empresa("ACME Comércio Ltda")
+	pagina := fmt.Sprintf("/admin/empresas/%d", e.ID)
+	celular := celularDaEmpresa(t, p, e, "CELULAR-ANA", "2001", "Ana Souza")
+	pc := p.a.Conectar(p.a.Ligar(e.Codigo, "PC-ANA"))
+
+	salvarLink(t, n, leitor, pagina, pl.link())
+
+	l, tem := listaDoBanco(t, p, e.ID)
+	if !tem || len(l.Versao) != 32 {
+		t.Fatalf("lista = %+v, %v; queria a lista lida", l, tem)
+	}
+	ev := apitest.LerEvento[eventoDaLista](t, celular)
+	if ev.Tipo != "listaDeContatos" || ev.Versao == nil || *ev.Versao != l.Versao {
+		t.Fatalf("evento do celular = %+v; queria listaDeContatos com a versão %s", ev, l.Versao)
+	}
+	if avisos := avisosDaLista(t, pc, 500*time.Millisecond); len(avisos) != 0 {
+		t.Fatalf("o PC recebeu %+v; queria nada da lista", avisos)
+	}
+}
+
+func TestPlanilha_TirarAvisaComVersaoVazia(t *testing.T) {
+	p, pl, leitor := painelDaLista(t)
+	n := p.logado(t)
+	e := p.a.Empresa("ACME Comércio Ltda")
+	pagina := fmt.Sprintf("/admin/empresas/%d", e.ID)
+	salvarLink(t, n, leitor, pagina, pl.link())
+	celular := celularDaEmpresa(t, p, e, "CELULAR-ANA", "2001", "Ana Souza")
+
+	resp, _ := n.acao(pagina+"/planilha/tirar", nil)
+	esperarIr(t, resp, pagina)
+	ev := apitest.LerEvento[eventoDaLista](t, celular)
+	if ev.Tipo != "listaDeContatos" || ev.Versao == nil || *ev.Versao != "" {
+		t.Fatalf("evento do celular = %+v; queria listaDeContatos com a versão vazia", ev)
+	}
+}
+
+func TestPlanilha_TirarSemListaNaoAvisa(t *testing.T) {
+	p, _, _ := painelDaLista(t)
+	n := p.logado(t)
+	e := p.a.Empresa("ACME Comércio Ltda")
+	pagina := fmt.Sprintf("/admin/empresas/%d", e.ID)
+	// Só o link, sem nenhuma leitura boa.
+	if err := p.a.Banco.GuardarLinkDaLista(t.Context(), e.ID, "https://exemplo.com.br/a.csv"); err != nil {
+		t.Fatal(err)
+	}
+	celular := celularDaEmpresa(t, p, e, "CELULAR-ANA", "2001", "Ana Souza")
+
+	resp, _ := n.acao(pagina+"/planilha/tirar", nil)
+	esperarIr(t, resp, pagina)
+	if _, tem := listaDoBanco(t, p, e.ID); tem {
+		t.Fatal("a empresa continua com o link")
+	}
+	if avisos := avisosDaLista(t, celular, 500*time.Millisecond); len(avisos) != 0 {
+		t.Fatalf("o celular recebeu %+v; queria nada", avisos)
+	}
 }

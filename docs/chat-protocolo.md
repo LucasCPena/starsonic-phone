@@ -255,10 +255,12 @@ Os eventos são mensagens de texto com JSON, sempre com o campo `tipo`:
 {"tipo": "conversa", "conversa": <Conversa>}           // conversa nova ou membros mudados, a cada membro (com o naoLidas dele)
 {"tipo": "conversaSaiu", "conversa": 7}                // a quem foi tirado ou saiu do grupo
 {"tipo": "computadorNovo", "computador": "RECEPCAO-02"} // aos outros computadores da mesma pessoa
+{"tipo": "listaDeContatos", "versao": "<versão>"}       // aos celulares da empresa, quando a lista muda
 {"tipo": "fora"}                                        // este computador saiu do chat; depois o servidor fecha com 4001
 ```
 - Os eventos de uma pessoa vão para os computadores que agem como ela na hora.
 - O servidor nunca manda um evento de uma empresa para um computador de outra.
+- O `listaDeContatos` vai só aos celulares ativos da empresa, nunca a um PC. Os apps que não conhecem o tipo o ignoram (seção 14).
 
 ## 8. Os limites, juntos
 | O quê | Quanto |
@@ -811,3 +813,5 @@ A partir do chat `0.5.0`, o servidor lê a planilha de contatos que a empresa ca
 - **O gzip:** quando o `Accept-Encoding` tem o `gzip` com `q` diferente de 0, o corpo vai compactado, com `Content-Encoding: gzip` e `Vary: Accept-Encoding`. Senão, vai sem compactar.
 - **Os erros:** `401 chave` (a chave que falta, ou a de um aparelho que foi tirado) e `429 limite`.
 - **O que não vai aos registros:** nenhum nome, número ou observação da lista.
+
+**O aviso de que a lista mudou.** Quando uma leitura boa guarda uma versão diferente da guardada antes, e quando o `Tirar a lista` da administração tira uma lista que existia, o servidor manda o evento `{"tipo": "listaDeContatos", "versao": "<versão>"}` (seção 7) aos celulares ativos da empresa que estiverem com o WebSocket aberto. A `versao` é a da lista guardada agora, ou `""` quando a empresa ficou sem lista. O aviso não sai quando a leitura dá a mesma versão, quando ela falha, nem ao salvar um link novo antes de uma leitura boa. O celular confere com o `GET /api/v1/empresa/contatos` de sempre (o `If-None-Match` evita baixar a mesma lista). O aviso é só uma pressa: quem perdeu o evento (canal fechado) confere ao abrir o canal e nas conferências de sempre. Os registros do servidor levam só a empresa e quantos celulares ativos ela tem (o aviso só chega aos que estão conectados).

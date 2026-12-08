@@ -162,9 +162,11 @@ internal class FakeInstaller : UpdateInstaller {
     }
 }
 
-/** A hora da última verificação, na memória. */
+/** A hora da última verificação e o "Agora não", na memória. */
 internal class MemoryStore : UpdateStore {
     override var lastCheckMillis = 0L
+    override var postponedVersion = ""
+    override var postponedAtMillis = 0L
 }
 
 /** O SHA-256 em hexadecimal minúsculo. */

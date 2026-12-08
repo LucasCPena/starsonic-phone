@@ -14,9 +14,10 @@ import kotlinx.coroutines.flow.StateFlow
  * chat que a recebeu ([donaDa]), e sai com ela ([apagar]).
  *
  * - **Quando confere,** com a ligação ao chat feita: no [comecar] (o serviço do ramal subiu) e depois de hora em hora,
- *   até o [parar]; no [conferirAgora] (logo depois de ligar ao chat); e no [voltouAoApp], se a última conferência foi
- *   há 15 minutos ou mais (a que falhou também conta). Com o serviço de pé, cada conferência marca a seguinte para dali
- *   a uma hora.
+ *   até o [parar]; no [conferirAgora] (logo depois de ligar ao chat, e a cada abertura do canal do chat, a primeira e
+ *   cada volta); no [avisoDoServidor] (o aviso do chat, se a versão dele não é a da lista de agora); e no
+ *   [voltouAoApp], se a última conferência foi há 15 minutos ou mais (a que falhou também conta). Com o serviço de pé,
+ *   cada conferência marca a seguinte para dali a uma hora.
  * - **Uma conferência:** sem a ligação, a lista sai. Com ela, a lista de agora é a da memória ou a do arquivo, só com a
  *   dona desta ligação: a de outra ligação (gravada por cima desta sem o clear(), como no ChatLinker.ligar) sai da
  *   memória e do disco antes do pedido. A lista de agora vai à [lista] antes do pedido, e o pedido leva a versão dela.
@@ -108,6 +109,20 @@ class AgendaDaEmpresa(
     /** Confere agora, sem esperar os 15 minutos: logo depois de ligar ao chat. */
     fun conferirAgora() {
         naThread { conferir() }
+    }
+
+    /**
+     * O aviso do servidor de que a lista da empresa mudou (o evento do chat), com a [versao] dela ("" sem lista). A
+     * versão que a lista de agora já tem não pede nada; outra confere como o [conferirAgora].
+     */
+    fun avisoDoServidor(versao: String) {
+        naThread {
+            if (versao == (mutableLista.value?.versao ?: "")) {
+                note("lista da empresa: aviso sem mudança")
+            } else {
+                conferir()
+            }
+        }
     }
 
     /** A volta ao app: confere se a última conferência foi há 15 minutos ou mais, ou se ainda não houve uma. */

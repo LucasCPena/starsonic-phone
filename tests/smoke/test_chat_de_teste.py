@@ -95,8 +95,9 @@ class _Administracao:
     vale com o csrf do cookie "entrada" e, com [aceita], qualquer senha (ela fica guardada); as páginas de dentro pedem
     o cookie da sessão, e os POSTs dela, o csrf da sessão. Cada formulário recebido fica em [formularios]."""
 
-    def __init__(self, aceita=True, le_a_planilha=True, recusa_a_planilha=False):
+    def __init__(self, aceita=True, le_a_planilha=True, recusa_a_planilha=False, recusa_a_atualizacao=False):
         self.aceita = aceita
+        self.recusa_a_atualizacao = recusa_a_atualizacao   # o "Atualizar agora" responde 500
         self.le_a_planilha = le_a_planilha   # sem ele, a leitura falha, como a de um link fechado
         self.formularios = []
         self.recusa_a_planilha = recusa_a_planilha   # o Salvar responde 400, como o de um link que não vale
@@ -187,6 +188,13 @@ class _Administracao:
                 return
             self.link = campos["link"]
             self._ler_a_planilha()
+            self._responder(pedido, 303, cabecalhos=[("Location", "/admin/empresas/7")])
+        elif pedido.path == "/admin/empresas/7/planilha/atualizar":
+            if self.recusa_a_atualizacao:
+                self._responder(pedido, 500)
+                return
+            if self.link:   # sem lista, o chat não lê nada
+                self._ler_a_planilha()   # lê a planilha que está no ar agora
             self._responder(pedido, 303, cabecalhos=[("Location", "/admin/empresas/7")])
         else:
             self._responder(pedido, 404)
@@ -284,6 +292,108 @@ class AdministracaoTest(unittest.TestCase):
             chat_de_teste.criar_a_empresa(chat_de_teste.Navegador(administracao.porta), "senha-sorteada-0123456789")
         self.assertEqual(str(falha.exception), "a entrada na administração respondeu 401")
         self.assertEqual([caminho for caminho, _ in administracao.formularios], ["/admin/entrar"])
+
+
+class PlanilhaNoArTest(unittest.TestCase):
+    """O servidor da planilha que continua no ar (GET /contatos.csv e POST /trocar), aqui na mesma thread do teste,
+    contra a administração falsa, com a sessão da administração já no navegador."""
+
+    def setUp(self):
+        self.administracao = _Administracao()
+        self.addCleanup(self.administracao.fechar)
+        self.navegador = chat_de_teste.Navegador(self.administracao.porta)
+        chat_de_teste.criar_a_empresa(self.navegador, "senha-sorteada-0123456789")
+        self.administracao.formularios.clear()
+        self.porta = _porta_livre()
+        self.servidor = chat_de_teste.servir_a_planilha(self.porta, self.navegador)
+        self.administracao.link = "http://127.0.0.1:%d/contatos.csv" % self.porta   # a lista que a empresa já tem
+        self.addCleanup(chat_de_teste.parar_a_planilha, self.servidor)
+
+    def pedir(self, metodo, caminho):
+        conexao = http.client.HTTPConnection("127.0.0.1", self.porta, timeout=10)
+        try:
+            conexao.request(metodo, caminho, body=b"" if metodo == "POST" else None)
+            resposta = conexao.getresponse()
+            return resposta.status, resposta.read().decode("utf-8")
+        finally:
+            conexao.close()
+
+    def test_trocar_serve_a_planilha_nova_e_pede_a_leitura(self):
+        self.assertEqual(self.pedir("GET", "/contatos.csv"), (200, chat_de_teste.CSV_DE_TESTE))
+        self.assertEqual(self.pedir("POST", "/trocar"), (204, ""))
+        self.assertEqual(self.pedir("GET", "/contatos.csv"), (200, chat_de_teste.CSV_TROCADO))
+        self.assertEqual(chat_de_teste.CSV_TROCADO, chat_de_teste.CSV_DE_TESTE + "Diego Rocha;2008;\n")
+        # O "Atualizar agora": o POST da página da empresa, com o csrf da página, e o chat leu a planilha nova.
+        self.assertEqual(self.administracao.formularios,
+                         [("/admin/empresas/7/planilha/atualizar", {"csrf": TOKEN_DA_SESSAO})])
+        self.assertEqual(self.administracao.planilha_lida, chat_de_teste.CSV_TROCADO)
+
+    def test_trocar_com_a_administracao_fora_responde_500(self):
+        self.administracao.recusa_a_atualizacao = True
+        self.assertEqual(self.pedir("POST", "/trocar"), (500, ""))
+        saida, erros = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(saida), contextlib.redirect_stderr(erros):
+            self.pedir("POST", "/trocar")
+        for texto in (saida.getvalue(), erros.getvalue()):
+            self.assertNotIn(SESSAO, texto)
+            self.assertNotIn("contatos.csv", texto)
+
+    def test_trocar_sem_a_sessao_responde_500(self):
+        self.navegador.cookies.clear()
+        self.assertEqual(self.pedir("POST", "/trocar"), (500, ""))
+
+    def test_outro_caminho_404(self):
+        for metodo, caminho in (("GET", "/trocar"), ("POST", "/contatos.csv"), ("GET", "/outro"), ("POST", "/")):
+            with self.subTest(metodo=metodo, caminho=caminho):
+                self.assertEqual(self.pedir(metodo, caminho), (404, ""))
+        self.assertEqual(self.administracao.formularios, [])
+        self.assertEqual(self.pedir("GET", "/contatos.csv"), (200, chat_de_teste.CSV_DE_TESTE))
+
+
+class ProcessoDaPlanilhaTest(unittest.TestCase):
+    """O processo próprio da planilha (subir_a_planilha): a sessão da administração entra pela entrada dele, e ele
+    continua de pé sozinho."""
+
+    def test_o_processo_recebe_a_sessao_pela_entrada_e_atende_o_trocar(self):
+        administracao = _Administracao()
+        self.addCleanup(administracao.fechar)
+        navegador = chat_de_teste.Navegador(administracao.porta)
+        chat_de_teste.criar_a_empresa(navegador, "senha-sorteada-0123456789")
+        administracao.formularios.clear()
+        porta = _porta_livre()
+        administracao.link = "http://127.0.0.1:%d/contatos.csv" % porta   # a lista que a empresa já tem
+        processo = chat_de_teste.subir_a_planilha(porta, navegador)
+        self.addCleanup(lambda: (processo.kill(), processo.wait()))
+        chat_de_teste.esperar_a_planilha(porta, processo)
+        # Os argumentos do processo não levam a sessão (nem a administração, nem o csrf).
+        argumentos = " ".join(psutil_argumentos(processo.pid))
+        self.assertNotIn(SESSAO, argumentos)
+        conexao = http.client.HTTPConnection("127.0.0.1", porta, timeout=10)
+        conexao.request("POST", "/trocar", body=b"")
+        self.assertEqual(conexao.getresponse().status, 204)
+        conexao.close()
+        self.assertEqual(administracao.formularios,
+                         [("/admin/empresas/7/planilha/atualizar", {"csrf": TOKEN_DA_SESSAO})])
+        self.assertEqual(os.getsid(processo.pid), processo.pid, "numa sessão própria")
+
+    def test_a_porta_ocupada_diz_que_nao_abriu(self):
+        with socket.socket() as ocupada:
+            ocupada.bind(("127.0.0.1", 0))
+            ocupada.listen(1)
+            porta = ocupada.getsockname()[1]
+            navegador = chat_de_teste.Navegador(_porta_livre())
+            navegador.empresa = "/admin/empresas/7"
+            processo = chat_de_teste.subir_a_planilha(porta, navegador)
+            self.addCleanup(lambda: (processo.kill(), processo.wait()))
+            with self.assertRaises(chat_de_teste.ErroDoChat) as falha:
+                chat_de_teste.esperar_a_planilha(porta, processo)
+        self.assertEqual(str(falha.exception), "o servidor da planilha saiu ao subir (status 1)")
+
+
+def psutil_argumentos(pid):
+    """Os argumentos do processo [pid] (do /proc, no Linux)."""
+    with open("/proc/%d/cmdline" % pid, "rb") as arquivo:
+        return arquivo.read().decode("utf-8", errors="replace").split("\0")
 
 
 class GravarOCodigoTest(unittest.TestCase):
@@ -402,14 +512,26 @@ class MainTest(unittest.TestCase):
             self.assertNotEqual(sock.connect_ex(("127.0.0.1", porta)), 0, "a porta %d ainda escuta" % porta)
 
     def rodar_com_a_planilha(self, administracao, processo):
-        """O main com o --planilha-porta, contra a administração falsa. Devolve (código, saída, erros, porta do CSV)."""
+        """O main com o --planilha-porta, contra a administração falsa. Devolve (código, saída, erros, porta do CSV).
+        O processo da planilha é de verdade; o teste o mata no fim."""
         porta_do_csv = _porta_livre()
         saida, erros = io.StringIO(), io.StringIO()
         argumentos = ["--bin", self.programa("exit 0", "exit 9"), "--dados", os.path.join(self.pasta, "dados"),
                       "--porta", str(self.porta), "--codigo-em", self.codigo_em, "--registro", self.registro,
                       "--planilha-porta", str(porta_do_csv)]
+        subidos = []
+        original = chat_de_teste.subir_a_planilha
+
+        def subir(*args, **kwargs):
+            filho = original(*args, **kwargs)
+            subidos.append(filho)
+            self.addCleanup(lambda: (filho.kill(), filho.wait()))
+            return filho
+
+        self.planilhas = subidos
         with mock.patch.object(chat_de_teste, "Navegador", lambda porta: NAVEGADOR(administracao.porta)), \
                 mock.patch.object(chat_de_teste, "subir_o_chat", return_value=processo), \
+                mock.patch.object(chat_de_teste, "subir_a_planilha", subir), \
                 contextlib.redirect_stdout(saida), contextlib.redirect_stderr(erros):
             codigo = chat_de_teste.main(argumentos)
         return codigo, saida.getvalue(), erros.getvalue(), porta_do_csv
@@ -427,8 +549,11 @@ class MainTest(unittest.TestCase):
         # O CSV que o chat leu tem as três linhas da Task 4.
         self.assertEqual(administracao.planilha_lida.splitlines()[1:],
                          ["Helena Costa;2005;Financeiro", "Igor Mendes;2006;", "Carla Dias;(11) 3456-7890;"])
-        # O servidor do CSV parou (a porta ficou livre), o chat continua de pé, e o link não foi à saída.
-        self.assertNaoEscuta(porta_do_csv)
+        # O servidor do CSV continua no ar, num processo próprio e vivo, o chat também, e o link não foi à saída.
+        self.assertEqual(len(self.planilhas), 1)
+        self.assertIsNone(self.planilhas[0].poll())
+        with socket.socket() as sock:
+            self.assertEqual(sock.connect_ex(("127.0.0.1", porta_do_csv)), 0)
         self.assertFalse(processo.parado)
         self.assertNotIn(link, saida + erros)
         with open(self.codigo_em, encoding="ascii") as lido:
@@ -453,7 +578,8 @@ class MainTest(unittest.TestCase):
         self.assertEqual(erros, "chat de teste: a planilha não foi lida em 1 s\n")
         self.assertNotIn("contatos.csv", erros)
         self.assertTrue(processo.parado, "o chat que subiu para")
-        self.assertNaoEscuta(porta_do_csv)   # o servidor do CSV parou também
+        self.planilhas[0].wait(timeout=10)   # o processo da planilha parou também
+        self.assertNaoEscuta(porta_do_csv)
         self.assertFalse(os.path.exists(self.codigo_em))
 
     def test_o_salvar_recusado_diz_o_status(self):
@@ -464,6 +590,7 @@ class MainTest(unittest.TestCase):
         self.assertEqual((codigo, saida), (1, ""))
         self.assertEqual(erros, "chat de teste: salvar a planilha respondeu 400\n")
         self.assertTrue(processo.parado)
+        self.planilhas[0].wait(timeout=10)
 
 
 if __name__ == "__main__":

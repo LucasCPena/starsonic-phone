@@ -764,6 +764,8 @@ Sem a saída, a linha de situação diz `Sem conexão com a planilha. Fica a úl
 
 **O que o servidor recusa.** Por segurança, o servidor só abre `https://`, e recusa qualquer endereço interno: o da própria VM, os de redes privadas, os de loopback e os parecidos. A recusa vale também para um endereço para onde o site da planilha mande o servidor. Ele não usa proxy. Um link recusado por isso aparece como o link fechado (`Não consegui abrir o link...`). (No modo de teste, `servir --teste`, o servidor abre também o `http://127.0.0.1`.)
 
+**O aviso aos celulares.** Quando a lista da empresa muda (uma leitura boa com uma lista diferente, ou o `Tirar a lista`), o servidor avisa na hora, pelo canal de eventos, os celulares da empresa que estiverem conectados. Os celulares a partir da `0.2.3-rc.2` recebem a lista nova em segundos, e não só na próxima conferência. Os PCs não recebem o aviso, e os apps que não o conhecem o ignoram. Nada a configurar. O registro do servidor mostra `lista da empresa: aviso aos celulares`, com a empresa e quantos celulares ativos ela tem (o aviso só chega aos que estão conectados).
+
 **A cópia de segurança.** O link e a lista ficam no banco, e vão junto com ele na cópia da seção 5. Voltar uma cópia (seção 6) traz o link e a última lista da hora da cópia, e o servidor lê de novo na partida.
 
 **Os registros.** Os registros da seção 10 não levam o link da planilha (ele pode ter uma chave de acesso), nem nome, número ou observação de contato. Eles levam só a empresa, o tipo do link (`Google Planilhas`, `Dropbox` e assim por diante), a quantidade de contatos e o tipo do erro.

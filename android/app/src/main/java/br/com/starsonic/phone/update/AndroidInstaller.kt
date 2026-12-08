@@ -158,8 +158,22 @@ class PreferencesUpdateStore(private val preferences: () -> SharedPreferences) :
             preferences().edit().putLong(KEY_LAST_CHECK, value).apply()
         }
 
+    override var postponedVersion: String
+        get() = preferences().getString(KEY_POSTPONED_VERSION, "") ?: ""
+        set(value) {
+            preferences().edit().putString(KEY_POSTPONED_VERSION, value).apply()
+        }
+
+    override var postponedAtMillis: Long
+        get() = preferences().getLong(KEY_POSTPONED_AT, 0L)
+        set(value) {
+            preferences().edit().putLong(KEY_POSTPONED_AT, value).apply()
+        }
+
     private companion object {
         const val FILE = "atualizacao"
         const val KEY_LAST_CHECK = "ultima-verificacao"
+        const val KEY_POSTPONED_VERSION = "adiada-versao"
+        const val KEY_POSTPONED_AT = "adiada-em"
     }
 }

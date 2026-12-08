@@ -410,7 +410,7 @@ class MainActivity : ComponentActivity() {
         app.location.consultarAgora()
         // A lista da empresa confere o servidor do chat ao abrir, se a última conferência foi há 15 minutos ou mais.
         app.agendaDaEmpresa.voltouAoApp()
-        // Ao abrir: o canal de atualização, se a última verificação tem mais de 24 h (fora da thread principal).
+        // Ao abrir: o canal de atualização, se a última procura foi há 15 minutos ou mais (fora da thread principal).
         app.updater.onScreen(true)
         app.updater.checkSoon()
     }
