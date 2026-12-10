@@ -60,7 +60,7 @@ jobs:
         id: repositorio
         run: |
           releases="$(sed -n 's#^ *private const val RELEASES = "\(https://github.com/[^"]*/releases/download/\)"$#\1#p' \
-            android/app/src/main/java/br/com/starsonic/phone/update/UpdateDecider.kt)"
+            android/app/src/link/java/br/com/starsonic/phone/update/UpdateDecider.kt)"
           repo="${releases#https://github.com/}"
           repo="${repo%/releases/download/}"
           if [ -z "$releases" ] || [ "${repo,,}" != "${GITHUB_REPOSITORY,,}" ]; then

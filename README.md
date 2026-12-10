@@ -171,7 +171,7 @@ Uma publicação roda por vez. Cada canal só troca por uma versão igual ou mai
 
 **O "latest" do GitHub é do Windows.** O Windows acha o `versao.json` dele pelo release marcado como latest. Os releases do Android saem sempre com `--latest=false`, e no fim o workflow confere que o latest continua sendo uma tag `v…` do Windows (ou que ainda não há latest, enquanto o Windows não tiver versão estável). Não marque um release do Android, nem o `canal-android`, como latest.
 
-O app procura atualizações em `github.com/LucasCPena/starsonic-phone` (fixo em `android/app/src/main/java/br/com/starsonic/phone/update/UpdateDecider.kt`) e só aceita APKs cujo endereço comece com `…/releases/download/android-v`; o workflow recusa publicar em outro repositório.
+O app procura atualizações em `github.com/LucasCPena/starsonic-phone` (fixo em `android/app/src/link/java/br/com/starsonic/phone/update/UpdateDecider.kt`) e só aceita APKs cujo endereço comece com `…/releases/download/android-v`; o workflow recusa publicar em outro repositório.
 
 ### Chave de assinatura
 
