@@ -10,7 +10,9 @@
 # Pelo ambiente: GH (o comando do GitHub, padrão gh), GITHUB_SHA (o commit em que o canal nasce) e RUNNER_TEMP.
 # Regra: o canal que não existe é criado; um canal com versão de versionCode maior que a da VERSAO fica como está; senão os
 # outros arquivos saem, os dois entram (--clobber, então a mesma versão de novo não dá erro) e as notas são trocadas.
-# Código: 0 = feito (ou nada a fazer); 2 = uso; o resto vem do gh.
+# Só o canal cuja lista de arquivos não tem o versao-android.json conta como sem versão: se ele tem e o download falha,
+# o script para sem mexer no canal.
+# Código: 0 = feito (ou nada a fazer); 1 = o versao-android.json do canal não baixou; 2 = uso; o resto vem do gh.
 set -euo pipefail
 
 if [ "$#" -ne 4 ]; then
@@ -57,9 +59,20 @@ fi
 current=""
 mkdir -p "$WORK/canal-$CANAL"
 rm -f "$WORK/canal-$CANAL/versao-android.json"
-if "$GH" release download "$CANAL" --pattern versao-android.json --dir "$WORK/canal-$CANAL" 2> /dev/null; then
+if "$GH" release download "$CANAL" --pattern versao-android.json --dir "$WORK/canal-$CANAL" \
+    2> "$WORK/canal-$CANAL/download.txt"; then
     current="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["versao"])' \
         "$WORK/canal-$CANAL/versao-android.json" 2> /dev/null || true)"
+else
+    # O download falhou. Contar o canal como vazio deixaria uma versão mais velha tomar o lugar da que está lá: isso só
+    # vale se a lista de arquivos dele não tem o versao-android.json. Uma falha da API ou da rede (também ao ler a
+    # lista) para o script, e o "Re-run failed jobs" tenta de novo.
+    assets="$("$GH" release view "$CANAL" --json assets --jq '.assets[].name')"
+    if grep -qx versao-android.json <<< "$assets"; then
+        echo "::error title=canal::não consegui baixar o versao-android.json do $CANAL, e ele está lá:" \
+            "$(tr '\n' ' ' < "$WORK/canal-$CANAL/download.txt")"
+        exit 1
+    fi
 fi
 if [ -n "$current" ] && current_code="$(python3 -I "$HERE/version_code.py" "$current" 2> /dev/null)" &&
     [ "$current_code" -gt "$(python3 -I "$HERE/version_code.py" "$VERSION")" ]; then

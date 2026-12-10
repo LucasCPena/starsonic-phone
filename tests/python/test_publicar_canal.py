@@ -24,6 +24,12 @@ action, tag = args[1], args[2]
 rest = args[3:]
 folder = store / "releases" / tag
 
+# As ações que falham como numa falha da API ou da rede (FAKE_GH_FALHA, separadas por vírgula; "assets" é a lista dos
+# arquivos do release, o view com --json).
+if ("assets" if action == "view" and "--json" in rest else action) in os.environ.get("FAKE_GH_FALHA", "").split(","):
+    sys.stderr.write("HTTP 502: Bad Gateway (falso)\n")
+    sys.exit(1)
+
 
 def option(name):
     return rest[rest.index(name) + 1] if name in rest else None
@@ -99,9 +105,9 @@ class PublicarCanalTest(unittest.TestCase):
         (dist / "versao-android.json").write_text(json.dumps({"versao": version}), encoding="utf-8")
         return dist
 
-    def publish(self, channel, version):
+    def publish(self, channel, version, failing=""):
         environment = dict(os.environ, GH=str(self.fake), FAKE_GH_DIR=str(self.store), RUNNER_TEMP=str(self.temp),
-                           GITHUB_SHA="abc123", GITHUB_REPOSITORY="exemplo/app")
+                           GITHUB_SHA="abc123", GITHUB_REPOSITORY="exemplo/app", FAKE_GH_FALHA=failing)
         return subprocess.run(["bash", str(SCRIPT), channel, version, str(self.make_dist(version)), RELEASE_URL],
                               env=environment, capture_output=True, text=True)
 
@@ -174,6 +180,29 @@ class PublicarCanalTest(unittest.TestCase):
     def test_the_stable_version_replaces_an_older_rc_in_the_test_channel(self):
         self.assertEqual(self.publish("canal-teste-android", "0.3.0-rc.2").returncode, 0)
         self.assertEqual(self.publish("canal-teste-android", "0.3.0").returncode, 0)
+        self.assertEqual(self.channel_version("canal-teste-android"), "0.3.0")
+        self.assertEqual(self.files("canal-teste-android"), ["StarsonicPhone-android-0.3.0.apk", "versao-android.json"])
+
+    def test_a_failed_download_of_the_manifest_fails_and_changes_nothing(self):
+        self.assertEqual(self.publish("canal-teste-android", "0.3.1-rc.1").returncode, 0)
+        before = [(p.name, p.read_bytes()) for p in sorted(self.release("canal-teste-android").iterdir())]
+        calls_before = len(self.calls())
+        # O canal tem o versao-android.json, e o download dele falha (a API, a rede): o canal não conta como vazio. O
+        # script falha (o "Re-run failed jobs" tenta de novo), e a estável atrasada não troca a -rc mais nova.
+        result = self.publish("canal-teste-android", "0.3.0", failing="download")
+        self.assertNotEqual(result.returncode, 0)
+        after = [(p.name, p.read_bytes()) for p in sorted(self.release("canal-teste-android").iterdir())]
+        self.assertEqual(before, after)
+        changing = [call[1] for call in self.calls()[calls_before:]
+                    if call[1] in ("create", "upload", "delete-asset", "edit")]
+        self.assertEqual(changing, [])
+
+    def test_a_channel_without_the_manifest_counts_as_empty(self):
+        self.assertEqual(self.publish("canal-teste-android", "0.3.1-rc.1").returncode, 0)
+        (self.release("canal-teste-android") / "versao-android.json").unlink()
+        # A lista dos arquivos do canal não tem o versao-android.json: não há versão a comparar, e a nova entra.
+        result = self.publish("canal-teste-android", "0.3.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.channel_version("canal-teste-android"), "0.3.0")
         self.assertEqual(self.files("canal-teste-android"), ["StarsonicPhone-android-0.3.0.apk", "versao-android.json"])
 
