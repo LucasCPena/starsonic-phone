@@ -43,6 +43,12 @@ interface ChatStore {
      */
     fun desmarcarExplicacaoVista()
 
+    /**
+     * Com quem o celular entrou no chat ("<ramal>\n<nome>"), ou null. Lê só essa chave, sem a cifra (a marca da
+     * explicação precisa dela sem esperar o Keystore). Lê o disco: fora da thread principal.
+     */
+    fun entrouComo(): String? = load()?.entrouComo
+
     /** Apaga a ligação, a chave e a marca da explicação. Não espera o disco. */
     fun clear()
 }
@@ -84,6 +90,8 @@ class PreferencesChatStore(
             throw IOException("a ligação ao chat não foi gravada no disco")
         }
     }
+
+    override fun entrouComo(): String? = preferences.getString(KEY_ENTROU, null)
 
     override fun explicacaoVista(): Boolean = preferences.getBoolean(KEY_EXPLICACAO, false)
 

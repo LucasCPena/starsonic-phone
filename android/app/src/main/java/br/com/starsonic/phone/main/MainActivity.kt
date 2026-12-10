@@ -76,6 +76,8 @@ import br.com.starsonic.phone.location.LocationUi
 import br.com.starsonic.phone.location.explicaAntes
 import br.com.starsonic.phone.location.localizacaoLiberada
 import br.com.starsonic.phone.location.textoDoExpediente
+import br.com.starsonic.phone.location.vistaDepoisDaLeitura
+import br.com.starsonic.phone.location.vistaPelaConta
 import br.com.starsonic.phone.login.LoginScreen
 import br.com.starsonic.phone.login.LoginViewModel
 import br.com.starsonic.phone.permissions.Grants
@@ -308,7 +310,10 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize()) {
                     val sendsNow = sends(app.location.ui.collectAsState().value)
                     LaunchedEffect(resumes, sendsNow, accountChanges) {
-                        if (sendsNow) explanationSeen = withContext(Dispatchers.IO) { app.chatStore.explicacaoVista() }
+                        if (sendsNow) {
+                            val lida = withContext(Dispatchers.IO) { explicacaoVistaPelaConta() }
+                            explanationSeen = vistaDepoisDaLeitura(explanationSeen, lida)
+                        }
                     }
                     // A lista da empresa e as linhas dela para a aba Contatos, aqui, por fora das telas e das abas: as
                     // linhas são preparadas uma vez por lista, fora da thread principal, e saem com ela.
@@ -530,7 +535,7 @@ class MainActivity : ComponentActivity() {
         // acabar. A marca de vista fica no disco, e é lida fora da thread principal.
         LaunchedEffect(sends, inCall) {
             if (!sends || inCall || explanationDismissed) return@LaunchedEffect
-            val seen = withContext(Dispatchers.IO) { app.chatStore.explicacaoVista() }
+            val seen = withContext(Dispatchers.IO) { explicacaoVistaPelaConta() }
             if (explicaAntes(sends, seen) && !explanationDismissed && app.calls.state.value == null) {
                 explainReturn = Screen.MAIN
                 screen = Screen.EXPLAIN
@@ -728,13 +733,18 @@ class MainActivity : ComponentActivity() {
     private fun openPermissions() {
         val sends = sends(app.location.ui.value)
         lifecycleScope.launch {
-            val seen = sends && withContext(Dispatchers.IO) { app.chatStore.explicacaoVista() }
+            val seen = sends && withContext(Dispatchers.IO) { explicacaoVistaPelaConta() }
             if (screen != Screen.SETTINGS) return@launch   // a pessoa saiu das Configurações enquanto a marca era lida
             permissionsReturn = Screen.SETTINGS
             explainReturn = Screen.SETTINGS
             screen = if (explicaAntes(sends, seen)) Screen.EXPLAIN else Screen.PERMISSIONS
         }
     }
+
+    // A marca da explicação, só se for da conta de agora (o ramal que entrou no chat é o da conta). Lê o disco e o cofre
+    // da conta: fora da thread principal.
+    private fun explicacaoVistaPelaConta(): Boolean =
+        vistaPelaConta(app.chatStore.explicacaoVista(), app.chatStore.entrouComo(), app.store.load()?.ramal)
 
     // A ligação ao chat (Configurações → Chat da empresa), aberta pelas Configurações ou pelo "Ligar ao chat" da aba
     // Chat ([from]): o voltar dela leva de volta para lá.

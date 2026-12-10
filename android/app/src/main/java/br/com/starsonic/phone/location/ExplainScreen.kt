@@ -96,6 +96,16 @@ fun ExplainScreen(empresa: String, expediente: String, onContinue: () -> Unit) {
 internal fun explicaAntes(manda: Boolean, vista: Boolean): Boolean = manda && !vista
 
 /**
+ * A marca da explicação só vale para a conta de agora: o ramal de [entrouComo] ("<ramal>\n<nome>", o que vem antes da
+ * quebra) é o [ramal] da conta. Sem conta ([ramal] null) ou sem entrada no chat ([entrouComo] null), não vale.
+ */
+internal fun vistaPelaConta(marca: Boolean, entrouComo: String?, ramal: String?): Boolean =
+    marca && entrouComo != null && ramal != null && entrouComo.substringBefore('\n') == ramal
+
+/** A leitura da marca só a sobe: uma leitura que acaba depois do Continuar não a desfaz. Só o [endLogin] a desce. */
+internal fun vistaDepoisDaLeitura(atual: Boolean, lida: Boolean): Boolean = atual || lida
+
+/**
  * A seção da localização nas Permissões e os três avisos da localização na faixa da tela principal só aparecem depois
  * da explicação vista: o pedido do Android nunca vem antes dela, por nenhum caminho (spec 3.2).
  */

@@ -1,6 +1,8 @@
 package br.com.starsonic.phone.location
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Os textos da explicação da localização. */
@@ -45,5 +47,22 @@ class ExplainScreenTest {
             "No expediente, este celular manda onde ele está a cada minuto ou dois, também com o app fechado.",
             itensDaExplicacao("ACME Comércio Ltda", "").first(),
         )
+    }
+
+    @Test
+    fun aMarcaValeSoParaORamalQueEntrouNoChat() {
+        assertTrue(vistaPelaConta(true, "2001\nBruno Lima", "2001"))
+        assertFalse(vistaPelaConta(true, "2009\nGabriel Nunes", "2001"))   // a marca é da pessoa de antes
+        assertFalse(vistaPelaConta(false, "2001\nBruno Lima", "2001"))
+        assertFalse(vistaPelaConta(true, null, "2001"))
+        assertFalse(vistaPelaConta(true, "2001\nBruno Lima", null))        // a conta não abriu
+        assertTrue(vistaPelaConta(true, "2001", "2001"))                     // sem nome
+    }
+
+    @Test
+    fun aLeituraSoSobeAMarca() {
+        assertTrue(vistaDepoisDaLeitura(atual = true, lida = false))
+        assertTrue(vistaDepoisDaLeitura(atual = false, lida = true))
+        assertFalse(vistaDepoisDaLeitura(atual = false, lida = false))
     }
 }

@@ -91,6 +91,20 @@ class ChatStoreTest {
     }
 
     @Test
+    fun testEntrouComoLidoSemACifra() {
+        assertNull(store.entrouComo())
+        store.save(link)
+        assertEquals("2001\nBruno Lima", store.entrouComo())
+        val semCifra = PreferencesChatStore(preferences, object : br.com.starsonic.phone.data.PasswordSeal {
+            override fun encrypt(senha: String) = senha
+            override fun decrypt(text: String): String? = throw IllegalStateException("a cifra não deve ser usada")
+        })
+        assertEquals("2001\nBruno Lima", semCifra.entrouComo())
+        store.clear()
+        assertNull(store.entrouComo())
+    }
+
+    @Test
     fun testChaveQueNaoAbreNaoLiga() {
         store.save(link)
         val outroCofre = PreferencesChatStore(preferences, object : br.com.starsonic.phone.data.PasswordSeal {
