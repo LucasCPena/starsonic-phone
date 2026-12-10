@@ -1,8 +1,11 @@
 name: android-release
 
-# Publica uma versão do app Android (spec 9.3). Tag android-vX.Y.Z-rc.N → pre-release, também publicada no pre-release
-# fixo canal-teste-android, de onde as rc instaladas recebem a atualização; tag android-vX.Y.Z → release, também
-# publicada no release fixo canal-android. Nenhum release do Android vira o "latest" do GitHub (--latest=false): o
+# Publica uma versão do app Android (spec 9.3). Tag android-vX.Y.Z-rc.N → pre-release, também publicada só no
+# pre-release fixo canal-teste-android, de onde as versões de teste recebem a atualização; tag android-vX.Y.Z → release,
+# publicada no release fixo canal-android e também no canal-teste-android (os celulares de teste recebem a estável),
+# cada canal só se a versão dele não for mais velha que a que está lá. O release de toda versão leva também o AAB
+# (StarsonicPhone-android-<versão>.aab, conferido de novo aqui), que o responsável envia ao Play Console; os canais
+# nunca levam o AAB. Nenhum release do Android vira o "latest" do GitHub (--latest=false): o
 # Windows acha o versao.json dele pelo latest, e no fim o workflow confere que o latest continua sendo do Windows.
 # Também pode ser disparado à mão (Actions → android-release → Run workflow) com a versão: a tag android-v<versão> é
 # criada no commit escolhido. O build e os testes são os do android.yml, com a chave dos segredos ANDROID_*.
@@ -147,6 +150,18 @@ jobs:
           name: StarsonicPhone-android-${{ needs.preparar.outputs.version }}-${{ github.sha }}
           path: dist
 
+      # O JDK do build/deps.lock: o keytool, o jarsigner e o java do bundletool, na conferência do AAB.
+      - name: Versão do JDK
+        id: lock
+        run: |
+          jdk="$(python3 -I -c 'import json; print(json.load(open("build/deps.lock", encoding="utf-8"))["android"]["jdk"])')"
+          echo "jdk=$jdk" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ steps.lock.outputs.jdk }}
+
       # De novo, no que vai ser publicado: a versão, as três ABIs, os 16 KB, nenhum MicroSIP e a chave de verdade.
       - name: Conferir o APK
         run: |
@@ -154,6 +169,18 @@ jobs:
           tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)"
           python3 -I build/android/check_apk.py "dist/StarsonicPhone-android-$VERSION.apk" --version "$VERSION" --release \
             --cert-sha256 build/android/signing-cert.sha256 --aapt2 "${tools}aapt2" --apksigner "${tools}apksigner"
+
+      # O AAB da loja, de novo, no que vai ser publicado: a versão, as permissões, nenhuma peça da atualização, as três
+      # ABIs e a chave de verdade. O bundletool é o fixado em build/android/bundletool.json (SHA-256 conferido).
+      - name: Conferir o AAB
+        run: |
+          aab="dist/StarsonicPhone-android-$VERSION.aab"
+          test -f "$aab"
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)"
+          bash build/android/baixar-bundletool.sh "$RUNNER_TEMP/bundletool.jar"
+          python3 -I build/android/check_aab.py "$aab" --version "$VERSION" \
+            --cert-sha256 build/android/signing-cert.sha256 --bundletool "$RUNNER_TEMP/bundletool.jar" \
+            --dexdump "${tools}dexdump"
 
       # O endereço do APK começa com o prefixo que o app aceita (UpdateDecider.kt, conferido no job preparar).
       - name: versao-android.json
@@ -169,13 +196,14 @@ jobs:
             --out dist/versao-android.json
           cat dist/versao-android.json
 
+      # O release da versão leva o APK, o AAB (para o Play Console), o versao-android.json e o código-fonte completo.
       # Num "Re-run failed jobs" depois de o release ter sido criado (o canal falhou, por exemplo), o release que já
-      # existe recebe os três arquivos de novo, desde que a tag seja deste commit.
+      # existe recebe os quatro arquivos de novo, desde que a tag seja deste commit.
       - name: Release android-v${{ needs.preparar.outputs.version }}
         run: |
           tag="android-v$VERSION"
-          assets=("dist/StarsonicPhone-android-$VERSION.apk" dist/versao-android.json
-            "dist/StarsonicPhone-android-$VERSION-codigo-fonte-completo.zip")
+          assets=("dist/StarsonicPhone-android-$VERSION.apk" "dist/StarsonicPhone-android-$VERSION.aab"
+            dist/versao-android.json "dist/StarsonicPhone-android-$VERSION-codigo-fonte-completo.zip")
           if gh release view "$tag" > /dev/null 2>&1; then
             sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq .sha)"
             if [ "$sha" != "$GITHUB_SHA" ]; then
@@ -183,7 +211,7 @@ jobs:
               exit 1
             fi
             gh release upload "$tag" "${assets[@]}" --clobber
-            echo "::notice title=release::o release $tag já existia (run repetido): os três arquivos foram enviados de novo"
+            echo "::notice title=release::o release $tag já existia (run repetido): os quatro arquivos foram enviados de novo"
           else
             flags=(--latest=false)
             if [ "$CHANNEL" = teste ]; then flags+=(--prerelease); fi
@@ -193,52 +221,18 @@ jobs:
               "${assets[@]}"
           fi
 
-      # O canal da versão recebe o APK e o versao-android.json dela, no lugar dos anteriores, e as notas apontam para o
-      # release da versão, onde está o código-fonte completo. Só uma versão igual ou mais nova (pelo versionCode) troca
-      # o canal: um run atrasado de uma versão mais velha não o faz voltar; a mesma versão (um run repetido) envia os
-      # arquivos de novo.
+      # Os canais recebem o APK e o versao-android.json da versão (nunca o AAB), no lugar dos anteriores, e as notas
+      # apontam para o release da versão, onde está o código-fonte completo. Uma -rc vai só ao canal-teste-android; uma
+      # estável vai ao canal-android e depois ao canal-teste-android (os celulares de teste recebem a estável). Em cada
+      # canal, só uma versão igual ou mais nova (pelo versionCode) troca o que está lá: um run atrasado não o faz voltar;
+      # a mesma versão (um run repetido) envia os arquivos de novo. A lógica é a do build/android/publicar-canal.sh.
       - name: Canal
         run: |
           release="https://github.com/$GITHUB_REPOSITORY/releases/tag/android-v$VERSION"
-          if [ "$CHANNEL" = teste ]; then
-            canal=canal-teste-android
-            kind=(--prerelease)
-            latest=()
-            title="Canal de teste (Android)"
-            notes="Versões candidatas (rc) do Starsonic Phone para Android, para teste. Aqui estão o APK e o versao-android.json da $VERSION; o código-fonte completo dela está no release android-v$VERSION: $release"
-          else
-            canal=canal-android
-            kind=()
-            latest=(--latest=false)
-            title="Canal estável (Android)"
-            notes="A versão estável do Starsonic Phone para Android. Aqui estão o APK e o versao-android.json da $VERSION; o código-fonte completo dela está no release android-v$VERSION: $release"
+          if [ "$CHANNEL" = estavel ]; then
+            bash build/android/publicar-canal.sh canal-android "$VERSION" dist "$release"
           fi
-          apk="dist/StarsonicPhone-android-$VERSION.apk"
-          if ! gh release view "$canal" > /dev/null 2>&1; then
-            gh release create "$canal" --target "$GITHUB_SHA" --latest=false "${kind[@]}" --title "$title" --notes "$notes" \
-              "$apk" dist/versao-android.json
-            echo "::notice title=canal::o $canal foi criado, com a $VERSION"
-            exit 0
-          fi
-          current=""
-          mkdir -p "$RUNNER_TEMP/canal"
-          if gh release download "$canal" --pattern versao-android.json --dir "$RUNNER_TEMP/canal" 2> /dev/null; then
-            current="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["versao"])' \
-              "$RUNNER_TEMP/canal/versao-android.json" 2> /dev/null || true)"
-          fi
-          if [ -n "$current" ] && current_code="$(python3 -I build/android/version_code.py "$current" 2> /dev/null)" &&
-              [ "$current_code" -gt "$(python3 -I build/android/version_code.py "$VERSION")" ]; then
-            echo "::notice title=canal::o $canal está com a $current, mais nova que a $VERSION: o canal fica como está"
-            exit 0
-          fi
-          gh release view "$canal" --json assets --jq '.assets[].name' | while read -r asset; do
-            if [ "$asset" != "StarsonicPhone-android-$VERSION.apk" ] && [ "$asset" != versao-android.json ]; then
-              gh release delete-asset "$canal" "$asset" -y
-            fi
-          done
-          gh release upload "$canal" "$apk" dist/versao-android.json --clobber
-          gh release edit "$canal" "${latest[@]}" --notes "$notes"
-          echo "::notice title=canal::o $canal agora tem a $VERSION (antes: ${current:-nada})"
+          bash build/android/publicar-canal.sh canal-teste-android "$VERSION" dist "$release"
 
       # O latest precisa continuar sendo do Windows (tag v...). Sem versão estável do Windows, não há latest (404): aí
       # basta que nenhum release do Android tenha virado o latest.
