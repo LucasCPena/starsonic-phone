@@ -96,7 +96,7 @@ class AboutAndAccountTest {
     }
 
     @Test
-    fun aboutLinksOpenTheSiteWhatsappTheDialerAndTheSourceCode() {
+    fun aboutLinksOpenTheSiteWhatsappTheDialerThePrivacyPolicyAndTheSourceCode() {
         // Nada abre de verdade: o pedido para fora do app fica no lugar.
         intending(not(isInternal())).respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, null))
         emulator.openMenu("menu-sobre")
@@ -108,6 +108,9 @@ class AboutAndAccountTest {
         intended(allOf(hasAction(Intent.ACTION_VIEW), hasData("https://wa.me/551150603000")))
         click("suporte")
         intended(allOf(hasAction(Intent.ACTION_DIAL), hasData("tel:+551150603000")))
+        emulator.waitForText("Política de privacidade")
+        click("privacidade")
+        intended(allOf(hasAction(Intent.ACTION_VIEW), hasData("https://starsonic.com.br/politica-de-privacidade-app")))
         click("codigo-fonte")
         intended(allOf(hasAction(Intent.ACTION_VIEW), hasData("https://github.com/LucasCPena/starsonic-phone")))
     }

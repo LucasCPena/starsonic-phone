@@ -105,6 +105,9 @@ fun AboutScreen(version: String, onBack: () -> Unit, onSendDiagnostics: () -> Un
                         ) {
                             open(context, Intent(Intent.ACTION_DIAL, Uri.parse(SUPPORT_NUMBER)))
                         }
+                        Link(StarsonicIcons.Shield, PRIVACY_LABEL, PRIVACY_TEXT, "privacidade") {
+                            open(context, Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY)))
+                        }
                         Link(StarsonicIcons.Code, SOURCE_LABEL, SOURCE_TEXT, "codigo-fonte", last = true) {
                             open(context, Intent(Intent.ACTION_VIEW, Uri.parse(SOURCE)))
                         }
@@ -186,6 +189,9 @@ private const val WHATSAPP = "https://wa.me/551150603000"
 private const val SUPPORT_LABEL = "Telefone de suporte"
 private const val SUPPORT_NUMBER = "tel:+551150603000"
 private const val PHONE_TEXT = "(11) 5060-3000"
+private const val PRIVACY_LABEL = "Política de privacidade"
+private const val PRIVACY_TEXT = "starsonic.com.br/politica-de-privacidade-app"
+private const val PRIVACY = "https://starsonic.com.br/politica-de-privacidade-app"
 private const val SOURCE_LABEL = "Código-fonte"
 private const val SOURCE_TEXT = "github.com/LucasCPena/starsonic-phone"
 private const val SOURCE = "https://github.com/LucasCPena/starsonic-phone"
