@@ -493,20 +493,24 @@ class CallFlowTest {
         // sozinha), por cima da faixa: a foto espera ela subir.
         device.wait(Until.gone(By.pkg(SYSTEM_UI).text("Ligação de Cliente Teste")), 15_000)
         emulator.saveScreen("segunda-ligacao.png")
+        val recentsBeforeDecline = app.recents.list().size
         compose.onNodeWithTag("recusar-segunda").performClick()
         waitForLog(before, "inv-out 2001 486")
         emulator.waitUntil("a faixa sair") { !emulator.showsTag("segunda-ligacao") }
+        waitForEndedCallGone("a recusada", recentsBeforeDecline)
         // A consulta: o colega em cima, e o cliente em espera para a transferência.
         consultOnTheCallScreen("2003", client)
         assertTrue("R35: o ramal do cliente: ${textsUnder("cartao-espera")}", hasLine("cartao-espera", HELD_LINE))
         compose.onNodeWithTag("desligar").assertContentDescriptionEquals(HANG_UP_ACTIVE)   // R39: desliga o colega
         emulator.saveScreen("consulta.png")
         before = emulator.callLog().size
+        val recentsBeforeCancel = app.recents.list().size
         compose.onNodeWithTag("cancelar-consulta").performClick()
         waitForLog(before, "bye-in 2003")
         emulator.waitUntil("o cliente de volta, sozinho") {
             app.calls.state.value?.let { it.id == client && it.second == null && !it.held } == true
         }
+        waitForEndedCallGone("o colega da consulta", recentsBeforeCancel)
         // A conferência: a Nova ligação e o Juntar.
         before = emulator.callLog().size
         compose.onNodeWithTag("nova-ligacao").performClick()
@@ -1152,6 +1156,15 @@ class CallFlowTest {
         for (digit in number) compose.onNodeWithTag("tecla-$digit").performScrollTo().performClick()
         compose.onNodeWithTag("ligar").performScrollTo().performClick()
     }
+
+    // Uma ligação que o app mesmo encerrou (a recusada, o colega cancelado) some da tela ao ser marcada para sair, mas
+    // só deixa a lista do gerenciador com o fim do motor. Até lá, um Consultar ou uma Nova ligação não sai: o
+    // gerenciador ainda conta a que está saindo e recusa ligar, sem aviso. A linha dela no Recentes é escrita depois
+    // de ela sair da lista, e é o sinal que o teste enxerga: espera [recentsBefore] + 1 linhas.
+    private fun waitForEndedCallGone(what: String, recentsBefore: Int) =
+        emulator.waitUntil("$what sair de vez (no Recentes)", details = { "Recentes: ${app.recents.list()}" }) {
+            app.recents.list().size >= recentsBefore + 1
+        }
 
     private fun waitForLog(before: Int, line: String) =
         emulator.waitUntil("\"$line\" no LOG do registrador", details = { "LOG: ${emulator.callLog().drop(before)}" }) {
