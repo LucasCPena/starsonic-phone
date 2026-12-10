@@ -126,7 +126,7 @@ A 0.3 é a primeira versão estável e a primeira da Google Play. O app passa a 
 | `android/` | Projeto Gradle: o app (Kotlin e Compose), a ponte JNI (`app/src/main/cpp`), os testes na JVM (`app/src/test`) e no emulador (`app/src/androidTest`) |
 | `starsonic/phone/` | Motor de ligações em C++ sobre o pjsua2, sem nada de Android (para o iPhone reaproveitar) |
 | `tests/phone/` | Testes do motor no Linux, contra o registrador SIP falso (`tests/smoke/fake_registrar.py`) |
-| `build/android/` | PJSIP, Opus e Oboe para o Android (`build-deps.sh`), `versionCode` (`version_code.py`), conferência do APK (`check_apk.py`), código-fonte completo (`make_source_bundle.sh`), os scripts dos testes no emulador e o SHA-256 do certificado da chave (`signing-cert.sha256`) |
+| `build/android/` | PJSIP, Opus e Oboe para o Android (`build-deps.sh`), `versionCode` (`version_code.py`), conferência do APK (`check_apk.py`) e do AAB da loja (`check_aab.py`, com o bundletool fixado em `bundletool.json`, baixado e conferido pelo SHA-256 por `baixar-bundletool.sh`), código-fonte completo (`make_source_bundle.sh`), a troca da versão num canal de atualização (`publicar-canal.sh`), os scripts dos testes no emulador e o SHA-256 do certificado da chave (`signing-cert.sha256`) |
 | `build/linux/` | pjproject para o Linux (os testes do motor) |
 | `docs/teste-manual-android.md` | Roteiro do teste manual (as seções 11 a 15 são da 0.2; a 21, da versão da loja e da 0.3.0) |
 | `docs/privacidade-android-0.2.md` | O que mudou para a LGPD na 0.2 (os contatos do celular) |
@@ -135,7 +135,7 @@ A 0.3 é a primeira versão estável e a primeira da Google Play. O app passa a 
 
 ### Como compilar
 
-O GitHub Actions (`.github/workflows/android.yml`) compila e testa cada push que mexe no Android: os testes do motor no Linux e dos scripts; o PJSIP, o Opus e o Oboe para o Android (em cache); o APK de debug (só a ABI do emulador), com os testes na JVM e num emulador; e o APK de publicação, com as três ABIs (`arm64-v8a`, `armeabi-v7a` e `x86_64`), assinado e conferido pelo `check_apk.py` (16 KB, nenhum "MicroSIP", nomes, versão, certificado e o que o R8 precisa manter). O APK de debug fica como artefato do workflow. Um push só do Android não roda o build do Windows (`paths-ignore` no `build.yml`).
+O GitHub Actions (`.github/workflows/android.yml`) compila e testa cada push que mexe no Android: os testes do motor no Linux e dos scripts; o PJSIP, o Opus e o Oboe para o Android (em cache); os APKs de debug das duas versões (só a ABI do emulador; o da loja conferido pelo `check_apk.py --loja`), com os testes na JVM das duas e os testes num emulador (por último, o `LojaTest`, com o app da loja instalado por cima do app do link que os testes de antes deixaram); e o APK de publicação, com as três ABIs (`arm64-v8a`, `armeabi-v7a` e `x86_64`), assinado e conferido pelo `check_apk.py` (16 KB, nenhum "MicroSIP", nomes, versão, certificado e o que o R8 precisa manter), junto com o AAB da loja, assinado com a mesma chave e conferido pelo `check_aab.py` (a versão, a lista exata das permissões, nenhuma peça do atualizador, as três ABIs, os 16 KB e o certificado). O APK de debug fica como artefato do workflow. Um push só do Android não roda o build do Windows (`paths-ignore` no `build.yml`).
 
 Fora do GitHub (Linux, com o JDK 17, o Android SDK, o NDK e o Gradle das versões de `build/deps.lock`; o projeto não tem Gradle wrapper):
 
@@ -144,9 +144,9 @@ ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/30.0.16248370" bash build/android/build-deps
 gradle -p android assembleLinkDebug -Pstarsonic.deps="$PWD/android-deps"
 ```
 
-O app tem duas versões, do mesmo código: `link` (a de sempre, com a atualização pelo GitHub) e `loja` (a da Google Play, sem atualizador). Cada tarefa do Gradle leva o nome da versão: `assembleLinkDebug`, `assembleLinkRelease`, `testLinkDebugUnitTest` e `testLojaDebugUnitTest`.
+O app tem duas versões, do mesmo código: `link` (a de sempre, com a atualização pelo GitHub) e `loja` (a da Google Play, sem atualizador). O código comum fica em `android/app/src/main`, e o de uma versão só, na pasta dela: `src/link` (o atualizador, no pacote `update`, e o manifesto com a permissão de instalar apps e o receptor do instalador) e `src/loja` (a limpeza do que a versão do link deixou). Os testes também: na JVM, `src/testLink` e `src/testLoja`; no emulador, `src/androidTestLink` (`UpdatePromptTest`) e `src/androidTestLoja` (`LojaTest`). Cada tarefa do Gradle leva o nome da versão: `assembleLinkDebug`, `assembleLinkRelease`, `bundleLojaRelease` (o AAB da loja), `testLinkDebugUnitTest` e `testLojaDebugUnitTest`.
 
-Propriedades do Gradle: `-Pstarsonic.version=X.Y.Z` ou `X.Y.Z-rc.N` (padrão `0.0.0`), `-Pstarsonic.versionCode=N` (`python3 build/android/version_code.py X.Y.Z` dá o de cada versão) e `-Pstarsonic.abis=x86_64` (padrão: as três). O `assembleLinkRelease` sai assinado com as variáveis de ambiente `STARSONIC_KEYSTORE_FILE`, `STARSONIC_KEYSTORE_PASSWORD`, `STARSONIC_KEY_ALIAS` e `STARSONIC_KEY_PASSWORD`; sem elas, sai sem assinatura.
+Propriedades do Gradle: `-Pstarsonic.version=X.Y.Z` ou `X.Y.Z-rc.N` (padrão `0.0.0`), `-Pstarsonic.versionCode=N` (`python3 build/android/version_code.py X.Y.Z` dá o de cada versão) e `-Pstarsonic.abis=x86_64` (padrão: as três). O `assembleLinkRelease` e o `bundleLojaRelease` saem assinados com as variáveis de ambiente `STARSONIC_KEYSTORE_FILE`, `STARSONIC_KEYSTORE_PASSWORD`, `STARSONIC_KEY_ALIAS` e `STARSONIC_KEY_PASSWORD`, a mesma chave nos dois; sem elas, saem sem assinatura.
 
 Testes do motor no Linux:
 
