@@ -887,7 +887,14 @@ class ChatScreensTest {
         try {
             avisos.computadorNovo("RECEPCAO-02", comSom = false)
             val manager = app.getSystemService(NotificationManager::class.java)
-            val aviso = manager.activeNotifications.firstOrNull { it.tag == TAG_DO_COMPUTADOR }
+            // O serviço de notificações trata o notify() na thread dele: uma leitura logo depois pode não ver o aviso.
+            // Espera até 5 s, de 100 em 100 ms.
+            val limite = System.nanoTime() + 5_000_000_000L
+            var aviso = manager.activeNotifications.firstOrNull { it.tag == TAG_DO_COMPUTADOR }
+            while (aviso == null && System.nanoTime() < limite) {
+                Thread.sleep(100)
+                aviso = manager.activeNotifications.firstOrNull { it.tag == TAG_DO_COMPUTADOR }
+            }
             assertTrue("o aviso do computador novo está ativo", aviso != null)
             val notificacao = aviso!!.notification
             assertTrue("o toque abre o app", notificacao.contentIntent != null)
