@@ -196,6 +196,8 @@ jobs:
     env:
       APK: android/app/build/outputs/apk/link/debug/app-link-debug.apk
       TEST_APK: android/app/build/outputs/apk/androidTest/link/debug/app-link-debug-androidTest.apk
+      LOJA_APK: android/app/build/outputs/apk/loja/debug/app-loja-debug.apk
+      LOJA_TEST_APK: android/app/build/outputs/apk/androidTest/loja/debug/app-loja-debug-androidTest.apk
     steps:
       - uses: actions/checkout@v4
 
@@ -242,9 +244,10 @@ jobs:
           log="$RUNNER_TEMP/gradle.log"
           status=0
           gradle -p android --continue testLinkDebugUnitTest testLojaDebugUnitTest assembleLinkDebug assembleLinkDebugAndroidTest \
+            assembleLojaDebug assembleLojaDebugAndroidTest \
             -Pstarsonic.deps="$PWD/android-deps" -Pstarsonic.abis=x86_64 \
             -Pstarsonic.version="$STARSONIC_VERSION" -Pstarsonic.versionCode="$STARSONIC_VERSION_CODE" 2>&1 | tee "$log" || status=$?
-          if [ -f "$APK" ] && [ -f "$TEST_APK" ]; then echo "apks=true" >> "$GITHUB_OUTPUT"; fi
+          if [ -f "$APK" ] && [ -f "$TEST_APK" ] && [ -f "$LOJA_APK" ] && [ -f "$LOJA_TEST_APK" ]; then echo "apks=true" >> "$GITHUB_OUTPUT"; fi
           if [ "$status" -ne 0 ]; then
             annotate() {
               local text="$2"
@@ -288,6 +291,9 @@ jobs:
             > "$RUNNER_TEMP/debug.sha256"
           echo "build-tools $(basename "$tools"); chave de debug $(cat "$RUNNER_TEMP/debug.sha256")"
           python3 -I build/android/check_apk.py "$APK" --version "$STARSONIC_VERSION" --abis x86_64 \
+            --cert-sha256 "$RUNNER_TEMP/debug.sha256" --aapt2 "${tools}aapt2" --apksigner "${tools}apksigner" --nm "${nm[0]}"
+          # O APK de debug da loja, na mesma ABI e com a mesma chave, com as conferências da loja (--loja).
+          python3 -I build/android/check_apk.py "$LOJA_APK" --loja --version "$STARSONIC_VERSION" --abis x86_64 \
             --cert-sha256 "$RUNNER_TEMP/debug.sha256" --aapt2 "${tools}aapt2" --apksigner "${tools}apksigner" --nm "${nm[0]}"
 
       # O registrador falso no runner, para o LoginScreenTest, o ServiceTest, o CallFlowTest, o AboutAndAccountTest
@@ -423,6 +429,7 @@ jobs:
             bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.LocationFlowTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa -e chat http://10.0.2.2:8090; s=$?; bash build/android/pull-telas.sh; exit $s
             bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.ChatFlowTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa -e chat http://10.0.2.2:8091 -e codigo "$(cat "$RUNNER_TEMP/chat-codigo.txt")"; s=$?; bash build/android/pull-telas.sh; exit $s
             bash build/android/run-emulator-tests.sh "$APK" "$TEST_APK" br.com.starsonic.phone.AgendaFlowTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa -e chat http://10.0.2.2:8091 -e planilha http://10.0.2.2:8092 -e codigo "$(cat "$RUNNER_TEMP/chat-codigo.txt")"; s=$?; bash build/android/pull-telas.sh; exit $s
+            bash build/android/run-emulator-tests.sh "$LOJA_APK" "$LOJA_TEST_APK" br.com.starsonic.phone.LojaTest -e registrar 10.0.2.2 -e porta 5070 -e senha senha-certa; s=$?; bash build/android/pull-telas.sh; exit $s
 
       # As fotos das telas (os testes do visual), publicadas também quando um teste falha, para a conferência com os
       # quadros do canvas.
@@ -495,6 +502,7 @@ jobs:
         shell: bash
     env:
       RELEASE_APK: android/app/build/outputs/apk/link/release/app-link-release.apk
+      RELEASE_AAB: android/app/build/outputs/bundle/lojaRelease/app-loja-release.aab
     steps:
       - uses: actions/checkout@v4
 
@@ -588,7 +596,7 @@ jobs:
         run: |
           log="$RUNNER_TEMP/gradle-release.log"
           status=0
-          gradle -p android assembleLinkRelease -Pstarsonic.deps="$PWD/android-deps" \
+          gradle -p android assembleLinkRelease bundleLojaRelease -Pstarsonic.deps="$PWD/android-deps" \
             -Pstarsonic.version="$STARSONIC_VERSION" -Pstarsonic.versionCode="$STARSONIC_VERSION_CODE" 2>&1 | tee "$log" || status=$?
           if [ "$status" -ne 0 ]; then
             annotate() {
@@ -609,6 +617,7 @@ jobs:
           fi
           mkdir -p dist
           cp "$RELEASE_APK" "dist/StarsonicPhone-android-$STARSONIC_VERSION.apk"
+          cp "$RELEASE_AAB" "dist/StarsonicPhone-android-$STARSONIC_VERSION.aab"
 
       # Passe ou falhe o build, a chave decodificada sai do disco e o daemon do Gradle (que guarda o ambiente, com a
       # senha) para.
@@ -630,6 +639,18 @@ jobs:
             --cert-sha256 "${{ steps.chave.outputs.cert }}" --aapt2 "${tools}aapt2" --apksigner "${tools}apksigner" \
             --nm "${nm[0]}" --dexdump "${tools}dexdump"
           echo "::notice title=APK de publicação::$(basename "$apk"): $(stat -c %s "$apk") bytes, SHA-256 $(sha256sum "$apk" | cut -d' ' -f1)"
+
+      # O AAB da loja: o bundletool fixado (baixado e conferido pelo SHA-256), a chave de envio e o dex sem o atualizador.
+      - name: Conferir o AAB da loja
+        run: |
+          aab="dist/StarsonicPhone-android-$STARSONIC_VERSION.aab"
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)"
+          nm=("$ANDROID_HOME/ndk/${{ steps.lock.outputs.ndk }}"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
+          bash build/android/baixar-bundletool.sh "$RUNNER_TEMP/bundletool.jar"
+          python3 -I build/android/check_aab.py "$aab" --version "$STARSONIC_VERSION" \
+            --cert-sha256 "${{ steps.chave.outputs.cert }}" --bundletool "$RUNNER_TEMP/bundletool.jar" \
+            --nm "${nm[0]}" --dexdump "${tools}dexdump"
+          echo "::notice title=AAB da loja::$(basename "$aab"): $(stat -c %s "$aab") bytes, SHA-256 $(sha256sum "$aab" | cut -d' ' -f1)"
 
       - name: Código-fonte completo
         if: inputs.version
