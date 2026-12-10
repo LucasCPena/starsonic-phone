@@ -247,7 +247,11 @@ void CallTable::Incoming(pj::Account& account, int pjsuaId, bool accepting, cons
     (void)offer;
     (void)videoCount;
     (void)recvOnly;
-    const pjsua_call_setting* answer = nullptr;
+    pjsua_call_setting setting;   // sem vídeo e sem texto: a ligação guarda o txt_cnt = 0 para a espera também
+    pjsua_call_setting_default(&setting);
+    setting.vid_cnt = 0;
+    setting.txt_cnt = 0;
+    const pjsua_call_setting* answer = &setting;
 #endif
     if (sendEarly) {
         const pj_status_t status = pjsua_call_answer2(pjsuaId, answer, PJSIP_SC_PROGRESS, nullptr, nullptr);
@@ -499,6 +503,7 @@ int CallTable::Make(pj::Account& account, const std::string& uri, bool video, co
     try {
         pj::CallOpParam param(true);
         param.opt.videoCount = videoCount;   // o pjsua oferece um vídeo por padrão com o vídeo compilado
+        param.opt.textCount = 0;             // e um texto em tempo real (m=text) por padrão: uma central local recusa
 #if PJMEDIA_HAS_VIDEO
         if (recvOnly) {
             // A oferta nova tem o áudio no primeiro m= e o vídeo no segundo (o pjsua guarda o media_dir na ligação).
@@ -593,7 +598,11 @@ bool CallTable::Answer(int callId, bool video, const std::function<bool()>& prep
 #else
     (void)videoCount;
     (void)recvOnly;
-    const pjsua_call_setting* answer = nullptr;
+    pjsua_call_setting setting;   // sem vídeo e sem texto: a ligação guarda o txt_cnt = 0 para a espera também
+    pjsua_call_setting_default(&setting);
+    setting.vid_cnt = 0;
+    setting.txt_cnt = 0;
+    const pjsua_call_setting* answer = &setting;
 #endif
     if (pjsua_call_answer2(pjsuaId, answer, PJSIP_SC_OK, nullptr, nullptr) != PJ_SUCCESS) return false;
 #if PJMEDIA_HAS_VIDEO
@@ -1014,6 +1023,7 @@ bool CallTable::Renegotiate(int callId, bool hold) {
         pjsua_call_setting_default(&setting);
         setting.flag |= PJSUA_CALL_UNHOLD;
         setting.vid_cnt = videoCount;   // a oferta nova leva o mesmo número de vídeos da ligação
+        setting.txt_cnt = 0;            // e nunca o texto em tempo real
         return pjsua_call_reinvite2(pjsuaId, &setting, nullptr);
     });
     if (!found) return false;

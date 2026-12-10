@@ -195,6 +195,9 @@ class Emulator(private val compose: ComposeTestRule) {
     /** Um comando na porta de controle do registrador falso (ex.: PASSWORD <senha>, RING 2001): a resposta. */
     fun control(command: String): String = controlLines(command, multiLine = false).firstOrNull().orEmpty()
 
+    /** As linhas do último SDP que o telefone mandou (num pedido ou numa resposta): o VIDEO SDP, sem o END. */
+    fun lastSdp(): List<String> = controlLines("VIDEO SDP", multiLine = true)
+
     /** O registro de ligações do registrador (LOG), sem o END: inv-out 2001 486, reinv-in 2002 sendonly... */
     fun callLog(): List<String> = controlLines("LOG", multiLine = true)
 

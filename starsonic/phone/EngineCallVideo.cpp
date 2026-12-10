@@ -229,6 +229,7 @@ pjsua_call_setting RingSetting(unsigned videoCount, int recvOnlyIndex) {
     pjsua_call_setting setting;
     pjsua_call_setting_default(&setting);
     setting.vid_cnt = videoCount;
+    setting.txt_cnt = 0;   // nunca o texto em tempo real (m=text)
     // Sem câmera, o vídeo só recebe: com o envio, a PJSIP procuraria a câmera ao montar o stream e derrubaria a
     // ligação (488). O pjsua guarda o media_dir para as próximas ofertas e respostas da ligação.
     if (recvOnlyIndex >= 0 && recvOnlyIndex < PJMEDIA_MAX_SDP_MEDIA) {

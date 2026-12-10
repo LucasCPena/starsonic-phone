@@ -266,3 +266,10 @@ TEST_CASE("MakeCall needs an account") {
     CHECK_FALSE(engine->HasCall());
     CHECK(listener.Calls().empty());
 }
+
+TEST_CASE("the INVITE of an outgoing call offers no real-time text") {
+    Phone phone;
+    const int call = phone.engine->MakeCall("2002");
+    REQUIRE(phone.WaitState(call, CallState::Confirmed));
+    CHECK(phone.registrar.VideoSdp().find("m=text") == std::string::npos);
+}

@@ -190,3 +190,14 @@ TEST_CASE("call methods refuse calls that do not exist and a third call") {
     CHECK_FALSE(phone.engine->Hangup(id));          // já acabou
     CHECK(phone.engine->CallCount() == 1);
 }
+
+TEST_CASE("holding and resuming an answered incoming call offers no real-time text") {
+    Phone phone;
+    const int call = phone.Answered();
+    REQUIRE(phone.engine->SetHold(call, true));
+    CHECK(phone.registrar.WaitForLog("reinv-in 3001 sendonly", kWaitSeconds));
+    CHECK(phone.registrar.VideoSdp().find("m=text") == std::string::npos);
+    REQUIRE(phone.engine->SetHold(call, false));
+    CHECK(phone.registrar.WaitForLog("reinv-in 3001 sendrecv", kWaitSeconds));
+    CHECK(phone.registrar.VideoSdp().find("m=text") == std::string::npos);
+}

@@ -90,6 +90,7 @@ int CallTable::RoomAdd(pj::Account& account, const std::string& uri) {
     try {
         pj::CallOpParam param(true);
         param.opt.videoCount = 1;
+        param.opt.textCount = 0;   // sem o texto em tempo real (m=text), que uma central local recusa
         call->makeCall(uri, param);
     } catch (const pj::Error& failure) {
         made = false;
@@ -415,6 +416,7 @@ void CallTable::SendReceive(int callId) {
         pjsua_call_setting_default(&setting);
         setting.flag |= PJSUA_CALL_SET_MEDIA_DIR;
         setting.vid_cnt = videoCount;
+        setting.txt_cnt = 0;   // sem o texto em tempo real
         const pj_status_t result = pjsua_call_reinvite2(pjsuaId, &setting, nullptr);
         std::lock_guard<std::mutex> lock(mutex_);
         Slot* slot = Find(callId);
@@ -461,6 +463,7 @@ bool CallTable::ReinviteForQuality() {
         pjsua_call_setting setting;
         pjsua_call_setting_default(&setting);
         setting.vid_cnt = 1;
+        setting.txt_cnt = 0;   // sem o texto em tempo real
         results.push_back(pjsua_call_reinvite2(call.second, &setting, nullptr));
     }
     bool busy = false;

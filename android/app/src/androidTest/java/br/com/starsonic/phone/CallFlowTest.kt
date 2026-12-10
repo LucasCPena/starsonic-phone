@@ -568,6 +568,28 @@ class CallFlowTest {
     }
 
     @Test
+    fun theOffersHaveNoRealTimeText() {
+        // Uma central local recusa a oferta inteira se ela leva o texto em tempo real (m=text): nenhuma oferta do app
+        // leva, nem a da espera de uma recebida, nem a de uma feita.
+        val before = emulator.callLog().size
+        answerOnTheCallScreen()
+        emulator.waitUntil("o botão Espera") { emulator.showsTag("espera") }
+        compose.onNodeWithTag("espera").performClick()
+        waitForLog(before, "reinv-in 3001 sendonly")
+        assertTrue("a espera sem m=text: ${emulator.lastSdp()}", emulator.lastSdp().none { it.startsWith("m=text") })
+        compose.onNodeWithTag("espera").performClick()
+        waitForLog(before, "reinv-in 3001 sendrecv")
+        assertTrue("a retomada sem m=text: ${emulator.lastSdp()}", emulator.lastSdp().none { it.startsWith("m=text") })
+        assertEquals("OK", emulator.control("HANGUP 2001"))
+        emulator.waitUntil("a ligação acabar") { app.calls.state.value == null }
+        dial("2002")
+        emulator.waitUntil("a ligação atendida") { app.calls.state.value?.phase == CallPhase.ACTIVE }
+        assertTrue("a feita sem m=text: ${emulator.lastSdp()}", emulator.lastSdp().none { it.startsWith("m=text") })
+        compose.onNodeWithTag("desligar").performClick()
+        emulator.waitUntil("a ligação acabar") { app.calls.state.value == null }
+    }
+
+    @Test
     fun outgoingCallTo486ShowsOcupado() {
         dial("486")
         emulator.waitForText("Ocupado")
