@@ -67,8 +67,8 @@
 
 - **Para o app da loja:**
   1. **Duas versões do mesmo código** (os "sabores" do Gradle, `link` e `loja`). A da loja é montada sem as peças da
-     atualização e sem a permissão; a do link fica como hoje. Uma correção feita uma vez vale para as duas. **Escolhida**
-     (comunicada ao responsável em 10/12).
+     atualização e sem a permissão; a do link fica como hoje. Uma correção feita uma vez vale para as duas.
+     **Escolhida** (comunicada ao responsável em 10/12).
   2. **Um app só, que desliga a atualização quando vem da loja.** Não serve: o código que baixa e instala APK e a
      permissão continuariam dentro do app, e a Google recusa pelos dois.
   3. **Uma cópia do projeto só para a loja.** Não serve: cada correção teria de ser feita duas vezes.
@@ -166,10 +166,10 @@ Os pontos 4 e 5 importam para a loja: a Google exige que a explicação venha an
 
 6. **A oferta com texto em tempo real.** A PJSIP põe na oferta de cada ligação uma linha de texto em tempo real
    (`m=text`), que o app não usa. Uma central local recusa a ligação inteira por causa dela: as ligações feitas recebem
-   `406`, e as recebidas funcionam. O conserto tira essa linha em todos os lugares do motor que montam uma ligação (seis,
-   no levantamento de 03/12), com um teste que confere que nenhuma oferta leva `m=text`. Se a causa da recusa for outra,
-   o conserto não atrapalha nada, porque nenhuma central da Starsonic usa o texto em tempo real. O motor é o mesmo do
-   Windows, que recebe o conserto na versão seguinte dele.
+   `406`, e as recebidas funcionam. O conserto tira essa linha em todos os lugares do motor que montam uma ligação
+   (seis, no levantamento de 03/12), com um teste que confere que nenhuma oferta leva `m=text`. Se a causa da recusa
+   for outra, o conserto não atrapalha nada, porque nenhuma central da Starsonic usa o texto em tempo real. O motor é o
+   mesmo do Windows, que recebe o conserto na versão seguinte dele.
 
 O registro que não volta depois de um `403` numa renovação fica para uma mudança separada (decisão 4): ele pede uma
 espera entre as tentativas que não faça o servidor bloquear o endereço do cliente, e um texto novo para o aviso.
