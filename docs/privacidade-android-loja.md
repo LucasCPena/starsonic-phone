@@ -32,7 +32,7 @@ O que o app **não** tem: anúncios, analytics, o Firebase e o Google Play Servi
 Dois cuidados para o formulário da Play:
 
 - **"Os dados são cifrados em trânsito":** o chat, a localização e a lista da empresa são. As ligações não têm cifra garantida (veja a linha acima). Por isso, a marca de cifra de tudo, do app inteiro, não deve ser dada sem antes decidir como tratar as ligações (declarar que não, ou passar o SRTP do perfil para obrigatório, o que muda o que as centrais locais precisam aceitar). É uma decisão do responsável.
-- **Os dados que o app só lê no celular** (os contatos, e a lista da empresa depois de chegar) não entram como coletados quando não saem dele; a lista da empresa e o chat entram como coletados porque passam pelo servidor da Starsonic.
+- **Não entram como coletados** os dados que ficam no celular: os contatos da agenda (lidos na hora) e a lista de contatos da empresa. O app só baixa a lista do servidor do chat (um pedido `GET`, com a chave do aparelho e a versão que já tem) e a lê no celular; ele nunca a envia. Quem a manda ao servidor é a planilha da empresa, pela página de administração, e não o app. Entram como coletados, porque o app os envia ao servidor da Starsonic, as mensagens, as fotos e os arquivos do chat (como declara `docs/privacidade-android-chat.md`), a localização precisa e os dados das ligações e da conta.
 
 ## Onde está o detalhe de cada parte
 
