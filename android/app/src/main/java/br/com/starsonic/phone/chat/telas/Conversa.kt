@@ -117,6 +117,7 @@ import br.com.starsonic.phone.chat.pessoasVerOsMembros
 import br.com.starsonic.phone.chat.ramalN
 import br.com.starsonic.phone.chat.saiuDoChat
 import br.com.starsonic.phone.chat.semDirecao
+import br.com.starsonic.phone.chat.textoDaFalhaAoAbrir
 import br.com.starsonic.phone.chat.tipoSemParametros
 import br.com.starsonic.phone.chat.verOsMembrosDoGrupo
 import br.com.starsonic.phone.contacts.initials
@@ -364,7 +365,7 @@ internal fun Conversa(
                     is Resultado.Ok -> if (!abrirComOAndroid(context, r.valor, tipoParaOAndroid(a))) {
                         toast.mostrar(SEM_APP_PARA_ABRIR)
                     }
-                    is Resultado.Falha -> r.texto?.let(toast::mostrar)
+                    is Resultado.Falha -> toast.mostrar(textoDaFalhaAoAbrir(r.texto))
                 }
             } finally {
                 abrindo.remove(a.id)

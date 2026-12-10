@@ -23,6 +23,32 @@ import java.io.SequenceInputStream
 /** O arquivo tem até 25 MB, 26.214.400 bytes (`docs/chat-protocolo.md`, seção 6). */
 internal const val MAX_ARQUIVO = 26_214_400L
 
+/**
+ * O tamanho de um arquivo na escolha. Com o [dito] pelo app (0 ou mais), é ele, sem abrir nada. Sem ele, o arquivo
+ * ([abrir] dá um fluxo novo, que esta função fecha) é contado, lendo no máximo [MAX_ARQUIVO] + 1 bytes: acima de
+ * [MAX_ARQUIVO] o tamanho é [MAX_ARQUIVO] + 1 (basta para o recusar); até ele, ou se a leitura falha, -1 (o envio
+ * continua copiando e medindo).
+ */
+internal fun tamanhoDaEscolha(dito: Long, abrir: () -> InputStream): Long {
+    if (dito >= 0) return dito
+    return try {
+        abrir().use { entrada ->
+            val bloco = ByteArray(BLOCO_DA_MEDIDA)
+            var total = 0L
+            while (total <= MAX_ARQUIVO) {
+                val n = entrada.read(bloco, 0, minOf(bloco.size.toLong(), MAX_ARQUIVO + 1 - total).toInt())
+                if (n < 0) break
+                total += n
+            }
+            if (total > MAX_ARQUIVO) MAX_ARQUIVO + 1 else -1L
+        }
+    } catch (_: Exception) {
+        -1L
+    }
+}
+
+private const val BLOCO_DA_MEDIDA = 64 * 1024
+
 /** Cada envio leva até 10 anexos (spec 4.1). */
 internal const val MAX_ANEXOS = 10
 
@@ -46,10 +72,11 @@ data class Preparado(
 /** Os anexos que a pessoa escolhe com os apps do próprio Android: a galeria, a câmera e os arquivos (spec 4.2). */
 interface Anexos {
     /**
-     * O nome, o tipo e o tamanho do anexo do endereço [uri]: o tamanho é -1 se o app que o deu não diz. O tipo de uma
-     * foto é o que os primeiros bytes dela mostram ([tipoDaFoto]: um JPEG que o app chama de "image/jpg" aparece como a
-     * foto que ele vai ser); o de outro arquivo, o que o app declara. null: ele não lê. Pergunta ao app e lê o começo
-     * do arquivo: fora da thread principal.
+     * O nome, o tipo e o tamanho do anexo do endereço [uri]: o tamanho é -1 se o app que o deu não diz e o arquivo
+     * não passa de 25 MB (o envio o mede); um que passa de 25 MB vem com [MAX_ARQUIVO] + 1 ([tamanhoDaEscolha]). O
+     * tipo de uma foto é o que os primeiros bytes dela mostram ([tipoDaFoto]: um JPEG que o app chama de "image/jpg"
+     * aparece como a foto que ele vai ser); o de outro arquivo, o que o app declara. null: ele não lê. Pergunta ao app,
+     * lê o começo do arquivo e, sem o tamanho dito, conta os bytes até 25 MB: fora da thread principal.
      */
     fun descrever(uri: String): AnexoEscolhido?
 
@@ -108,7 +135,7 @@ class AndroidAnexos(context: Context, private val pasta: PastaDoChat) : Anexos {
             uri,
             nome?.takeIf { it.isNotBlank() } ?: SEM_NOME,
             tipo?.takeIf { it.isNotBlank() } ?: SEM_TIPO,
-            tamanho,
+            tamanhoDaEscolha(tamanho) { abrir(endereco) },
         )
     } catch (_: Exception) {
         null

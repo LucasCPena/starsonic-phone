@@ -123,9 +123,10 @@ data class Anexados(val anexos: List<AnexoEscolhido>, val aviso: String?) {
 }
 
 /**
- * Os [atuais] com os [novos] escolhidos (o anexar do useAnexos do PC): o de mais de 25 MB fica de fora (o que não diz o
- * tamanho entra: o envio o mede), e cabem até 10, na ordem. O aviso é "Mande até 10 arquivos de uma vez." quando um que
- * cabia ficou de fora pelo número, senão "Este arquivo passa de 25 MB." quando um passou do tamanho.
+ * Os [atuais] com os [novos] escolhidos (o anexar do useAnexos do PC): o de mais de 25 MB fica de fora (a escolha mede
+ * o que o app não diz o tamanho, [tamanhoDaEscolha]: o que passa de 25 MB já chega com o tamanho acima do limite, e o
+ * que ficou sem tamanho é medido de novo no envio), e cabem até 10, na ordem. O aviso é "Mande até 10 arquivos de uma vez."
+ * quando um que cabia ficou de fora pelo número, senão "Este arquivo passa de 25 MB." quando um passou do tamanho.
  */
 fun anexosCom(atuais: List<AnexoEscolhido>, novos: List<AnexoEscolhido>): Anexados {
     val cabem = novos.filter { it.tamanho <= MAX_ARQUIVO }

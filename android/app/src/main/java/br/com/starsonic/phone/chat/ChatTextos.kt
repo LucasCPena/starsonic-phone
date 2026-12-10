@@ -210,3 +210,7 @@ const val AVISO_PUBLICO_TEXTO = "Nova mensagem"
 const val SEM_APP_DE_CAMERA = "Este celular não tem um app de câmera."
 const val SEM_APP_PARA_ABRIR = "Nenhum app deste celular abre este arquivo."
 const val NAO_SALVOU = "Não deu para salvar o arquivo. Tente de novo."
+const val NAO_ABRIU = "Não deu para abrir o arquivo. Tente de novo."
+
+/** O texto da falha ao abrir um arquivo: o do servidor, ou [NAO_ABRIU] quando a falha não traz um. */
+internal fun textoDaFalhaAoAbrir(texto: String?): String = texto ?: NAO_ABRIU

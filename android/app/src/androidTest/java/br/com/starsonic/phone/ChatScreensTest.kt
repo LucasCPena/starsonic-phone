@@ -48,8 +48,16 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.rule.GrantPermissionRule
 import br.com.starsonic.phone.chat.AcaoDoAviso
+import br.com.starsonic.phone.chat.AndroidChatAvisos
 import br.com.starsonic.phone.chat.AnexoEscolhido
 import br.com.starsonic.phone.chat.Arquivo
 import br.com.starsonic.phone.chat.AvisoDeGrupo
@@ -62,6 +70,7 @@ import br.com.starsonic.phone.chat.Mensagem
 import br.com.starsonic.phone.chat.Pendente
 import br.com.starsonic.phone.chat.Pessoa
 import br.com.starsonic.phone.chat.SituacaoDoChat
+import br.com.starsonic.phone.chat.TAG_DO_COMPUTADOR
 import br.com.starsonic.phone.chat.TipoDaConversa
 import br.com.starsonic.phone.chat.TipoDaMensagem
 import br.com.starsonic.phone.chat.telas.ChatTab
@@ -71,6 +80,7 @@ import br.com.starsonic.phone.chat.telas.MembrosConteudo
 import br.com.starsonic.phone.chat.telas.NovaConversaConteudo
 import br.com.starsonic.phone.chat.telas.NovoGrupoConteudo
 import br.com.starsonic.phone.chat.telas.PorPessoasConteudo
+import br.com.starsonic.phone.main.MainActivity
 import br.com.starsonic.phone.service.Dot
 import br.com.starsonic.phone.service.Status
 import br.com.starsonic.phone.ui.AccountCard
@@ -112,6 +122,10 @@ import org.junit.runners.MethodSorters
 class ChatScreensTest {
     @get:Rule
     val compose = createComposeRule()
+
+    // O aviso do computador novo só sai com a permissão de notificações (Android 13 ou mais).
+    @get:Rule(order = 1)
+    val notificacoes: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.POST_NOTIFICATIONS)
 
     private val emulator = Emulator(compose)
 
@@ -853,6 +867,34 @@ class ChatScreensTest {
 
         fun add(chamada: String) {
             lista += chamada
+        }
+    }
+
+    @Test
+    fun oAvisoDoComputadorNovoAbreAAbaDoChat() {
+        val app = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val pedidas = CopyOnWriteArrayList<Long>()
+        val avisos = AndroidChatAvisos(app) { conversa ->
+            pedidas.add(conversa)
+            val intent = Intent(app, MainActivity::class.java)
+                .setAction(MainActivity.ACTION_CONVERSA)
+                .putExtra(MainActivity.EXTRA_CONVERSA, conversa)
+                .setFlags(MainActivity.NOTIFICATION_FLAGS)
+            PendingIntent.getActivity(
+                app, conversa.toInt(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+        try {
+            avisos.computadorNovo("RECEPCAO-02", comSom = false)
+            val manager = app.getSystemService(NotificationManager::class.java)
+            val aviso = manager.activeNotifications.firstOrNull { it.tag == TAG_DO_COMPUTADOR }
+            assertTrue("o aviso do computador novo está ativo", aviso != null)
+            val notificacao = aviso!!.notification
+            assertTrue("o toque abre o app", notificacao.contentIntent != null)
+            assertTrue("o toque tira o aviso", notificacao.flags and Notification.FLAG_AUTO_CANCEL != 0)
+            assertEquals("sem conversa", listOf(0L), pedidas.toList())
+        } finally {
+            avisos.limpar()
         }
     }
 

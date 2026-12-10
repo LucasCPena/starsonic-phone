@@ -81,6 +81,7 @@ class AndroidChatAvisos(
             .setSilent(!comSom)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publica())
+            .setContentIntent(abrirConversa(0L)) // sem conversa: leva à aba Chat
             .build()
         manager?.notify(TAG_DO_COMPUTADOR, ID_DA_NOTIFICACAO, notificacao)
         tags.add(TAG_DO_COMPUTADOR)
