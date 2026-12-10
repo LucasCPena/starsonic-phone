@@ -608,6 +608,58 @@ FAKE_TOOLS = {
 }
 
 
+class StoreVariantTest(unittest.TestCase):
+    """As partes do check_apk.py que o check_aab.py também usa, e o que a loja muda."""
+
+    def parse(self, classes):
+        return check_apk.parse_dexdump(io.StringIO(dexdump(classes)))
+
+    def test_the_constants_of_the_store(self):
+        self.assertEqual(check_apk.PERMISSIONS_LOJA,
+                         check_apk.PERMISSIONS - {"android.permission.REQUEST_INSTALL_PACKAGES"})
+        self.assertEqual(check_apk.KEPT, check_apk.KEPT_COMUM + check_apk.KEPT_DO_ATUALIZADOR)
+        self.assertEqual(len(check_apk.KEPT_DO_ATUALIZADOR), 4)
+        self.assertEqual(check_apk.UPDATE_PACKAGE, "Lbr/com/starsonic/phone/update/")
+        for descriptor, *_ in check_apk.KEPT_COMUM:
+            self.assertFalse(descriptor.startswith(check_apk.UPDATE_PACKAGE))
+
+    def test_the_badging_with_the_store_permissions(self):
+        without = BADGING.replace("uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'\n", "")
+        self.assertEqual(check_apk.check_badging(without, VERSION, release=True,
+                                                 permissions=check_apk.PERMISSIONS_LOJA), [])
+        errors = check_apk.check_badging(BADGING, VERSION, release=True, permissions=check_apk.PERMISSIONS_LOJA)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("REQUEST_INSTALL_PACKAGES", errors[0])
+
+    def test_check_dex_with_the_common_entries_and_the_forbidden_prefix(self):
+        classes = dex_classes()
+        del classes[WORKER], classes["Lbr/com/starsonic/phone/update/UpdateStatusReceiver;"]
+        dex = self.parse(classes)
+        self.assertEqual(check_apk.check_dex(dex, None, kept=check_apk.KEPT_COMUM,
+                                             forbidden_prefix=check_apk.UPDATE_PACKAGE), [])
+        self.assertTrue(check_apk.check_dex(dex, None))   # o do link pede o atualizador
+        dex = self.parse(dex_classes())
+        errors = check_apk.check_dex(dex, None, kept=check_apk.KEPT_COMUM, forbidden_prefix=check_apk.UPDATE_PACKAGE)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertTrue(any("UpdateWorker" in error for error in errors))
+        self.assertTrue(any("UpdateStatusReceiver" in error for error in errors))
+        self.assertEqual(check_apk.check_dex(dex, None, kept=check_apk.KEPT_COMUM), [])
+
+    def test_the_zip_checks_with_a_prefix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {"base/" + name: data for name, data in apk_files().items()}
+            path = write_apk(pathlib.Path(tmp) / "app.aab", files, zip_align=None)
+            with zipfile.ZipFile(path) as aab:
+                self.assertEqual(check_apk.check_libraries(aab, ABIS, prefix="base/", what="AAB"), [])
+                self.assertEqual(check_apk.check_alignment(aab, prefix="base/", zip_offsets=False), [])
+                self.assertEqual(check_apk.check_profile(aab, name="base/assets/perfil.ini", what="AAB"), [])
+                self.assertTrue(check_apk.check_alignment(aab, prefix="base/"))   # com o deslocamento, falha
+                self.assertTrue(check_apk.check_libraries(aab, ABIS))   # sem o prefixo, não acha nada
+                errors = check_apk.check_libraries(aab, ("arm64-v8a",), prefix="base/", what="AAB")
+                self.assertIn("base/lib/armeabi-v7a/", errors[0])
+                self.assertIn("o AAB", errors[0])
+
+
 class MainTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -722,6 +774,39 @@ class MainTest(unittest.TestCase):
             code, out, _ = self.run_main()
         self.assertEqual(code, 0)
         self.assertIn("::notice title=check_apk::", out)
+
+    def test_loja_accepts_the_store_apk_without_the_installer_and_the_updater(self):
+        self.write("badging.txt", BADGING.replace(
+            "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'\n", ""))
+        classes = dex_classes()
+        del classes[WORKER], classes["Lbr/com/starsonic/phone/update/UpdateStatusReceiver;"]
+        self.write("dexdump.txt", dexdump(classes))
+        code, out, err = self.run_main("--loja")
+        self.assertEqual(code, 0, err)
+        self.assertIn("loja", out)
+
+    def test_loja_refuses_request_install_packages(self):
+        code, _, err = self.run_main("--loja")
+        self.assertEqual(code, 1)
+        self.assertIn("REQUEST_INSTALL_PACKAGES", err)
+        self.assertIn("sobra", err)
+
+    def test_loja_refuses_a_class_of_the_update_package(self):
+        self.write("badging.txt", BADGING.replace(
+            "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'\n", ""))
+        code, _, err = self.run_main("--loja")
+        self.assertEqual(code, 1)
+        self.assertIn("Lbr/com/starsonic/phone/update/UpdateStatusReceiver;", err)
+        self.assertNotIn("REQUEST_INSTALL_PACKAGES", err)
+
+    def test_without_loja_the_link_apk_still_needs_the_updater(self):
+        # O APK do link continua com a permissão de instalar e as classes do atualizador, igual a antes.
+        self.assertEqual(self.run_main()[0], 0)
+        self.write("badging.txt", BADGING.replace(
+            "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'\n", ""))
+        code, _, err = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("REQUEST_INSTALL_PACKAGES", err)
 
     def test_usage_errors(self):
         self.write("cert.sha256", "nao e um sha-256\n")

@@ -20,8 +20,11 @@
 - Com --dexdump: o que o código nativo e o Android acham pelo nome está no dex com o nome de sempre (KEPT: o R8 do
   release não pode tirar nem renomear) e, com --nm também, cada native do app tem a função da ponte em cada ABI.
 
+- Com --loja (o APK de debug da loja): as permissões são as de PERMISSIONS_LOJA (sem a de instalar apps), o dex só
+  precisa do KEPT_COMUM e nenhuma classe do pacote do atualizador (UPDATE_PACKAGE) pode estar nele.
+
 Uso: check_apk.py APK --version VERSAO --cert-sha256 ARQ --aapt2 BIN --apksigner BIN [--abis ABI...] [--release]
-                  [--nm BIN] [--dexdump BIN]
+                  [--loja] [--nm BIN] [--dexdump BIN]
   --abis  padrão: arm64-v8a armeabi-v7a x86_64 (também separadas por vírgula)
   --nm    o llvm-nm do NDK (lê as três ABIs); --dexdump, o das build-tools
 Código 0 = tudo certo; 1 = algum problema (todos são listados); 2 = uso (argumentos, APK ou arquivo do certificado).
@@ -78,6 +81,8 @@ PERMISSIONS = frozenset((
     "android.permission.ACCESS_BACKGROUND_LOCATION",   # a localização do motorista com o app fechado
     "br.com.starsonic.phone.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",   # do androidx.core
 ))
+# A loja não instala app nenhum: sem a permissão do atualizador.
+PERMISSIONS_LOJA = PERMISSIONS - {"android.permission.REQUEST_INSTALL_PACKAGES"}
 _PERMISSION_RE = re.compile(r"^uses-permission(?:-sdk-\d+)?: name='([^']*)'")
 FORBIDDEN = "MicroSIP"
 NEEDLES = (FORBIDDEN.encode("utf-8"), FORBIDDEN.encode("utf-16-le"))
@@ -90,12 +95,13 @@ _SINK = "Lbr/com/starsonic/phone/engine/EngineSink;"
 _AUDIO = "Lorg/pjsip/PjAudioDevInfo;"
 _NATIVE = "Lbr/com/starsonic/phone/Native;"
 _WORKER = "Lbr/com/starsonic/phone/update/UpdateWorker;"
+UPDATE_PACKAGE = "Lbr/com/starsonic/phone/update/"   # o atualizador: só do sabor link; a loja não leva nenhuma classe
 
 # O que o código nativo e o Android acham pelo nome no dex: o R8 do release não pode tirar nem renomear
 # (proguard-rules.pro, as regras que vêm com as bibliotecas e as que o AGP tira do manifesto).
 # (classe, membro, descritor, padrão): membro None = só a classe; descritor None = qualquer um; o padrão (expressão
 # regular), quando há, vale no lugar do descritor exato.
-KEPT = (
+KEPT_COMUM = (
     # O áudio Oboe do PJSIP (pjmedia/src/pjmedia-audiodev/oboe_dev.cpp): a classe, os métodos e os campos.
     (_AUDIO, "GetCount", "()I", None),
     (_AUDIO, "GetInfo", "(I)Lorg/pjsip/PjAudioDevInfo;", None),
@@ -112,12 +118,17 @@ KEPT = (
     (_SINK, "onCallState", "(III)V", None),
     (_SINK, "onTransfer", "(II)V", None),
     (_SINK, "onLog", "(ILjava/lang/String;)V", None),
-    # O Android acha cada função da ponte pelo nome da classe e do método (Java_<classe>_<método>); as do atualizador
-    # (Task 10) e uma de cada uma das outras classes com natives.
-    (_NATIVE, "parseManifest", "(Ljava/lang/String;Ljava/lang/String;)[Ljava/lang/String;", None),
-    (_NATIVE, "compareVersions", "(Ljava/lang/String;Ljava/lang/String;)I", None),
+    # O Android acha cada função da ponte pelo nome da classe e do método (Java_<classe>_<método>): uma de cada uma
+    # das classes com natives (as do atualizador estão no KEPT_DO_ATUALIZADOR).
     ("Lbr/com/starsonic/phone/engine/NativeSipGateway;", "nativeStart", None, None),
     ("Lbr/com/starsonic/phone/core/LoginFlowHandle;", "nativeCreate", None, None),
+)
+
+# O que só o sabor link tem (o atualizador, Task 10): a loja não leva essas classes (UPDATE_PACKAGE).
+KEPT_DO_ATUALIZADOR = (
+    # As funções da ponte do atualizador (Task 10).
+    (_NATIVE, "parseManifest", "(Ljava/lang/String;Ljava/lang/String;)[Ljava/lang/String;", None),
+    (_NATIVE, "compareVersions", "(Ljava/lang/String;Ljava/lang/String;)I", None),
     # O WorkManager cria o worker pelo nome guardado no banco dele, com o construtor (Context, WorkerParameters); o R8
     # pode renomear a WorkerParameters, que o WorkManager pede pela classe que ele mesmo usa.
     (_WORKER, "<init>", "(Landroid/content/Context;Landroidx/work/WorkerParameters;)V",
@@ -125,6 +136,7 @@ KEPT = (
     # O receptor do instalador do Android vem do manifesto (Task 10).
     ("Lbr/com/starsonic/phone/update/UpdateStatusReceiver;", None, None, None),
 )
+KEPT = KEPT_COMUM + KEPT_DO_ATUALIZADOR
 
 _CLASS_RE = re.compile(r"Class descriptor\s*:\s*'(.+)'$")
 _MEMBER_RE = re.compile(r"#\d+\s*:\s*\(in .+\)$")
@@ -152,19 +164,22 @@ def _short(descriptor):
 # O zip
 
 
-def check_libraries(apk, abis):
-    """As três bibliotecas de cada ABI pedida, e nenhuma pasta lib/ de outra ABI."""
+def check_libraries(apk, abis, prefix="", what="APK"):
+    """As três bibliotecas de cada ABI pedida, e nenhuma pasta lib/ de outra ABI. O prefix é a pasta do módulo (no
+    AAB, base/)."""
     names = set(apk.namelist())
     errors = []
     for abi in abis:
         for library in LIBRARIES:
-            path = "lib/%s/%s" % (abi, library)
+            path = "%slib/%s/%s" % (prefix, abi, library)
             if path not in names:
-                errors.append("o APK não traz %s" % path)
-    found = sorted({name.split("/")[1] for name in names if name.startswith("lib/") and name.count("/") >= 2})
+                errors.append("o %s não traz %s" % (what, path))
+    folder = prefix + "lib/"
+    found = sorted({name.split("/")[folder.count("/")] for name in names
+                    if name.startswith(folder) and name.count("/") >= folder.count("/") + 1})
     for abi in found:
         if abi not in abis:
-            errors.append("o APK traz bibliotecas de uma ABI que não foi pedida: lib/%s/" % abi)
+            errors.append("o %s traz bibliotecas de uma ABI que não foi pedida: %s%s/" % (what, folder, abi))
     return errors
 
 
@@ -178,12 +193,15 @@ def _data_offset(raw, info):
     return info.header_offset + 30 + name_length + extra_length
 
 
-def check_alignment(apk):
-    """16 KB nas .so das ABIs de 64 bits: os PT_LOAD do ELF e, sem compressão, o começo dos dados no zip."""
+def check_alignment(apk, prefix="", zip_offsets=True):
+    """16 KB nas .so das ABIs de 64 bits: os PT_LOAD do ELF e, sem compressão, o começo dos dados no zip (no AAB, sem
+    o zip_offsets: o alinhamento no zip é da Play, ao gerar os APKs)."""
     errors = []
     with tempfile.TemporaryDirectory() as tmp, open(apk.filename, "rb") as raw:
         for info in apk.infolist():
-            parts = info.filename.split("/")
+            if not info.filename.startswith(prefix):
+                continue
+            parts = info.filename[len(prefix):].split("/")
             if len(parts) != 3 or parts[0] != "lib" or parts[1] not in ABIS_64 or not parts[2].endswith(".so"):
                 continue
             path = os.path.join(tmp, "%s-%s" % (parts[1], parts[2]))
@@ -200,7 +218,7 @@ def check_alignment(apk):
             elif min(alignments) < PAGE:
                 errors.append("%s: PT_LOAD alinhados a %s (precisa de %d ou mais: celulares com páginas de 16 KB)"
                               % (info.filename, ", ".join(str(value) for value in alignments), PAGE))
-            if info.compress_type == zipfile.ZIP_STORED:
+            if zip_offsets and info.compress_type == zipfile.ZIP_STORED:
                 offset = _data_offset(raw, info)
                 if offset % PAGE:
                     errors.append("%s: guardada sem compressão no byte %d do APK, fora de um múltiplo de 16 KB"
@@ -208,30 +226,30 @@ def check_alignment(apk):
     return errors
 
 
-def check_forbidden_text(apk):
+def check_forbidden_text(apk, what="APK"):
     """Nenhum "MicroSIP" (exato) no nome nem no conteúdo dos arquivos, em UTF-8 ou UTF-16LE."""
     errors = []
     for info in apk.infolist():
         if info.is_dir():
             continue
         if FORBIDDEN in info.filename or any(needle in apk.read(info) for needle in NEEDLES):
-            errors.append('o APK tem "%s" em %s' % (FORBIDDEN, info.filename))
+            errors.append('o %s tem "%s" em %s' % (what, FORBIDDEN, info.filename))
     return errors
 
 
-def check_profile(apk):
+def check_profile(apk, name=PROFILE, what="APK"):
     """O perfil vai sem os comentários (como no Windows), com a seção [conta]."""
     try:
-        text = apk.read(PROFILE).decode("utf-8")
+        text = apk.read(name).decode("utf-8")
     except KeyError:
-        return ["o APK não traz %s" % PROFILE]
+        return ["o %s não traz %s" % (what, name)]
     except UnicodeDecodeError:
-        return ["%s não está em UTF-8" % PROFILE]
+        return ["%s não está em UTF-8" % name]
     errors = []
     if "[conta]" not in [line.strip() for line in text.splitlines()]:
-        errors.append("%s sem a seção [conta]" % PROFILE)
+        errors.append("%s sem a seção [conta]" % name)
     if ";" in text:
-        errors.append("%s com comentários (;), que ficam fora do APK" % PROFILE)
+        errors.append("%s com comentários (;), que ficam fora do %s" % (name, what))
     return errors
 
 
@@ -239,7 +257,7 @@ def check_profile(apk):
 # As saídas das ferramentas
 
 
-def check_badging(text, version, release):
+def check_badging(text, version, release, permissions=PERMISSIONS):
     """O `aapt2 dump badging`: pacote, versão, SDKs, nomes, as permissões e, no release, sem debuggable."""
     lines = [line.rstrip() for line in text.splitlines()]
     package = next((line for line in lines if line.startswith("package:")), None)
@@ -269,8 +287,8 @@ def check_badging(text, version, release):
             errors.append("a activity de entrada tem label='%s' (esperado label='%s', o nome embaixo do ícone)"
                           % (label.group(1) if label else "", LAUNCHER_LABEL))
     requested = {match.group(1) for match in map(_PERMISSION_RE.match, lines) if match}
-    missing = sorted(PERMISSIONS - requested)
-    extra = sorted(requested - PERMISSIONS)
+    missing = sorted(permissions - requested)
+    extra = sorted(requested - permissions)
     if missing or extra:
         parts = (["falta(m) %s" % ", ".join(missing)] if missing else []) + \
                 (["sobra(m) %s (permissão nova: só com a lista do check_apk.py)" % ", ".join(extra)] if extra else [])
@@ -388,13 +406,19 @@ def jni_name(descriptor, method):
     return "Java_%s_%s" % (_mangle(descriptor[1:-1]), _mangle(method))
 
 
-def check_dex(classes, exports_by_abi):
-    """KEPT no dex e, com as exportações da libstarsonic.so por ABI, a função da ponte de cada native do app."""
+def check_dex(classes, exports_by_abi, kept=KEPT, forbidden_prefix=None):
+    """O `kept` (padrão: KEPT) no dex e, com as exportações da libstarsonic.so por ABI, a função da ponte de cada native
+    do app. Com o forbidden_prefix (a loja: UPDATE_PACKAGE), uma classe que comece por ele é problema."""
     if not classes:
         return ["o dexdump não listou nenhuma classe"]
     errors = []
     missing = []
-    for descriptor, name, signature, pattern in KEPT:
+    if forbidden_prefix:
+        for descriptor in classes:
+            if descriptor.startswith(forbidden_prefix):
+                errors.append("o dex tem a classe %s, do pacote do atualizador (a loja não leva o atualizador)"
+                              % descriptor)
+    for descriptor, name, signature, pattern in kept:
         members = classes.get(descriptor)
         if members is None:
             if descriptor not in missing:
@@ -423,13 +447,17 @@ def check_dex(classes, exports_by_abi):
     return errors
 
 
-def describe_dex(classes, exports_by_abi):
+def describe_dex(classes, exports_by_abi, kept=KEPT):
     """O resumo do que o dex mostrou (para o log e a anotação)."""
     natives = sum(1 for descriptor, members in classes.items() if descriptor.startswith(APP_CLASSES)
                   for _, _, access in members if access & ACC_NATIVE)
     worker = next((kind for name, kind, _ in classes.get(_WORKER, []) if name == "<init>"), "?")
-    text = "dex com as %d entradas que o R8 precisa manter (EngineSink, PjAudioDevInfo, Native, UpdateWorker.<init>%s, " \
-           "UpdateStatusReceiver)" % (len(KEPT), worker)
+    if kept is KEPT:
+        text = "dex com as %d entradas que o R8 precisa manter (EngineSink, PjAudioDevInfo, Native, " \
+               "UpdateWorker.<init>%s, UpdateStatusReceiver)" % (len(kept), worker)
+    else:
+        text = "dex com as %d entradas que o R8 precisa manter (EngineSink, PjAudioDevInfo, NativeSipGateway, " \
+               "LoginFlowHandle) e sem classes do atualizador" % len(kept)
     if exports_by_abi:
         text += "; %d natives do app com a função da ponte em %s" % (natives, ", ".join(exports_by_abi))
     return text
@@ -492,7 +520,8 @@ def _check(apk, args, abis, expected, notes):
     problems += check_profile(apk)
     badging = _run(problems, "aapt2 dump badging", [args.aapt2, "dump", "badging", args.apk])
     if badging is not None:
-        problems += check_badging(badging, args.version, args.release)
+        problems += check_badging(badging, args.version, args.release,
+                                  PERMISSIONS_LOJA if args.loja else PERMISSIONS)
     if args.release:
         tree = _run(problems, "aapt2 dump xmltree",
                     [args.aapt2, "dump", "xmltree", "--file", "AndroidManifest.xml", args.apk])
@@ -523,8 +552,12 @@ def _check(apk, args, abis, expected, notes):
             else:
                 classes = _run_dexdump(problems, args.dexdump, dex)
                 if classes is not None:
-                    problems += check_dex(classes, exports)
-                    notes.append(describe_dex(classes, exports))
+                    if args.loja:
+                        problems += check_dex(classes, exports, KEPT_COMUM, UPDATE_PACKAGE)
+                        notes.append(describe_dex(classes, exports, KEPT_COMUM))
+                    else:
+                        problems += check_dex(classes, exports)
+                        notes.append(describe_dex(classes, exports))
     return problems
 
 
@@ -537,6 +570,8 @@ def main(argv):
     parser.add_argument("--apksigner", required=True)
     parser.add_argument("--abis", nargs="+", default=list(ABIS))
     parser.add_argument("--release", action="store_true", help="o APK de publicação (sem debuggable e sem HTTP)")
+    parser.add_argument("--loja", action="store_true",
+                        help="o APK de debug da loja (sem a permissão de instalar e sem o atualizador)")
     parser.add_argument("--nm", help="llvm-nm (os símbolos exportados da libstarsonic.so)")
     parser.add_argument("--dexdump", help="dexdump (o que o R8 precisa manter no dex)")
     args = parser.parse_args(argv)
@@ -563,6 +598,8 @@ def main(argv):
     summary = ("%s: %s %s (versionCode %d), ABIs %s, %d bibliotecas .so (16 KB nas de 64 bits), sem %s, "
                "certificado SHA-256 %s" % (os.path.basename(args.apk), PACKAGE, args.version, code, ", ".join(abis),
                                            libraries, FORBIDDEN, expected))
+    if args.loja:
+        summary += ", da loja (sem a permissão de instalar apps e sem o atualizador)"
     if args.release:
         summary += ", sem debuggable e sem HTTP sem TLS no manifesto"
     summary = "; ".join([summary] + notes)
