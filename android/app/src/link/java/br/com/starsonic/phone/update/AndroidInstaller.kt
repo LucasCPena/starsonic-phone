@@ -15,6 +15,7 @@ import android.os.Looper
 import android.provider.Settings
 import androidx.core.content.IntentCompat
 import br.com.starsonic.phone.App
+import br.com.starsonic.phone.distribuicao.NomesDaAtualizacao
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -170,8 +171,8 @@ class PreferencesUpdateStore(private val preferences: () -> SharedPreferences) :
             preferences().edit().putLong(KEY_POSTPONED_AT, value).apply()
         }
 
-    private companion object {
-        const val FILE = "atualizacao"
+    internal companion object {
+        const val FILE = NomesDaAtualizacao.PREFERENCIAS
         const val KEY_LAST_CHECK = "ultima-verificacao"
         const val KEY_POSTPONED_VERSION = "adiada-versao"
         const val KEY_POSTPONED_AT = "adiada-em"

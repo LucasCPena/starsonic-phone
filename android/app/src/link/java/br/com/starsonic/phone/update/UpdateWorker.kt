@@ -17,6 +17,7 @@ import androidx.work.WorkerParameters
 import br.com.starsonic.phone.App
 import br.com.starsonic.phone.R
 import br.com.starsonic.phone.core.Manifest
+import br.com.starsonic.phone.distribuicao.NomesDaAtualizacao
 import br.com.starsonic.phone.main.MainActivity
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +37,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
     companion object {
         /** O nome único do trabalho no WorkManager. */
-        const val NAME = "atualizacao"
+        const val NAME = NomesDaAtualizacao.TRABALHO
 
         /**
          * Agenda a verificação de 24 h, a cada começo do processo. Um agendamento que já existe passa a ser este (UPDATE:
@@ -73,7 +74,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
  */
 object UpdateNotification {
     /** O canal das notificações de atualização. */
-    const val CHANNEL_ID = "atualizacao"
+    const val CHANNEL_ID = NomesDaAtualizacao.CANAL
 
     private const val CHANNEL_NAME = "Atualizações"
     private const val ID = 4   // 1: a fixa do serviço; 2: a da ligação recebida; 3: as perdidas

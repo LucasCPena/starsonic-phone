@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- O que só a versão do link tem: a atualização pelo app (spec 7.6.5). A versão da loja deixa a atualização à
+     Google Play e não tem a permissão nem o receptor. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- O APK conferido vai ao instalador do Android, e na primeira vez a pessoa permite que o Starsonic Phone instale
+         apps. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application>
+        <!-- A resposta do instalador do Android à atualização (a sessão do PackageInstaller); só o Android, pelo pedido
+             do app, chega aqui. -->
+        <receiver
+            android:name=".update.UpdateStatusReceiver"
+            android:exported="false" />
+    </application>
+
+</manifest>

@@ -2,8 +2,8 @@
 # Roda uma classe de testes instrumentados do app no emulador (ou celular) que o adb enxerga.
 #
 # Uso: build/android/run-emulator-tests.sh APK TEST_APK CLASSE [ARGS...]
-#   APK       o APK do app (app-debug.apk)
-#   TEST_APK  o APK dos testes (app-debug-androidTest.apk)
+#   APK       o APK do app (app-link-debug.apk)
+#   TEST_APK  o APK dos testes (app-link-debug-androidTest.apk)
 #   CLASSE    a classe de testes (ex.: br.com.starsonic.phone.NativeLoadTest)
 #   ARGS      vão para o `am instrument` como vieram (ex.: -e registrar 10.0.2.2 -e porta 5060)
 #

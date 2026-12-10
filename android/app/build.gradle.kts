@@ -63,6 +63,14 @@ android {
         }
     }
 
+    // As duas versões do app, do mesmo código: o link (a de sempre, com a atualização pelo GitHub) e a loja (a da
+    // Google Play, sem atualizador). Mesmo applicationId, mesmo versionName, mesmo versionCode e mesma chave.
+    flavorDimensions += "distribuicao"
+    productFlavors {
+        create("link") { dimension = "distribuicao" }
+        create("loja") { dimension = "distribuicao" }
+    }
+
     signingConfigs {
         if (releaseSigning.isNotEmpty()) {
             create("release") {
@@ -76,6 +84,8 @@ android {
 
     buildTypes {
         release {
+            // Os símbolos nativos do AAB, para a Google Play mostrar os erros do código nativo com nomes.
+            ndk { debugSymbolLevel = "SYMBOL_TABLE" }
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (releaseSigning.isNotEmpty()) {

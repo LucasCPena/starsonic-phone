@@ -31,6 +31,8 @@ import br.com.starsonic.phone.engine.Transport
 import br.com.starsonic.phone.main.MainActivity
 import br.com.starsonic.phone.update.Decision
 import br.com.starsonic.phone.update.UpdateWorker
+import br.com.starsonic.phone.update.updateInstaller
+import br.com.starsonic.phone.update.updater
 import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.After

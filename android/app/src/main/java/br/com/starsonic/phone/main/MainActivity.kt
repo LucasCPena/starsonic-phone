@@ -97,10 +97,6 @@ import br.com.starsonic.phone.ui.Starsonic
 import br.com.starsonic.phone.ui.StarsonicIcons
 import br.com.starsonic.phone.ui.StarsonicTheme
 import br.com.starsonic.phone.ui.Toast
-import br.com.starsonic.phone.update.UpdateDialog
-import br.com.starsonic.phone.update.UpdateNotification
-import br.com.starsonic.phone.update.UpdateUi
-import br.com.starsonic.phone.update.heldDuringCalls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -154,9 +150,11 @@ import kotlinx.coroutines.withContext
  *   grava a marca de vista (nas preferências da ligação ao chat) e abre as Permissões, que levam para onde a explicação
  *   abriu; o voltar deixa a marca sem gravar, e ela volta na próxima abertura do app ou depois do Sair e do Editar. Os
  *   avisos da localização e a seção das Permissões leem as permissões do Android a cada volta ao app.
- * - A atualização (spec 7.6): cada abertura (onStart) confere o canal, se a última verificação tem mais de 24 h
- *   ([br.com.starsonic.phone.update.Updater]), e o aviso aparece sobre a tela principal (UpdateDialog); a confirmação
- *   do instalador do Android abre daqui, com o app na frente e sem uma ligação (com uma, quando ela acaba).
+ * - A atualização (spec 7.6): cada abertura (onStart) confere o canal, se a última verificação foi há 15 minutos ou
+ *   mais ([br.com.starsonic.phone.distribuicao.Atualizacoes]), e o aviso aparece sobre a tela principal (Aviso); a
+ *   confirmação do instalador do Android abre daqui, com o app na frente e sem uma ligação (com uma, quando ela
+ *   acaba). Só a versão do link se atualiza: na da loja, quem atualiza é a Google Play, e a Atualizacoes dela não faz
+ *   nada disso.
  *
  * A conta gravada é lida fora da thread principal (Keystore e disco), com a tela de abertura na frente. Com a
  * conta, a activity inicia o [SipService] ao abrir e a cada volta ao app (com a conta já no motor, ele não
@@ -300,7 +298,7 @@ class MainActivity : ComponentActivity() {
         // ligação: por cima dela, o "Atualizar" do Android a derrubaria (spec 7.6.3); quando ela acaba, a confirmação vem.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                heldDuringCalls(app.updateInstaller.confirmation, app.calls.state.map { it != null }).collect { confirm ->
+                app.atualizacoes.confirmacoes(app.calls.state.map { it != null }).collect { confirm ->
                     if (confirm != null) openInstaller(confirm)
                 }
             }
@@ -411,12 +409,12 @@ class MainActivity : ComponentActivity() {
         // A lista da empresa confere o servidor do chat ao abrir, se a última conferência foi há 15 minutos ou mais.
         app.agendaDaEmpresa.voltouAoApp()
         // Ao abrir: o canal de atualização, se a última procura foi há 15 minutos ou mais (fora da thread principal).
-        app.updater.onScreen(true)
-        app.updater.checkSoon()
+        app.atualizacoes.naTela(true)
+        app.atualizacoes.procurarAoAbrir()
     }
 
     override fun onStop() {
-        app.updater.onScreen(false)
+        app.atualizacoes.naTela(false)
         super.onStop()
     }
 
@@ -541,7 +539,6 @@ class MainActivity : ComponentActivity() {
         val message by app.calls.endMessage.collectAsState()
         // Os nomes do Recentes e do Rediscar se refazem quando a lista da empresa chega ou muda (a versão dela).
         val nomesMudaram = listaDaEmpresa?.versao
-        val update by app.updater.ui.collectAsState()
         val (redial, redialName) = rememberRedial(app.recents, app.contacts, nomesMudaram)
         var menuOpen by remember { mutableStateOf(false) }
         val chat by app.chat.ui.collectAsState()
@@ -549,10 +546,7 @@ class MainActivity : ComponentActivity() {
         val now = remember(resumes, chat.conversas) { System.currentTimeMillis() }
         // O aviso de atualização (versão nova, download, ligação em andamento, falha), também por cima das telas do
         // chat. Com o aviso da versão nova na tela, a notificação dela sai.
-        update?.let { shown ->
-            if (shown is UpdateUi.Offer) LaunchedEffect(shown) { UpdateNotification.cancel(this@MainActivity) }
-            UpdateDialog(shown, onUpdate = app.updater::accept, onDismiss = app.updater::dismiss)
-        }
+        app.atualizacoes.Aviso()
         val overChat = chatTela
         if (overChat != null) {
             // A tela do chat por cima, sem o cabeçalho (o menu dele, se estava aberto, fecha) e sem a navegação de
@@ -858,7 +852,7 @@ class MainActivity : ComponentActivity() {
     // A confirmação do Android para instalar a versão nova (a pessoa toca em "Atualizar" lá), se outra tela do app não a
     // pegou antes; sai da fila mesmo se não abrir.
     private fun openInstaller(confirm: Intent) {
-        if (!app.updateInstaller.takeConfirmation(confirm)) return
+        if (!app.atualizacoes.tomarConfirmacao(confirm)) return
         try {
             startActivity(confirm)
         } catch (e: ActivityNotFoundException) {

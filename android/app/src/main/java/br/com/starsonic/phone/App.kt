@@ -50,6 +50,9 @@ import br.com.starsonic.phone.data.PasswordCipher
 import br.com.starsonic.phone.data.PreferencesAccountStore
 import br.com.starsonic.phone.data.PreferencesCallSettingsStore
 import br.com.starsonic.phone.data.RecentsStore
+import br.com.starsonic.phone.distribuicao.Atualizacoes
+import br.com.starsonic.phone.distribuicao.NOME_DA_DISTRIBUICAO
+import br.com.starsonic.phone.distribuicao.criarAtualizacoes
 import br.com.starsonic.phone.engine.NativeSipGateway
 import br.com.starsonic.phone.engine.SipGateway
 import br.com.starsonic.phone.engine.Transport
@@ -61,12 +64,6 @@ import br.com.starsonic.phone.service.Connection
 import br.com.starsonic.phone.service.SipService
 import br.com.starsonic.phone.service.Status
 import br.com.starsonic.phone.service.StatusModel
-import br.com.starsonic.phone.update.AndroidInstaller
-import br.com.starsonic.phone.update.HttpUpdateNetwork
-import br.com.starsonic.phone.update.PreferencesUpdateStore
-import br.com.starsonic.phone.update.UpdateChannel
-import br.com.starsonic.phone.update.UpdateWorker
-import br.com.starsonic.phone.update.Updater
 import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
@@ -83,10 +80,10 @@ import okhttp3.OkHttpClient
  * O aplicativo (android:name do manifesto): o que vive com o processo. Ele não sobe o motor nem registra
  * nada: com conta gravada, quem registra é o SipService (Android 12+ não deixa iniciar o serviço em primeiro
  * plano daqui, com o app em segundo plano). Ao começar, liga o caminho das ligações ao log de diagnóstico, anota
- * no log a versão e o aparelho, registra a conta self-managed "Starsonic Phone" no Telecom do Android, agenda a
- * verificação de atualização de 24 h (a que já está agendada fica), lê as configurações de ligação e abre o arquivo da
- * ligação ao chat, fora da thread principal. O resto nasce sob demanda, e o que lê o disco ou o Keystore nunca na
- * thread principal.
+ * no log a versão, a distribuição (link ou loja) e o aparelho, registra a conta self-managed "Starsonic Phone" no
+ * Telecom do Android, começa a atualização (o link agenda a verificação de 24 h; a que já está agendada fica), lê as
+ * configurações de ligação e abre o arquivo da ligação ao chat, fora da thread principal. O resto nasce sob demanda, e
+ * o que lê o disco ou o Keystore nunca na thread principal.
  */
 class App : Application() {
     // O que vive com o processo e roda fora da thread principal: o [status] e a leitura das configurações de ligação.
@@ -96,11 +93,13 @@ class App : Application() {
         super.onCreate()
         CallLog.sink = { line -> diagnostics.append("ligação: $line") }
         diagnostics.append(
-            "app: Starsonic Phone ${BuildConfig.VERSION_NAME} começou, Android ${Build.VERSION.RELEASE} " +
-                "(API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}",
+            linhaDoComeco(
+                BuildConfig.VERSION_NAME, NOME_DA_DISTRIBUICAO, Build.VERSION.RELEASE, Build.VERSION.SDK_INT,
+                Build.MANUFACTURER, Build.MODEL,
+            ),
         )
         telecom.register()
-        UpdateWorker.schedule(this)
+        atualizacoes.comecar()
         // As configurações de ligação: o status as usa na hora em que o serviço começa, na thread principal (a
         // notificação fixa); o arquivo delas é lido antes, aqui, fora dela.
         scope.launch(Dispatchers.IO) { callSettings.settings }
@@ -218,27 +217,10 @@ class App : Application() {
     val profileText: String by lazy { assets.open("perfil.ini").use { String(it.readBytes(), Charsets.UTF_8) } }
 
     /**
-     * O atualizador (spec 7.6): o canal da versão instalada (o de teste para as -rc), com o APK das tags android-v.
-     * Ligação em andamento: qualquer ligação do app (tocando, chamando ou atendida). No build de debug não há canal (um
-     * APK de release, de outra assinatura, nem o atualizaria): só o canal de teste dos testes do emulador.
+     * A atualização do app, que depende da versão: a do link se atualiza pelo GitHub (spec 7.6), e a da loja deixa isso
+     * à Google Play e só limpa o que o link deixou.
      */
-    val updater: Updater by lazy {
-        Updater(
-            core = core,
-            network = HttpUpdateNetwork("$USER_AGENT/${BuildConfig.VERSION_NAME}"),
-            installer = updateInstaller,
-            store = PreferencesUpdateStore(this),
-            installedVersion = BuildConfig.VERSION_NAME,
-            inCall = { calls.state.value != null },
-            cacheDir = { cacheDir },
-            channel = if (BuildConfig.DEBUG) null else UpdateChannel.of(BuildConfig.VERSION_NAME),
-            testChannels = BuildConfig.DEBUG,
-            log = { line -> note("atualização: $line") },
-        )
-    }
-
-    /** A instalação pelo Android: a permissão de instalar apps e a sessão do PackageInstaller. */
-    val updateInstaller: AndroidInstaller by lazy { AndroidInstaller(this) { line -> note("atualização: $line") } }
+    val atualizacoes: Atualizacoes by lazy { criarAtualizacoes(this) }
 
     /** O protocolo da tela Entrar numa conta nova: o padrão do perfil. Lê o disco e o núcleo (JNI). */
     val defaultTransport: Transport by lazy {
@@ -429,3 +411,13 @@ class App : Application() {
         }
     }
 }
+
+/** A linha do começo do app no log de diagnóstico: a versão, a distribuição (link ou loja) e o aparelho. */
+internal fun linhaDoComeco(
+    versao: String,
+    distribuicao: String,
+    android: String,
+    api: Int,
+    fabricante: String,
+    modelo: String,
+): String = "app: Starsonic Phone $versao ($distribuicao) começou, Android $android (API $api), $fabricante $modelo"

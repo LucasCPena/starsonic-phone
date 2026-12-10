@@ -2,6 +2,7 @@ package br.com.starsonic.phone.update
 
 import br.com.starsonic.phone.core.CoreRules
 import br.com.starsonic.phone.core.Manifest
+import br.com.starsonic.phone.distribuicao.NomesDaAtualizacao
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -366,7 +367,7 @@ class Updater(
         const val DOWNLOAD_FAILED = "Não foi possível baixar a atualização. Tentaremos de novo mais tarde."
 
         /** O APK baixado, na pasta de cache do app (cacheDir). */
-        const val APK_NAME = "update.apk"
+        const val APK_NAME = NomesDaAtualizacao.APK
 
         /** O tamanho máximo do versao-android.json e do APK (o mesmo do instalador do Windows). */
         const val MANIFEST_MAX_BYTES = 1024 * 1024

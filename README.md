@@ -137,10 +137,12 @@ Fora do GitHub (Linux, com o JDK 17, o Android SDK, o NDK e o Gradle das versõe
 
 ```bash
 ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/30.0.16248370" bash build/android/build-deps.sh android-deps   # uma vez; demora
-gradle -p android assembleDebug -Pstarsonic.deps="$PWD/android-deps"
+gradle -p android assembleLinkDebug -Pstarsonic.deps="$PWD/android-deps"
 ```
 
-Propriedades do Gradle: `-Pstarsonic.version=X.Y.Z` ou `X.Y.Z-rc.N` (padrão `0.0.0`), `-Pstarsonic.versionCode=N` (`python3 build/android/version_code.py X.Y.Z` dá o de cada versão) e `-Pstarsonic.abis=x86_64` (padrão: as três). O `assembleRelease` sai assinado com as variáveis de ambiente `STARSONIC_KEYSTORE_FILE`, `STARSONIC_KEYSTORE_PASSWORD`, `STARSONIC_KEY_ALIAS` e `STARSONIC_KEY_PASSWORD`; sem elas, sai sem assinatura.
+O app tem duas versões, do mesmo código: `link` (a de sempre, com a atualização pelo GitHub) e `loja` (a da Google Play, sem atualizador). Cada tarefa do Gradle leva o nome da versão: `assembleLinkDebug`, `assembleLinkRelease`, `testLinkDebugUnitTest` e `testLojaDebugUnitTest`.
+
+Propriedades do Gradle: `-Pstarsonic.version=X.Y.Z` ou `X.Y.Z-rc.N` (padrão `0.0.0`), `-Pstarsonic.versionCode=N` (`python3 build/android/version_code.py X.Y.Z` dá o de cada versão) e `-Pstarsonic.abis=x86_64` (padrão: as três). O `assembleLinkRelease` sai assinado com as variáveis de ambiente `STARSONIC_KEYSTORE_FILE`, `STARSONIC_KEYSTORE_PASSWORD`, `STARSONIC_KEY_ALIAS` e `STARSONIC_KEY_PASSWORD`; sem elas, sai sem assinatura.
 
 Testes do motor no Linux:
 

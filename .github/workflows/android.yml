@@ -194,8 +194,8 @@ jobs:
       run:
         shell: bash
     env:
-      APK: android/app/build/outputs/apk/debug/app-debug.apk
-      TEST_APK: android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+      APK: android/app/build/outputs/apk/link/debug/app-link-debug.apk
+      TEST_APK: android/app/build/outputs/apk/androidTest/link/debug/app-link-debug-androidTest.apk
     steps:
       - uses: actions/checkout@v4
 
@@ -241,7 +241,7 @@ jobs:
         run: |
           log="$RUNNER_TEMP/gradle.log"
           status=0
-          gradle -p android --continue testDebugUnitTest assembleDebug assembleDebugAndroidTest \
+          gradle -p android --continue testLinkDebugUnitTest testLojaDebugUnitTest assembleLinkDebug assembleLinkDebugAndroidTest \
             -Pstarsonic.deps="$PWD/android-deps" -Pstarsonic.abis=x86_64 \
             -Pstarsonic.version="$STARSONIC_VERSION" -Pstarsonic.versionCode="$STARSONIC_VERSION_CODE" 2>&1 | tee "$log" || status=$?
           if [ -f "$APK" ] && [ -f "$TEST_APK" ]; then echo "apks=true" >> "$GITHUB_OUTPUT"; fi
@@ -263,7 +263,7 @@ jobs:
           def escape(text):
               return text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
 
-          for path in sorted(glob.glob("android/app/build/test-results/testDebugUnitTest/*.xml")):
+          for path in sorted(glob.glob("android/app/build/test-results/test*DebugUnitTest/*.xml")):
               for case in ET.parse(path).getroot().iter("testcase"):
                   for problem in case.findall("failure") + case.findall("error"):
                       text = (problem.get("message") or problem.text or "").strip()[:1500]
@@ -494,7 +494,7 @@ jobs:
       run:
         shell: bash
     env:
-      RELEASE_APK: android/app/build/outputs/apk/release/app-release.apk
+      RELEASE_APK: android/app/build/outputs/apk/link/release/app-link-release.apk
     steps:
       - uses: actions/checkout@v4
 
@@ -588,7 +588,7 @@ jobs:
         run: |
           log="$RUNNER_TEMP/gradle-release.log"
           status=0
-          gradle -p android assembleRelease -Pstarsonic.deps="$PWD/android-deps" \
+          gradle -p android assembleLinkRelease -Pstarsonic.deps="$PWD/android-deps" \
             -Pstarsonic.version="$STARSONIC_VERSION" -Pstarsonic.versionCode="$STARSONIC_VERSION_CODE" 2>&1 | tee "$log" || status=$?
           if [ "$status" -ne 0 ]; then
             annotate() {
