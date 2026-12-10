@@ -67,11 +67,12 @@ class LojaTest {
             // É o esperado.
         }
 
-        // O trabalho que o link agendou nos testes de antes (o App.onCreate da loja o cancela ao começar).
+        // O trabalho que o link agendou nos testes de antes está no banco do WorkManager, cancelado (o App.onCreate da
+        // loja o cancela ao começar). Sem o trabalho, a conferência não conferiria nada: ele precisa estar lá.
         val work = WorkManager.getInstance(app)
-        emulator.waitUntil("o trabalho de atualização cancelado", 10_000,
+        emulator.waitUntil("o trabalho de atualização do link, cancelado", 10_000,
             details = { "estados: " + states(work) }) {
-            states(work).none { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.RUNNING }
+            states(work).let { it.isNotEmpty() && it.all { state -> state == WorkInfo.State.CANCELLED } }
         }
     }
 

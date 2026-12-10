@@ -844,7 +844,7 @@ Faça no A1, com a localização da empresa ligada e o `2003` marcado. Os dois v
 | Critério | Automático (a cada build) | Neste roteiro |
 |----------|---------------------------|---------------|
 | A versão da loja não tem atualizador: não procura versão nova, não avisa e não tem a permissão de instalar apps nem o receptor do instalador | `AtualizacoesDaLojaTest` (JVM), `check_apk.py` e `check_aab.py` (a lista exata das permissões e a ausência do pacote `update`) | 21.1, 21.2 |
-| A loja limpa o que a versão do link deixou (o trabalho de 24 h, o canal "Atualizações", as preferências e o `update.apk`), mesmo que uma limpeza falhe | `AtualizacoesDaLojaTest` (JVM) | 21.3 |
+| A loja limpa o que a versão do link deixou (o trabalho de 24 h, o canal "Atualizações", as preferências e o `update.apk`), mesmo que uma limpeza falhe | `AtualizacoesDaLojaTest` (JVM), `LojaTest` (emulador, por cima do app do link: o trabalho `atualizacao` está lá e cancelado) | 21.3 |
 | A Play instala a loja por cima do app do link, com a conta, os Recentes e a ligação ao chat | — (precisa da Play e da chave dela) | 21.3 |
 | Uma `-rc` recebe a estável pelo canal de teste e, na estável, procura no canal estável | `UpdateDeciderTest` (`channelUrl`), `test_publicar_canal.py` (a estável vai aos dois canais, e um canal não volta para uma versão mais velha) | 21.4 |
 | A linha "Política de privacidade" da tela Sobre abre a página da política | `AboutAndAccountTest` (emulador: o pedido de abertura) | 21.5 |
