@@ -1,6 +1,6 @@
 # Teste manual do Starsonic Phone (Android)
 
-Faça este roteiro antes de cada versão estável (spec §11.3), com a versão candidata (`android-vX.Y.Z-rc.N`). Use pelo menos dois celulares de marcas diferentes (ex.: Samsung e Motorola; um Xiaomi, se houver), com o Android 9 ou mais novo (de preferência um deles com o Android 14 ou mais novo), e dois ramais de teste: um num servidor por UDP e outro num servidor por TCP. Para as seções 11 a 17 (a 0.2, a 0.2.0-rc.2 e a 0.2.0-rc.3), mais dois ramais de teste na mesma central do ramal do celular (veja a seção 11). Para a seção 18 (a localização, 0.2.1-rc.1), um chat de teste e um PC com o mapa (veja o começo da seção). Para a seção 19 (o chat, 0.2.2-rc.1), dois celulares com esta versão e um PC com o app do Windows, ligados ao mesmo chat de teste (veja o começo da seção). Ramais e senhas de teste ficam fora do repositório. Para as ligações, tenha à mão outro telefone (o outro ramal, o Starsonic Phone no PC ou um celular comum).
+Faça este roteiro antes de cada versão estável (spec §11.3), com a versão candidata (`android-vX.Y.Z-rc.N`). Use pelo menos dois celulares de marcas diferentes (ex.: Samsung e Motorola; um Xiaomi, se houver), com o Android 9 ou mais novo (de preferência um deles com o Android 14 ou mais novo), e dois ramais de teste: um num servidor por UDP e outro num servidor por TCP. Para as seções 11 a 17 (a 0.2, a 0.2.0-rc.2 e a 0.2.0-rc.3), mais dois ramais de teste na mesma central do ramal do celular (veja a seção 11). Para a seção 18 (a localização, 0.2.1-rc.1), um chat de teste e um PC com o mapa (veja o começo da seção). Para a seção 19 (o chat, 0.2.2-rc.1), dois celulares com esta versão e um PC com o app do Windows, ligados ao mesmo chat de teste (veja o começo da seção). Para a seção 21 (a versão da loja e a 0.3.0, 0.3.0-rc.1), o teste interno da Play Console e uma central local de teste (veja o começo da seção). Ramais e senhas de teste ficam fora do repositório. Para as ligações, tenha à mão outro telefone (o outro ramal, o Starsonic Phone no PC ou um celular comum).
 
 Marque cada linha nas colunas A1 e A2 (um celular em cada); na seção 3, faça cada linha no Wi-Fi e no 4G (desligue o Wi-Fi para o 4G). Se algo não sair como o esperado, anote a versão, o celular, o passo e o que apareceu (de preferência com um print da tela) e mande o diagnóstico (Menu → Sobre → Enviar diagnóstico).
 
@@ -677,6 +677,62 @@ Antes, deixe no chat a planilha de três contatos (como no fim do 20.21) e o A1 
 | 20.22 | Na planilha, ponha um quarto contato inventado: "Diego Rocha", número `2008`. Na página da empresa, aperte "Atualizar agora". No A1, não faça nada: deixe o app aberto na aba Contatos, em "Empresa". Depois, repita com um quinto contato, mas com o app **fechado** (saia pelo Voltar e deixe o celular parado, com a tela apagada, sem "Forçar parada"); abra o app uns 10 segundos depois do "Atualizar agora". | A página mostra "Atualizada às HH:MM · 4 contatos". No A1, o "Diego Rocha" aparece no "Empresa" em poucos segundos, sem tocar em nada. No segundo caso, o contato novo já está na lista quando o app abre, sem esperar 15 minutos. A linha das Configurações mostra a contagem e a hora novas. | ☐ |
 | 20.23 | Na página da empresa, aperte "Tirar a lista". No A1, olhe a aba Contatos sem tocar em nada (e, em outra tentativa, com o app fechado, abrindo-o uns 10 segundos depois). | A lista sai do celular em poucos segundos: a aba Contatos volta a ser a de antes, sem as pílulas e sem a etiqueta, e a linha "Lista da empresa" some das Configurações. Cole o link de novo, aperte "Salvar" e espere a lista voltar ao A1. | ☐ |
 
+## 21. A versão da loja e a 0.3.0 (0.3.0-rc.1)
+
+A 0.3.0 é a primeira versão estável e a primeira da Google Play. O app passa a ter duas versões do mesmo código: a do **link** (o APK do GitHub, que se atualiza por lá) e a da **loja** (a da Play, sem atualizador). Esta seção confere a da loja, a troca do link pela loja, a atualização de uma `-rc` para a estável e os consertos que vieram junto. Faça com **dois celulares** (A1 e A2). A localização, o chat e a lista da empresa (seções 18 a 20) valem nas duas versões; aqui entram só os consertos novos deles.
+
+O que você precisa, tudo fora do repositório:
+- **O teste interno da Play Console** com o pacote `StarsonicPhone-android-0.3.0-rc.1.aab` (baixado do release `android-v0.3.0-rc.1` e enviado por quem cuida da loja), e o e-mail de cada celular na lista de testadores. A primeira versão só chega com o passo da chave da Play feito (README, "Chave de assinatura"): sem ele, o 21.3 não instala.
+- **O chat de teste e um PC** com o app do Windows, como nas seções 18 e 19: a empresa **ACME Comércio Ltda** com a localização ligada e o expediente cobrindo o teste, o ramal `2003` ("Bruno Lima") **marcado** com "Manda a localização", o `2001` ("Ana Prado") também marcado, e a **Ana Souza**, aqui no ramal `2005`, com o chat no PC e no A2.
+- **O A1** com o app **do link numa versão mais velha** que a `0.3.0-rc.1` (por exemplo, a `0.2.3-rc.2`, instalada pelo APK do release), entrado com o ramal `2003` e o nome `Bruno Lima`, ligado ao chat (como no 19.3) e com algumas ligações nos Recentes. A versão do link e a da loja têm o mesmo `versionCode`: a Play só oferece "Atualizar" por cima de um app do link **mais velho**.
+- **O A2** sem o app, para o 21.1 e o 21.2. Para o 21.4, o A2 com a `0.3.0-rc.1` **do link** (o APK do release), instalada à mão.
+- **Uma central local de teste** que recusava a ligação do celular (a que não aceitava a oferta com texto em tempo real) e a central em nuvem de teste da seção 3, com um ramal de cada uma e um segundo ramal em cada, para ligar entre eles.
+- **Os arquivos:** um de uns 20 MB, um de mais de 25 MB e um PDF pequeno.
+- Para o 21.4: a `0.3.0` já publicada (a tag `android-v0.3.0`), para ela estar no `canal-teste-android`.
+
+### Instalar pela loja
+
+| # | Passo | Resultado esperado | A1 | A2 |
+|---|-------|--------------------|----|----|
+| 21.1 | No A2 (sem o app), abra o convite do teste interno da Play, toque em "Instalar" e abra o app. Entre com o ramal `2005` e siga a tela Permissões. Vá a Menu → Sobre. Depois, nas configurações do Android, procure Apps → "Acesso especial a apps" (o nome muda de marca para marca) → "Instalar apps desconhecidos". | Instala e abre como o app do link: Entrar, Permissões e conta funcionam. O Sobre mostra `0.3.0-rc.1`. Na lista "Instalar apps desconhecidos", o Starsonic Phone **não aparece** (o app da loja não tem essa permissão). | | ☐ |
+| 21.2 | No A2, deixe o app aberto por uns 2 minutos, feche e abra de novo, e repita 15 minutos depois. Olhe a tela principal e, nas configurações do Android, Apps → Starsonic Phone → Notificações. | Nenhum aviso "Nova versão do Starsonic Phone disponível". A lista de notificações do app não tem a categoria "Atualizações". Quem avisa de versão nova é a loja. | | ☐ |
+| 21.3 | No A1 (o app do link mais velho, com a conta, os Recentes e a ligação ao chat), abra a página do app no teste interno da Play e toque em "Atualizar". Abra o app. Depois, vá a Menu → Configurações → Chat da empresa, à aba Recentes e a Menu → Sobre. | A Play atualiza por cima, sem desinstalar. O app abre já entrado com o ramal `2003`, sem pedir a senha. Os Recentes são os de antes. O Chat da empresa diz "Ligado ao chat da ACME Comércio Ltda.", sem pedir o código de novo. O Sobre mostra `0.3.0-rc.1`. Nenhum aviso de versão nova. Se o app do link já tinha mostrado a notificação "Atualizações" (como no 7.11), a categoria some das notificações do app. Se a Play disser que não dá para atualizar por causa da assinatura, **pare**: a chave da Play não é a do link (o passo da chave do README). | ☐ | |
+| 21.4 | Com a `0.3.0` já publicada, no A2 (com a `0.3.0-rc.1` do link, entrado e com as Permissões feitas), feche o app e abra de novo. Quando o aviso aparecer, toque em "Atualizar" e confirme no Android. Depois, abra o app de novo e, 15 minutos depois, mais uma vez. | A `0.3.0-rc.1` procura no canal de teste e vê a `0.3.0`: "Nova versão do Starsonic Phone disponível (0.3.0). Atualizar agora?". Depois de atualizar, o Sobre mostra `0.3.0`, e a conta continua lá, sem pedir a senha. Já na estável, o app procura no canal estável: nas aberturas seguintes, nenhum aviso, e o diagnóstico tem "atualização: nada novo (publicada 0.3.0, instalada 0.3.0)" (a linha só sai se o canal estável já tiver a `0.3.0` ou mais nova). Se a `0.3.0` ainda não saiu, pule este passo. | | ☐ |
+
+### A política de privacidade e o diagnóstico
+
+| # | Passo | Resultado esperado | A1 | A2 |
+|---|-------|--------------------|----|----|
+| 21.5 | No A1, vá a Menu → Sobre e olhe as linhas entre "Telefone de suporte" e "Código-fonte". Toque em "Política de privacidade". | Há a linha **"Política de privacidade"**, com o texto `starsonic.com.br/politica-de-privacidade-app`. O toque abre o navegador em `https://starsonic.com.br/politica-de-privacidade-app`, com a página carregada (confira o que ela diz contra `docs/privacidade-android-loja.md`). | ☐ | |
+| 21.6 | Nos dois celulares, Menu → Sobre → Enviar diagnóstico (para o Gmail ou o WhatsApp) e abra o arquivo. Olhe a primeira linha. No A2, faça uma vez com a loja (depois do 21.2) e outra com o app do link (no 21.4, antes de atualizar). | No app da loja, a primeira linha é do tipo `app: Starsonic Phone 0.3.0-rc.1 (versão da loja) começou, Android …`, e o arquivo não tem linhas "atualização:". No app do link, a linha diz `(versão do link)`. | ☐ | ☐ |
+
+### Os consertos do chat
+
+Estes três valem para o app do link e para o da loja. Faça com o chat de teste e o PC.
+
+| # | Passo | Resultado esperado | A1 | A2 |
+|---|-------|--------------------|----|----|
+| 21.7 | No A1, numa conversa, toque no clipe → "Arquivo" e escolha o arquivo **de mais de 25 MB**. Se houver um app de arquivos que não diga o tamanho (alguns apps de nuvem), escolha-o por ele. Depois, escolha o de uns 20 MB. | O de mais de 25 MB: "Este arquivo passa de 25 MB.", e ele não vira anexo (nada é enviado). O de uns 20 MB anexa e vai (como no 19.20). Se nenhum app do celular esconder o tamanho, o primeiro caso vale só com o app de arquivos comum: anote. | ☐ | |
+| 21.8 | No PC, entre no chat da Ana Souza (ramal `2005`) em **outro computador**, que ela ainda não usou (como no 22.30 do roteiro do Windows). No A2, com o app **fechado** (saia pelo Voltar e apague a tela), espere o aviso e toque nele. | Chega a notificação "Seu chat entrou em outro computador: <nome do PC>". O toque **abre o app na aba Chat** (antes, o toque não abria nada). Com o app na frente, a faixa com o mesmo texto aparece na lista, como antes. | | ☐ |
+| 21.9 | A Ana, no PC, cria um grupo com o Bruno e manda o PDF pequeno. No A1, sem tocar no arquivo, a Ana tira o Bruno do grupo; no mesmo instante, toque no arquivo, antes de a lista mudar. | O aviso **"Não deu para abrir o arquivo. Tente de novo."** aparece por uns segundos (antes, nada aparecia). Um arquivo vencido continua com "Arquivo expirado", e sem rede, com o aviso de sem conexão. A falha é difícil de provocar com o servidor de teste: se não conseguir, anote "não provocado" (o texto tem teste automático, o `ChatTextosTest`). | ☐ | |
+
+### Os consertos da localização
+
+Faça no A1, com a localização da empresa ligada e o `2003` marcado. Os dois valem para as duas versões.
+
+| # | Passo | Resultado esperado | A1 | A2 |
+|---|-------|--------------------|----|----|
+| 21.10 | No A1, num celular que ainda não viu a explicação (instale de novo, ou ligue o celular ao chat de novo, como no 18.26 e no 18.27), abra o app. Toque em "Continuar" na explicação e, na tela Permissões, olhe a seção "Para a localização". Toque em "Permitir" na localização precisa e volte ao app. Repita o abrir e voltar das Permissões umas 5 vezes. | A explicação abre uma vez. Depois do "Continuar", a tela Permissões **mostra a seção "Para a localização"** (com "Localização precisa" e "Localização o tempo todo") e ela **não some** depois de uns segundos nem ao voltar da janela do Android. | ☐ | |
+| 21.11 | No A1, já com a explicação vista pelo `2003`, use Menu → Configurações → o lápis de Editar conta, troque para o ramal `2001` (o nome "Ana Prado", marcado), ponha a senha dele e toque em Entrar. Abra Menu → Configurações → Permissões e bateria. Depois, Editar de novo, com o mesmo ramal `2001` e só o nome trocado. | Com o ramal novo, a explicação "A sua empresa ligou a localização" abre **de novo**, para a conta nova: a marca de "vista" é de quem a viu (o `2003`) e não vale para o `2001`. A seção "Para a localização" das Permissões e o pedido do Android só vêm depois do "Continuar" dela. Com o mesmo ramal e só o nome trocado, a explicação **não** volta. | ☐ | |
+
+### As ligações para uma central local
+
+| # | Passo | Resultado esperado | A1 | A2 |
+|---|-------|--------------------|----|----|
+| 21.12 | Entre no A1 com um ramal da **central local de teste**. Ligue para o segundo ramal dela e atenda lá. Fale nos dois sentidos por uns 20 segundos. Depois, ligue do outro ramal para o A1 e atenda. | A ligação **toca, completa e tem áudio nos dois sentidos**, tanto a que o A1 faz quanto a que ele recebe (antes, essa central recusava a ligação feita pelo celular). | ☐ | |
+| 21.13 | Na mesma ligação, toque em "Espera" e aguarde uns 10 segundos. Toque de novo no botão da espera, para retomar. | A ligação fica em espera e **volta** com o áudio nos dois sentidos, sem cair. A central local não recusa a espera nem a retomada. | ☐ | |
+| 21.14 | Repita o 21.12 e o 21.13 num ramal da **central em nuvem de teste** (a da seção 3). | O mesmo: a central em nuvem continua ligando, em espera e retomando como antes. | ☐ | |
+
 ## Onde cada critério de sucesso é verificado
 
 | Critério (spec §3) | Automático (a cada build) | Neste roteiro |
@@ -782,3 +838,18 @@ Antes, deixe no chat a planilha de três contatos (como no fim do 20.21) e o A1 
 |----------|---------------------------|---------------|
 | Com o aviso do chat, o celular confere a lista na hora; o aviso com a versão que o celular já tem não faz pedido | `AgendaDaEmpresaTest` (JVM), `AgendaFlowTest` (passo 7: a planilha trocada no meio do teste e a lista nova no celular em até 30 segundos, sem reabrir o app) | 20.7, 20.22, 20.23 |
 | A planilha de teste que continua no ar, trocada pelo `/trocar`, que pede o "Atualizar agora" | `test_chat_de_teste.py` (`PlanilhaNoArTest`, `ProcessoDaPlanilhaTest`) | 20.22 |
+
+### Critérios da 0.3.0-rc.1 (a versão da loja e a estável, desenho da 0.3.0)
+
+| Critério | Automático (a cada build) | Neste roteiro |
+|----------|---------------------------|---------------|
+| A versão da loja não tem atualizador: não procura versão nova, não avisa e não tem a permissão de instalar apps nem o receptor do instalador | `AtualizacoesDaLojaTest` (JVM), `check_apk.py` e `check_aab.py` (a lista exata das permissões e a ausência do pacote `update`) | 21.1, 21.2 |
+| A loja limpa o que a versão do link deixou (o trabalho de 24 h, o canal "Atualizações", as preferências e o `update.apk`), mesmo que uma limpeza falhe | `AtualizacoesDaLojaTest` (JVM) | 21.3 |
+| A Play instala a loja por cima do app do link, com a conta, os Recentes e a ligação ao chat | — (precisa da Play e da chave dela) | 21.3 |
+| Uma `-rc` recebe a estável pelo canal de teste e, na estável, procura no canal estável | `UpdateDeciderTest` (`channelUrl`), `test_publicar_canal.py` (a estável vai aos dois canais, e um canal não volta para uma versão mais velha) | 21.4 |
+| A linha "Política de privacidade" da tela Sobre abre a página da política | `AboutAndAccountTest` (emulador: o pedido de abertura) | 21.5 |
+| O diagnóstico diz "versão da loja" ou "versão do link" | `LinhaDoComecoTest`, `AtualizacoesDaLojaTest` e `DistribuicaoDoLinkTest` (JVM) | 21.6 |
+| O arquivo de mais de 25 MB que o app de origem não mede é recusado; a notificação do computador novo abre a aba Chat; o arquivo que não abre mostra "Não deu para abrir o arquivo. Tente de novo." | `TamanhoDaEscolhaTest` e `ChatTextosTest` (JVM), `ChatScreensTest` (emulador: `oAvisoDoComputadorNovoAbreAAbaDoChat`) | 21.7 a 21.9 |
+| A marca da explicação da localização vale só para a conta de agora, e uma leitura atrasada não esconde a seção "Para a localização" | `ExplainScreenTest` (`aMarcaValeSoParaORamalQueEntrouNoChat`, `aLeituraSoSobeAMarca`), `ChatStoreTest` (`testEntrouComoLidoSemACifra`) | 21.10, 21.11 |
+| Nenhuma oferta nem resposta do telefone leva o texto em tempo real (`m=text`), nas ligações novas, na espera e na retomada | `test_engine_calls.cpp` e `test_engine_hold.cpp` (`phone_tests`), `CallFlowTest` (emulador) | 21.12 a 21.14 |
+| As duas versões do app (`link` e `loja`) saem do mesmo código, com o mesmo `applicationId`, o mesmo `versionCode` e a mesma chave; o pacote da loja é conferido antes de ir ao release | `check_apk.py`, `check_aab.py` e o job `publicar` do `android-release` | 21.3 |

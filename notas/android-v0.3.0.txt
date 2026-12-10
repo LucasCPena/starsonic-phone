@@ -1,0 +1,1 @@
+A primeira versão estável do Starsonic Phone para Android: a política de privacidade na tela Sobre, as ligações que algumas centrais locais recusavam e correções no chat e na localização.

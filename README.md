@@ -117,6 +117,8 @@ O app para Android (etapa 1: APK de teste, baixado do GitHub) é escrito do zero
 
 A 0.2 ("ramal completo") acrescenta a segunda ligação (atender, alternar, a em espera volta sozinha ao desligar a ativa), a transferência com consulta, a conferência a três (feita no celular, na mesa de áudio do PJSIP) e os contatos do celular (a aba Contatos, as sugestões ao digitar e o nome do contato nas ligações; os contatos são lidos na hora e nunca saem do aparelho — [o que mudou para a LGPD](docs/privacidade-android-0.2.md)). Está na [especificação da 0.2](docs/superpowers/specs/2026-10-16-starsonic-phone-android-0.2-design.md) e no [plano](docs/superpowers/plans/2026-10-16-android-0-2-ramal-completo.md). O perfil (`branding/perfil.ini`) ganhou `ddi` e `prefixo_externo` na `[conta]`, para os números dos contatos (o `+55` sai; um prefixo de linha externa, se a central exigir, entra na frente dos números com mais de 6 dígitos).
 
+A 0.3 é a primeira versão estável e a primeira da Google Play. O app passa a ter duas versões do mesmo código, a do **link** (o APK do GitHub, com a atualização pelo próprio app) e a da **loja** (o pacote da Play: não fala com o GitHub, não tem a permissão de instalar apps e apaga o que a versão do link deixou). A tela Sobre ganha a linha "Política de privacidade". Também traz três consertos do chat (o arquivo grande sem tamanho, a notificação do computador novo e o arquivo que não abre), dois da localização (a explicação vale só para a conta de agora) e as ligações para centrais locais que recusavam a oferta com texto em tempo real. O que a versão da loja é e o que sai do celular está em [`docs/privacidade-android-loja.md`](docs/privacidade-android-loja.md), e o teste dela, na seção 21 do [roteiro](docs/teste-manual-android.md).
+
 ### Organização
 
 | Pasta | Conteúdo |
@@ -126,8 +128,10 @@ A 0.2 ("ramal completo") acrescenta a segunda ligação (atender, alternar, a em
 | `tests/phone/` | Testes do motor no Linux, contra o registrador SIP falso (`tests/smoke/fake_registrar.py`) |
 | `build/android/` | PJSIP, Opus e Oboe para o Android (`build-deps.sh`), `versionCode` (`version_code.py`), conferência do APK (`check_apk.py`), código-fonte completo (`make_source_bundle.sh`), os scripts dos testes no emulador e o SHA-256 do certificado da chave (`signing-cert.sha256`) |
 | `build/linux/` | pjproject para o Linux (os testes do motor) |
-| `docs/teste-manual-android.md` | Roteiro do teste manual (as seções 11 a 15 são da 0.2) |
+| `docs/teste-manual-android.md` | Roteiro do teste manual (as seções 11 a 15 são da 0.2; a 21, da versão da loja e da 0.3.0) |
 | `docs/privacidade-android-0.2.md` | O que mudou para a LGPD na 0.2 (os contatos do celular) |
+| `docs/privacidade-android-loja.md` | A versão da loja (0.3.0): o que tem de diferente, a política na tela Sobre e o resumo do que sai do celular, para a Segurança dos dados da Play |
+| `notas/android-v<versão>.txt` | O texto curto do aviso de atualização de cada versão estável (e das `-rc`) |
 
 ### Como compilar
 
