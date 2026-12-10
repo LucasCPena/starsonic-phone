@@ -1,7 +1,7 @@
 # A versão estável do celular e a Play Store (Android 0.3.0) — especificação de design
 
 - **Data:** 10/12/2026
-- **Status:** espera a aprovação do responsável.
+- **Status:** aprovada pelo responsável em 10/12/2026, às 10:17 ("pode seguir").
 - **Versões alvo:**
   - **O app do Android 0.3.0**, a primeira versão estável. Antes dela sai a `0.3.0-rc.1`, para teste.
   - **O servidor do chat não muda.** O app do Windows também não muda nesta entrega: o conserto do motor (seção 5.2,
