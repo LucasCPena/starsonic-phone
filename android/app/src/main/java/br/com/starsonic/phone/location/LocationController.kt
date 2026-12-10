@@ -34,6 +34,12 @@ data class LocationUi(
 )
 
 /**
+ * O celular manda a posição: a empresa ligou a localização, ele está ligado ao chat e a pessoa tem a marca. É o que as
+ * telas leem para a explicação, a seção "Para a localização" das Permissões e os avisos da faixa.
+ */
+internal fun mandaAPosicao(ui: LocationUi): Boolean = ui.empresa != null && ui.ligada && ui.manda
+
+/**
  * A localização do motorista (spec 4.2): consulta o servidor do chat, liga e desliga o GPS e manda a posição.
  *
  * - **As consultas** (`GET /localizacao`) vêm no [start], no [consultarAgora] e depois na [proximaConsulta]: a de cada
@@ -51,9 +57,10 @@ data class LocationUi(
  *   em que o GPS ou o Keystore responderam.
  * - **Antes de cada consulta e de cada envio, entra no chat** como a conta de agora ([ChatLinker.entrarSePreciso]).
  *   Com outra pessoa no celular, consulta antes e só manda se ela localiza. Sem ligação ou sem conta, para tudo, e
- *   a ui perde a empresa. A consulta que não consegue entrar como a conta de agora esquece o estado e as marcas da
- *   pessoa de antes (o GPS fica de fora até a entrada dar certo); no envio, a posição espera a volta seguinte. A
- *   empresa da ligação gravada vai à ui antes de entrar: uma entrada lenta não mostra o celular como desligado.
+ *   a ui perde a empresa. Com a conta de outro ramal, a consulta esquece o estado e as marcas da pessoa de antes já
+ *   antes de entrar; a que não consegue entrar como a conta de agora também (o GPS fica de fora até a entrada dar
+ *   certo); no envio, a posição espera a volta seguinte. A empresa da ligação gravada vai à ui antes de entrar: uma
+ *   entrada lenta não mostra o celular como desligado.
  * - **Sem fila:** de uma posição que não foi, fica só a mais nova, para a volta seguinte. Ela vai com a idade da hora
  *   do envio (a que ela tinha ao chegar ao app mais o tempo que esperou), e a que passaria de
  *   [Envios.POSICAO_MAIS_VELHA] sai sem ir. Uma posição com um número que não é finito, ou tirada antes de o ciclo
@@ -156,6 +163,11 @@ class LocationController(
     private fun consultar() {
         consulta?.cancel()
         consulta = null
+        // A conta de outro ramal (o Editar): o estado e as marcas são da pessoa de antes, e saem já, antes da entrada
+        // no chat como a nova, que pode demorar. Nenhuma tela mostra a localização da de antes como se fosse da nova
+        // (spec 5.2, ponto 5), e, se o chat da empresa entrar antes (a entrada daqui volta JaEstava), nada segue as
+        // marcas dela.
+        if (!linker.entrouComoORamalDaConta()) outraPessoa()
         lerAcesso()
         // A empresa da ligação gravada vai à ui antes da entrada, que pode demorar: o celular ligado não aparece
         // desligado (e o Chat da empresa não pede o código de novo, o que deixaria outro aparelho no chat).

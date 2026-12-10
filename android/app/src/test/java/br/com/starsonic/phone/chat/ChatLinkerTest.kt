@@ -258,6 +258,40 @@ class ChatLinkerTest {
     }
 
     @Test
+    fun testEntrouComoORamalDaConta() {
+        assertFalse(linker.entrouComoORamalDaConta())                    // sem conta nem ligação
+        contas.save(comNome)
+        store.save(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", null))
+        assertFalse(linker.entrouComoORamalDaConta())                    // ligado, ainda sem entrar
+        assertEquals(Entrada.Entrou, linker.entrarSePreciso())
+        assertTrue(linker.entrouComoORamalDaConta())
+        contas.save(comNome.copy(nome = "Bruno L. Lima"))                // o mesmo ramal com outro nome: a mesma pessoa
+        assertTrue(linker.entrouComoORamalDaConta())
+        contas.save(comNome.copy(ramal = "2003"))                        // o Editar para outro ramal, antes da entrada
+        assertFalse(linker.entrouComoORamalDaConta())
+        assertEquals(listOf("entrar:2001:Bruno Lima"), api.chamadas)     // a pergunta só lê: não entra
+    }
+
+    @Test
+    fun testEntrouComoORamalDaContaNaoEsperaAEntrada() {
+        contas.save(comNome)
+        store.save(ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima", PESSOA))
+        contas.save(comNome.copy(ramal = "2003"))
+        val solta = CountDownLatch(1)
+        api.entrarEsperaPor = solta
+        val entrada = Thread { linker.entrarSePreciso() }
+        entrada.start()
+        assertTrue(api.entrarComecou.await(10, TimeUnit.SECONDS))
+        // A entrada como o 2003 está na rede, com a trava: a pergunta responde já, com o que está gravado.
+        val antes = System.nanoTime()
+        assertFalse(linker.entrouComoORamalDaConta())
+        assertTrue("a pergunta esperou a entrada", System.nanoTime() - antes < TimeUnit.SECONDS.toNanos(5))
+        solta.countDown()
+        entrada.join(10_000)
+        assertTrue(linker.entrouComoORamalDaConta())
+    }
+
+    @Test
     fun testEntrarDeNovoMesmoJaTendoEntrado() {
         contas.save(comNome)
         val entrou = ChatLink("chave-secreta-de-teste", "ACME Comércio Ltda", "2001\nBruno Lima", PESSOA)

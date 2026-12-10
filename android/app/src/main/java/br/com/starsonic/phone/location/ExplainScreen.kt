@@ -90,10 +90,11 @@ fun ExplainScreen(empresa: String, expediente: String, onContinue: () -> Unit) {
 
 /**
  * A explicação vem antes das Permissões (o "aviso em destaque" vem antes do pedido do Android, spec 3.2): o celular
- * manda a posição ([manda]: a empresa ligou a localização e marcou a pessoa) e a pessoa ainda não a viu ([vista]). Vale
- * para a que abre sozinha na tela principal e para o Permissões e bateria das Configurações.
+ * manda a posição ([manda]: a empresa ligou a localização e marcou a pessoa) e a pessoa ainda não a viu ([vista]
+ * false). Com [vista] null (o celular ainda não entrou no chat como a conta de agora, [vistaSeJaEntrou]), ela não vem.
+ * Vale para a que abre sozinha na tela principal e para o Permissões e bateria das Configurações.
  */
-internal fun explicaAntes(manda: Boolean, vista: Boolean): Boolean = manda && !vista
+internal fun explicaAntes(manda: Boolean, vista: Boolean?): Boolean = manda && vista == false
 
 /**
  * A marca da explicação só vale para a conta de agora: o ramal de [entrouComo] ("<ramal>\n<nome>", o que vem antes da
@@ -101,6 +102,15 @@ internal fun explicaAntes(manda: Boolean, vista: Boolean): Boolean = manda && !v
  */
 internal fun vistaPelaConta(marca: Boolean, entrouComo: String?, ramal: String?): Boolean =
     marca && entrouComo != null && ramal != null && entrouComo.substringBefore('\n') == ramal
+
+/**
+ * A marca da explicação para a conta de agora ([vistaPelaConta]), ou null enquanto o celular não entrou no chat como
+ * ela: o ramal de [entrouComo] não é o [ramal] da conta (o Editar para outro ramal, com a entrada ainda por vir). Até
+ * lá, a ui da localização ainda pode ser a da pessoa de antes, e não se sabe se a nova manda: nada da localização
+ * aparece por ela (spec 5.2, ponto 5). Sem conta ([ramal] null), como em [vistaPelaConta].
+ */
+internal fun vistaSeJaEntrou(marca: Boolean, entrouComo: String?, ramal: String?): Boolean? =
+    if (ramal != null && entrouComo?.substringBefore('\n') != ramal) null else vistaPelaConta(marca, entrouComo, ramal)
 
 /** A leitura da marca só a sobe: uma leitura que acaba depois do Continuar não a desfaz. Só o [endLogin] a desce. */
 internal fun vistaDepoisDaLeitura(atual: Boolean, lida: Boolean): Boolean = atual || lida

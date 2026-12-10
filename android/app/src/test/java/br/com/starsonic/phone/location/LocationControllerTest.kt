@@ -94,6 +94,28 @@ class LocationControllerTest {
         api.aoEntrar = SemRede
     }
 
+    // O que as telas decidiriam agora, como a MainActivity, com a ui do controlador e a marca lida para a conta de
+    // agora: a explicação abre antes das Permissões, e a seção "Para a localização" delas (com os avisos da faixa)
+    // aparece.
+    private fun abreAExplicacao(): Boolean = explicaAntes(mandaAPosicao(ui), marcaLida())
+
+    private fun mostraASecao(): Boolean = localizacaoLiberada(mandaAPosicao(ui), marcaLida() == true)
+
+    private fun marcaLida() = vistaSeJaEntrou(chatStore.explicacaoVista(), chatStore.entrouComo(), contas.load()?.ramal)
+
+    // A pessoa de antes (o 2001) localiza e já viu a explicação.
+    private fun pessoaDeAntesLocalizando() {
+        ligar()
+        chatStore.marcarExplicacaoVista()
+        source.proxima = ::andando
+        comecar()
+        assertTrue(mandaAPosicao(ui))
+        assertFalse(abreAExplicacao())
+    }
+
+    // O Editar grava a conta do 2003, a "Ana Prado".
+    private fun editarParaOutroRamal() = contas.save(conta.copy(ramal = "2003", nome = "Ana Prado"))
+
     @Test
     fun testConsultaAoComecar() {
         ligar(entrou = false)
@@ -776,6 +798,80 @@ class LocationControllerTest {
     }
 
     @Test
+    fun testEditarParaOutroRamalNadaDaLocalizacaoAntesDeEntrar() {
+        pessoaDeAntesLocalizando()
+        editarParaOutroRamal()
+        // A consulta do Editar entra no chat como o 2003, e a entrada demora (a rede lenta): no meio dela, a tela
+        // principal e o Permissões e bateria decidem com a ui e a marca de agora.
+        var naEntrada: LocationUi? = null
+        var abriaNaEntrada: Boolean? = null
+        var secaoNaEntrada: Boolean? = null
+        api.duranteAEntrada = {
+            naEntrada = ui
+            abriaNaEntrada = abreAExplicacao()
+            secaoNaEntrada = mostraASecao()
+        }
+        controller.consultarAgora()
+        clock.advance()
+        // Antes da entrada, as marcas da pessoa de antes já saíram: nada da localização aparece pela nova (spec 5.2,
+        // ponto 5), e nenhum "Continuar" fica antes da entrada, que tiraria a marca dele.
+        assertFalse(naEntrada!!.manda)
+        assertEquals(false, abriaNaEntrada)
+        assertEquals(false, secaoNaEntrada)
+        // Depois da entrada, a resposta da pessoa nova decide: ela localiza, e a explicação abre para ela (a marca era
+        // da pessoa de antes). A seção espera o Continuar.
+        assertEquals("2003\nAna Prado", chatStore.entrouComo())
+        assertTrue(mandaAPosicao(ui))
+        assertTrue(abreAExplicacao())
+        assertFalse(mostraASecao())
+    }
+
+    @Test
+    fun testEditarParaOutroRamalSemAMarcaNadaDaLocalizacao() {
+        pessoaDeAntesLocalizando()
+        editarParaOutroRamal()
+        api.estado = Ok(DENTRO.copy(manda = false))   // a empresa não marcou o 2003
+        var naEntrada: Boolean? = null
+        api.duranteAEntrada = { naEntrada = abreAExplicacao() || mostraASecao() }
+        controller.consultarAgora()
+        clock.advance()
+        assertEquals(false, naEntrada)
+        // A resposta da pessoa nova: ela não localiza, e nada da localização aparece, nem depois.
+        assertFalse(mandaAPosicao(ui))
+        assertFalse(abreAExplicacao())
+        assertFalse(mostraASecao())
+        minutos(5)
+        assertFalse(ui.localizando)
+        assertEquals(1, posicoes.size)   // só a da pessoa de antes, antes do Editar
+    }
+
+    @Test
+    fun testEditarNoMeioDeUmEnvioNadaDaLocalizacaoAntesDeEntrar() {
+        pessoaDeAntesLocalizando()
+        // O Editar acaba enquanto a thread da localização espera a resposta de um envio da pessoa de antes (a rede
+        // lenta): a consulta dele só roda depois, e a ui ainda tem as marcas de antes. Nesse meio-tempo, a tela
+        // principal e o Permissões e bateria decidem com a marca lida para a conta nova.
+        var mandavaNoEnvio: Boolean? = null
+        var abriaNoEnvio: Boolean? = null
+        var secaoNoEnvio: Boolean? = null
+        api.duranteOEnvio = {
+            api.duranteOEnvio = {}
+            editarParaOutroRamal()
+            controller.consultarAgora()
+            mandavaNoEnvio = mandaAPosicao(ui)
+            abriaNoEnvio = abreAExplicacao()
+            secaoNoEnvio = mostraASecao()
+        }
+        minutos(1)
+        assertEquals(true, mandavaNoEnvio)   // a ui ainda era a da pessoa de antes
+        assertEquals(false, abriaNoEnvio)
+        assertEquals(false, secaoNoEnvio)
+        // Depois do envio, a consulta entra como o 2003, e a resposta dele decide: ele localiza, e a explicação abre.
+        assertEquals("2003\nAna Prado", chatStore.entrouComo())
+        assertTrue(abreAExplicacao())
+    }
+
+    @Test
     fun testStopLimpaAUiMenosOQueFaltaNoCelular() {
         ligar()
         api.estado = Ok(DENTRO.copy(pausada = true))
@@ -942,6 +1038,9 @@ private class FakeApi : ChatApi {
     /** Roda no meio da entrada no chat (o servidor que demora a responder). */
     var duranteAEntrada: () -> Unit = {}
 
+    /** Roda no meio de cada envio (o servidor que demora a responder). */
+    var duranteOEnvio: () -> Unit = {}
+
     override fun ligar(codigo: String, aparelho: String): Resposta<Ligacao> = error("não usado")
 
     override fun entrar(chave: String, ramal: String, nome: String): Resposta<Long> {
@@ -958,6 +1057,7 @@ private class FakeApi : ChatApi {
     override fun mandar(chave: String, envio: Envio): Resposta<Unit> {
         chamadas += if (envio is Envio.Posicao) "posicao" else "semLocalizacao"
         envios += envio
+        duranteOEnvio()
         return aoMandar
     }
 }

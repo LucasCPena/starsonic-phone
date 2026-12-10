@@ -75,9 +75,10 @@ import br.com.starsonic.phone.location.ExplainScreen
 import br.com.starsonic.phone.location.LocationUi
 import br.com.starsonic.phone.location.explicaAntes
 import br.com.starsonic.phone.location.localizacaoLiberada
+import br.com.starsonic.phone.location.mandaAPosicao
 import br.com.starsonic.phone.location.textoDoExpediente
 import br.com.starsonic.phone.location.vistaDepoisDaLeitura
-import br.com.starsonic.phone.location.vistaPelaConta
+import br.com.starsonic.phone.location.vistaSeJaEntrou
 import br.com.starsonic.phone.login.LoginScreen
 import br.com.starsonic.phone.login.LoginViewModel
 import br.com.starsonic.phone.permissions.Grants
@@ -312,7 +313,7 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(resumes, sendsNow, accountChanges) {
                         if (sendsNow) {
                             val lida = withContext(Dispatchers.IO) { explicacaoVistaPelaConta() }
-                            explanationSeen = vistaDepoisDaLeitura(explanationSeen, lida)
+                            explanationSeen = vistaDepoisDaLeitura(explanationSeen, lida == true)
                         }
                     }
                     // A lista da empresa e as linhas dela para a aba Contatos, aqui, por fora das telas e das abas: as
@@ -532,7 +533,9 @@ class MainActivity : ComponentActivity() {
         val call by app.calls.state.collectAsState()
         val inCall = call != null
         // A explicação abre uma vez, antes do pedido do Android, e nunca no meio de uma ligação: com uma, espera ela
-        // acabar. A marca de vista fica no disco, e é lida fora da thread principal.
+        // acabar. A marca de vista fica no disco, e é lida fora da thread principal. Antes de o celular entrar no chat
+        // como a conta de agora (o Editar para outro ramal), a leitura dá null e nada abre: a resposta da pessoa nova
+        // muda o sends, e o efeito volta.
         LaunchedEffect(sends, inCall) {
             if (!sends || inCall || explanationDismissed) return@LaunchedEffect
             val seen = withContext(Dispatchers.IO) { explicacaoVistaPelaConta() }
@@ -729,11 +732,12 @@ class MainActivity : ComponentActivity() {
     // A tela Permissões das Configurações (Permissões e bateria): ela não segue sozinha, e sair dela volta às
     // Configurações. Enquanto o celular manda e a explicação não foi vista, ela vem antes ([explicaAntes]: o pedido do
     // Android nunca vem antes dela, spec 3.2), e o Continuar dela segue para as Permissões. A marca é lida fora da
-    // thread principal; sem o celular mandar, nem é lida, e as Permissões abrem na hora.
+    // thread principal; sem o celular mandar, nem é lida, e as Permissões abrem na hora. Antes de o celular entrar no
+    // chat como a conta de agora (a leitura dá null), as Permissões abrem sem a seção da localização.
     private fun openPermissions() {
         val sends = sends(app.location.ui.value)
         lifecycleScope.launch {
-            val seen = sends && withContext(Dispatchers.IO) { explicacaoVistaPelaConta() }
+            val seen = if (sends) withContext(Dispatchers.IO) { explicacaoVistaPelaConta() } else false
             if (screen != Screen.SETTINGS) return@launch   // a pessoa saiu das Configurações enquanto a marca era lida
             permissionsReturn = Screen.SETTINGS
             explainReturn = Screen.SETTINGS
@@ -741,10 +745,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // A marca da explicação, só se for da conta de agora (o ramal que entrou no chat é o da conta). Lê o disco e o cofre
-    // da conta: fora da thread principal.
-    private fun explicacaoVistaPelaConta(): Boolean =
-        vistaPelaConta(app.chatStore.explicacaoVista(), app.chatStore.entrouComo(), app.store.load()?.ramal)
+    // A marca da explicação, só se for da conta de agora (o ramal que entrou no chat é o da conta), ou null enquanto o
+    // celular não entrou no chat como ela (o Editar para outro ramal: [vistaSeJaEntrou]). Lê o disco e o cofre da
+    // conta: fora da thread principal.
+    private fun explicacaoVistaPelaConta(): Boolean? =
+        vistaSeJaEntrou(app.chatStore.explicacaoVista(), app.chatStore.entrouComo(), app.store.load()?.ramal)
 
     // A ligação ao chat (Configurações → Chat da empresa), aberta pelas Configurações ou pelo "Ligar ao chat" da aba
     // Chat ([from]): o voltar dela leva de volta para lá.
@@ -771,8 +776,8 @@ class MainActivity : ComponentActivity() {
         chatTela = tap.chatScreen
     }
 
-    // O celular manda a posição: a empresa ligou, ele está ligado ao chat e manda ([LocationUi]).
-    private fun sends(ui: LocationUi): Boolean = ui.empresa != null && ui.ligada && ui.manda
+    // O celular manda a posição: a empresa ligou, ele está ligado ao chat e manda ([mandaAPosicao]).
+    private fun sends(ui: LocationUi): Boolean = mandaAPosicao(ui)
 
     // O Continuar da explicação: a marca de vista é gravada (fora da thread principal) e as Permissões abrem, e daí
     // para onde a explicação abriu (a tela principal ou as Configurações). O voltar da explicação ([back]) não grava a

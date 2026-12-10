@@ -2,6 +2,7 @@ package br.com.starsonic.phone.location
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -57,6 +58,23 @@ class ExplainScreenTest {
         assertFalse(vistaPelaConta(true, null, "2001"))
         assertFalse(vistaPelaConta(true, "2001\nBruno Lima", null))        // a conta não abriu
         assertTrue(vistaPelaConta(true, "2001", "2001"))                     // sem nome
+    }
+
+    @Test
+    fun aMarcaSoSeLeDepoisDeEntrarComoAConta() {
+        // O Editar para outro ramal, antes de o celular entrar no chat como ele: a marca e a ui ainda são da pessoa de
+        // antes, e não se sabe se a nova manda. Nada abre.
+        assertNull(vistaSeJaEntrou(true, "2003\nBruno Lima", "2001"))
+        assertNull(vistaSeJaEntrou(false, "2003\nBruno Lima", "2001"))
+        assertNull(vistaSeJaEntrou(true, null, "2001"))
+        assertFalse(explicaAntes(manda = true, vista = vistaSeJaEntrou(true, "2003\nBruno Lima", "2001")))
+        // Depois da entrada como a conta, a marca vale como em vistaPelaConta.
+        assertEquals(true, vistaSeJaEntrou(true, "2001\nBruno Lima", "2001"))
+        assertEquals(true, vistaSeJaEntrou(true, "2001", "2001"))                // sem nome
+        assertEquals(false, vistaSeJaEntrou(false, "2001\nAna Prado", "2001"))
+        assertTrue(explicaAntes(manda = true, vista = vistaSeJaEntrou(false, "2001\nAna Prado", "2001")))
+        // Sem conta (o cofre não abriu), como em vistaPelaConta: a marca não vale.
+        assertEquals(false, vistaSeJaEntrou(true, "2001\nBruno Lima", null))
     }
 
     @Test

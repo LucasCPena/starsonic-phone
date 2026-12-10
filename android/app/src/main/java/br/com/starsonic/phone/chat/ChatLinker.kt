@@ -126,6 +126,16 @@ class ChatLinker(
     }
 
     /**
+     * O aparelho já entrou no chat como o ramal da conta de agora (o ramal de [ChatLink.entrouComo] é o dela). Sem
+     * conta, ou sem entrada, não. Só lê, sem a trava: não espera uma entrada que está na rede. Lê o cofre da conta:
+     * fora da thread principal.
+     */
+    fun entrouComoORamalDaConta(): Boolean {
+        val ramal = accounts.load()?.ramal ?: return false
+        return store.entrouComo()?.substringBefore('\n') == ramal
+    }
+
+    /**
      * Entra de novo como a conta gravada, mesmo que a ligação diga que já entrou como ela: o servidor esqueceu quem
      * está neste aparelho (409 "pessoa"). A ligação gravada só muda como no [entrarSePreciso]: com a entrada que deu
      * certo, ou com a chave recusada.
