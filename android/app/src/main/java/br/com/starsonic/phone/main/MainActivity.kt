@@ -534,8 +534,9 @@ class MainActivity : ComponentActivity() {
         val inCall = call != null
         // A explicação abre uma vez, antes do pedido do Android, e nunca no meio de uma ligação: com uma, espera ela
         // acabar. A marca de vista fica no disco, e é lida fora da thread principal. Antes de o celular entrar no chat
-        // como a conta de agora (o Editar para outro ramal), a leitura dá null e nada abre: a resposta da pessoa nova
-        // muda o sends, e o efeito volta.
+        // como a conta de agora (o Editar para outro ramal), a leitura dá null e nada abre; o efeito volta quando o
+        // sends muda (a consulta da localização tira as marcas da pessoa de antes antes de entrar, e a resposta da nova
+        // traz as dela).
         LaunchedEffect(sends, inCall) {
             if (!sends || inCall || explanationDismissed) return@LaunchedEffect
             val seen = withContext(Dispatchers.IO) { explicacaoVistaPelaConta() }
