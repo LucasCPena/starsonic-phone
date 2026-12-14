@@ -1,12 +1,14 @@
 name: android-release
 
 # Publica uma versão do app Android (spec 9.3). Tag android-vX.Y.Z-rc.N → pre-release, também publicada só no
-# pre-release fixo canal-teste-android, de onde as versões de teste recebem a atualização; tag android-vX.Y.Z → release,
-# publicada no release fixo canal-android e também no canal-teste-android (os celulares de teste recebem a estável),
-# cada canal só se a versão dele não for mais velha que a que está lá. O release de toda versão leva também o AAB
-# (StarsonicPhone-android-<versão>.aab, conferido de novo aqui), que o responsável envia ao Play Console; os canais
-# nunca levam o AAB. Nenhum release do Android vira o "latest" do GitHub (--latest=false): o
-# Windows acha o versao.json dele pelo latest, e no fim o workflow confere que o latest continua sendo do Windows.
+# pre-release fixo canal-teste-android, de onde as versões de teste recebem a atualização; tag android-vX.Y.Z →
+# pre-release, publicada no pre-release fixo canal-android e também no canal-teste-android (os celulares de teste recebem
+# a estável), cada canal só se a versão dele não for mais velha que a que está lá. O release de toda versão leva também o
+# AAB (StarsonicPhone-android-<versão>.aab, conferido de novo aqui), que o responsável envia ao Play Console; os canais
+# nunca levam o AAB. Nenhum release do Android vira o "latest" do GitHub: todos são pre-releases, também a estável e os
+# canais, porque sem um release marcado como latest o GitHub põe o latest no release normal mais novo, mesmo com
+# --latest=false. O Windows acha o versao.json dele pelo latest, e no fim o workflow confere que o latest continua sendo
+# do Windows.
 # Também pode ser disparado à mão (Actions → android-release → Run workflow) com a versão: a tag android-v<versão> é
 # criada no commit escolhido. O build e os testes são os do android.yml, com a chave dos segredos ANDROID_*.
 # Uma publicação por vez; se o job publicar falhar no meio, "Re-run failed jobs" no run refaz o que faltou.
@@ -213,8 +215,8 @@ jobs:
             gh release upload "$tag" "${assets[@]}" --clobber
             echo "::notice title=release::o release $tag já existia (run repetido): os quatro arquivos foram enviados de novo"
           else
-            flags=(--latest=false)
-            if [ "$CHANNEL" = teste ]; then flags+=(--prerelease); fi
+            # Pre-release também a estável: o latest é do Windows (veja o começo deste arquivo).
+            flags=(--prerelease --latest=false)
             notas="notas/android-v$VERSION.txt"
             if [ -f "$notas" ]; then flags+=(--notes-file "$notas"); else flags+=(--notes "Starsonic Phone para Android $VERSION"); fi
             gh release create "$tag" --target "$GITHUB_SHA" --title "Starsonic Phone para Android $VERSION" "${flags[@]}" \
@@ -235,7 +237,8 @@ jobs:
           bash build/android/publicar-canal.sh canal-teste-android "$VERSION" dist "$release"
 
       # O latest precisa continuar sendo do Windows (tag v...). Sem versão estável do Windows, não há latest (404): aí
-      # basta que nenhum release do Android tenha virado o latest.
+      # basta que nenhum release do Android tenha virado o latest. Um release do Android que virou o latest (porque não é
+      # pre-release) sai do latest ao ser marcado como pre-release.
       - name: O latest continua sendo do Windows
         if: ${{ !cancelled() }}
         run: |
@@ -243,7 +246,7 @@ jobs:
             case "$latest" in
               v*) echo "::notice title=latest::o latest continua $latest (Windows)" ;;
               *)
-                echo "::error title=latest::o latest virou $latest, e o Windows deixaria de achar o versao.json dele: marque o último release estável do Windows como latest (Edit → Set as the latest release)"
+                echo "::error title=latest::o latest virou $latest, e o Windows deixaria de achar o versao.json dele. Em Releases, abra a $latest, clique em Edit e marque Set as a pre-release."
                 exit 1
                 ;;
             esac

@@ -76,6 +76,10 @@ elif action == "edit":
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     if option("--notes") is not None:
         meta["notes"] = option("--notes")
+    if "--prerelease" in rest:
+        meta["prerelease"] = True
+    if "--latest=false" in rest:
+        meta["latest"] = "false"
     (folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
 else:
     sys.exit(4)
@@ -132,13 +136,26 @@ class PublicarCanalTest(unittest.TestCase):
         self.assertEqual(self.files("canal-android"), ["StarsonicPhone-android-0.3.0.apk", "versao-android.json"])
         self.assertEqual(self.channel_version("canal-android"), "0.3.0")
 
-    def test_the_stable_channel_is_a_normal_release_and_the_test_channel_a_prerelease_neither_is_latest(self):
+    def test_both_channels_are_prereleases_and_neither_is_latest(self):
+        # Sem um release marcado como latest, o GitHub põe o latest no release normal mais novo, e o latest é do Windows
+        # (o versao.json dele): os dois canais são pre-releases, como os releases das versões.
         self.assertEqual(self.publish("canal-android", "0.3.0").returncode, 0)
         self.assertEqual(self.publish("canal-teste-android", "0.3.0").returncode, 0)
-        self.assertEqual(self.meta("canal-android")["prerelease"], False)
+        for channel in ("canal-android", "canal-teste-android"):
+            self.assertEqual(self.meta(channel)["prerelease"], True, channel)
+            self.assertEqual(self.meta(channel)["latest"], "false", channel)
+
+    def test_a_new_version_makes_a_normal_stable_channel_a_prerelease(self):
+        # O canal-android da 0.3.0 nasceu release normal e virou o latest do GitHub (14/12/2026). A versão seguinte o
+        # deixa pre-release, fora do latest.
+        self.assertEqual(self.publish("canal-android", "0.3.0").returncode, 0)
+        (self.release("canal-android") / "meta.json").write_text(
+            json.dumps({"prerelease": False, "latest": "default", "notes": "antes"}), encoding="utf-8")
+        result = self.publish("canal-android", "0.3.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.meta("canal-android")["prerelease"], True)
         self.assertEqual(self.meta("canal-android")["latest"], "false")
-        self.assertEqual(self.meta("canal-teste-android")["prerelease"], True)
-        self.assertEqual(self.meta("canal-teste-android")["latest"], "false")
+        self.assertEqual(self.channel_version("canal-android"), "0.3.1")
 
     def test_the_test_channel_notes_say_it_carries_test_and_stable_versions(self):
         self.assertEqual(self.publish("canal-teste-android", "0.3.0-rc.1").returncode, 0)
