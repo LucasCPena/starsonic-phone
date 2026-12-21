@@ -45,8 +45,8 @@ func TestMigrar_DaVersao1ComDados(t *testing.T) {
 	defer b.Fechar()
 
 	var v int
-	if err := b.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 5 {
-		t.Fatalf("user_version = %d, %v; queria 5", v, err)
+	if err := b.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 6 {
+		t.Fatalf("user_version = %d, %v; queria 6", v, err)
 	}
 	e, err := b.EmpresaPorCodigo(context.Background(), "STAR-AAAA-BBBB")
 	if err != nil {
@@ -119,8 +119,8 @@ func TestMigrar_DaVersao3GanhaChatEm(t *testing.T) {
 	defer b.Fechar()
 
 	var v int
-	if err := b.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 5 {
-		t.Fatalf("user_version = %d, %v; queria 5", v, err)
+	if err := b.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 6 {
+		t.Fatalf("user_version = %d, %v; queria 6", v, err)
 	}
 	var total, comMarca int
 	if err := b.db.QueryRow(`SELECT COUNT(*), COUNT(chat_em) FROM computadores`).Scan(&total, &comMarca); err != nil ||
@@ -174,8 +174,8 @@ func TestMigrar_DaVersao4GanhaListas(t *testing.T) {
 
 	ctx := context.Background()
 	var v int
-	if err := b.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 5 {
-		t.Fatalf("user_version = %d, %v; queria 5", v, err)
+	if err := b.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 6 {
+		t.Fatalf("user_version = %d, %v; queria 6", v, err)
 	}
 	var empresas, mensagens, listas int
 	if err := b.db.QueryRow(`SELECT (SELECT COUNT(*) FROM empresas), (SELECT COUNT(*) FROM mensagens),
