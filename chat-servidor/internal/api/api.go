@@ -3,6 +3,7 @@ package api
 
 import (
 	"bufio"
+	"context"
 	"log/slog"
 	"net"
 	"net/http"
@@ -50,12 +51,17 @@ type Deps struct {
 	Localizacao *localizacao.Servico
 	// Mapa serve as imagens do mapa. Sem ele, a rota das imagens não existe e o crédito do mapa é o padrão.
 	Mapa *mapa.Mapa
+	// Aviso leva o aviso do iPhone à Apple (o *aviso.Apple). Nil: nenhum aviso do iPhone sai.
+	Aviso Avisos
+	// Contexto é a vida da fila dos avisos do iPhone. Nil: context.Background().
+	Contexto context.Context
 }
 
 type servidor struct {
 	banco    *banco.Banco
 	hub      *eventos.Hub
-	avisos   *Avisador // os eventos mensagem e conversa
+	avisos   *Avisador     // os eventos mensagem e conversa
+	iphone   *filaDoIphone // o aviso do iPhone pela Apple; nil sem o Deps.Aviso
 	armazem  *armazem.Armazem
 	origens  map[string]bool
 	padroes  []string        // as origens, como OriginPatterns do websocket.Accept
@@ -116,6 +122,7 @@ func Novo(d Deps) http.Handler {
 		banco:          d.Banco,
 		hub:            d.Hub,
 		avisos:         NovoAvisador(d.Banco, d.Hub),
+		iphone:         novaFilaDoIphone(d.Contexto, d.Banco, d.Aviso),
 		armazem:        d.Armazem,
 		origens:        map[string]bool{},
 		erradas:        limites.Nova(maxErradas, periodoErradas, d.Banco.Relogio()),

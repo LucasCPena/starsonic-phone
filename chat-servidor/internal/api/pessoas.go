@@ -70,6 +70,7 @@ func (s *servidor) entrarComoPessoa(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(outros) > 0 {
 		s.hub.ParaComputadores(outros, eventoComputadorNovo{Tipo: "computadorNovo", Computador: c.Nome})
+		s.iphone.computadorNovo(p.ID, outros, c.Nome)
 	}
 	escreverJSON(w, http.StatusOK, map[string]any{"pessoa": novaPessoaJSON(p)})
 }

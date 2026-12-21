@@ -56,7 +56,11 @@ type Opcao func(*opcoes)
 type opcoes struct {
 	mapa    *mapa.Mapa
 	semMapa bool
+	aviso   api.Avisos
 }
+
+// ComAviso passa av como o Deps.Aviso da API: o aviso do iPhone vai para ele.
+func ComAviso(av api.Avisos) Opcao { return func(o *opcoes) { o.aviso = av } }
 
 // ComMapa põe m no lugar do mapa de teste.
 func ComMapa(m *mapa.Mapa) Opcao { return func(o *opcoes) { o.mapa = m } }
@@ -127,7 +131,7 @@ func Novo(t *testing.T, opcoesDoTeste ...Opcao) *Ambiente {
 		}
 	}
 	srv.Config.Handler = api.Novo(api.Deps{Banco: b, Hub: hub, Armazem: arm, Gerente: g, Base: base, Localizacao: loc,
-		Mapa: mp})
+		Mapa: mp, Aviso: op.aviso, Contexto: t.Context()})
 	srv.Start()
 	t.Cleanup(func() {
 		srv.Close()
