@@ -769,3 +769,47 @@ Sem a saída, a linha de situação diz `Sem conexão com a planilha. Fica a úl
 **A cópia de segurança.** O link e a lista ficam no banco, e vão junto com ele na cópia da seção 5. Voltar uma cópia (seção 6) traz o link e a última lista da hora da cópia, e o servidor lê de novo na partida.
 
 **Os registros.** Os registros da seção 10 não levam o link da planilha (ele pode ter uma chave de acesso), nem nome, número ou observação de contato. Eles levam só a empresa, o tipo do link (`Google Planilhas`, `Dropbox` e assim por diante), a quantidade de contatos e o tipo do erro.
+
+## 16. O aviso do iPhone
+
+A partir do chat `0.6.0`, o servidor pode avisar o app do iPhone pela Apple: a mensagem nova do chat, o número de mensagens não lidas e a entrada da pessoa num computador novo. O nome e o texto da mensagem vão protegidos: a Apple entrega o aviso, mas não lê. Sem o passo a passo abaixo, o chat funciona como sempre, e o iPhone só não recebe esses avisos com o app fechado. Os detalhes estão na seção 15 do `docs/chat-protocolo.md`.
+
+O passo a passo precisa da conta de desenvolvedor da Apple em nome da Starsonic.
+
+1. **Crie a chave na conta da Apple.** Em `developer.apple.com`, entre em Certificates, Identifiers & Profiles → Keys e clique no `+`. Dê um nome (por exemplo, `Chat Starsonic`), marque `Apple Push Notifications service (APNs)` e confirme. Baixe o arquivo `AuthKey_XXXXXXXXXX.p8` e anote o `Key ID` (10 letras e números) e o `Team ID` (aparece no alto da página da conta, também com 10).
+2. **Copie o `.p8` para a VM do chat,** para a pasta `/etc/starsonic-chat/`. Do seu computador, por exemplo:
+   ```
+   scp AuthKey_XXXXXXXXXX.p8 <usuario>@<endereço da VM>:/tmp/
+   ```
+   e, na VM:
+   ```
+   sudo mv /tmp/AuthKey_XXXXXXXXXX.p8 /etc/starsonic-chat/
+   ```
+3. **Escreva o `/etc/starsonic-chat/apple.json`,** com o Key ID, o Team ID e o nome do arquivo:
+   ```
+   sudo nano /etc/starsonic-chat/apple.json
+   ```
+   ```json
+   {"keyId": "XXXXXXXXXX", "teamId": "YYYYYYYYYY", "chave": "AuthKey_XXXXXXXXXX.p8"}
+   ```
+   O `chave` pode ser só o nome do arquivo (ele fica na mesma pasta) ou o caminho inteiro.
+4. **Deixe os dois arquivos legíveis só pelo serviço:**
+   ```
+   sudo chown starsonic-chat: /etc/starsonic-chat/apple.json /etc/starsonic-chat/AuthKey_XXXXXXXXXX.p8
+   sudo chmod 600 /etc/starsonic-chat/apple.json /etc/starsonic-chat/AuthKey_XXXXXXXXXX.p8
+   ```
+5. **Reinicie o chat e confira** nos registros (seção 10) a linha `aviso do iPhone: ligado`:
+   ```
+   sudo systemctl restart starsonic-chat
+   sudo journalctl -u starsonic-chat -n 50 --no-pager | grep "aviso do iPhone"
+   ```
+   Se a linha for `aviso do iPhone: desligado (...)`, o motivo vem entre parênteses: `sem o apple.json`, `o apple.json não se lê`, `o keyId tem de ter 10 letras maiúsculas ou números`, `o teamId tem de ter 10 letras maiúsculas ou números` ou `a chave da Apple não se lê`. O chat funciona do mesmo jeito, sem o aviso do iPhone.
+6. **Libere a saída da VM para a Apple,** se um firewall ou o roteador limita a saída: `api.push.apple.com` e `api.sandbox.push.apple.com`, na porta 443.
+
+> **Atenção:** a Apple deixa baixar o `.p8` uma vez só. Guarde uma cópia num lugar seguro da empresa, fora do repositório. Se ele se perder, crie uma chave nova (passo 1) e troque os dois arquivos.
+
+> **Atenção:** o `.p8` e o `apple.json` não vão na cópia de segurança do banco (seção 5). Numa VM refeita, refaça os passos 2 a 5.
+
+> **Atenção:** um `config.json` com `"origens"` troca as origens do app inteiras. Nesse caso, ponha também a do iPhone, `starsonic-app://app`, ao lado da do Windows, `https://app.starsonic.local`.
+
+**Os registros.** Os registros não levam o token do iPhone, as chaves nem o texto das mensagens. Eles dizem só quantos avisos saíram, o id do aparelho e, num erro, o status e o motivo que a Apple deu. Uma linha `aviso do iPhone: a Apple recusou a chave; os avisos param até o servidor reiniciar` quer dizer que a chave foi revogada ou que o Key ID ou o Team ID estão trocados: confira o `apple.json` e reinicie.

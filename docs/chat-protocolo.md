@@ -15,7 +15,7 @@ O contrato entre o app e o servidor do chat (`chat-servidor/`). A spec é `docs/
 - **A empresa vem sempre da chave.** Nenhuma operação recebe o id de uma empresa. Um id de outra empresa responde igual a um id que não existe: `404 naoEncontrado`.
 - **A pessoa da vez:** cada computador age como a última pessoa que entrou nele (`POST /api/v1/pessoas/eu`). Uma operação que precisa da pessoa, num computador onde ninguém entrou ainda, responde `409 pessoa`.
 - **O CORS:**
-  - a API aceita pedidos do navegador só da origem do app (`https://app.starsonic.local`, ou as `origens` da configuração);
+  - a API aceita pedidos do navegador só das origens do app: a do Windows (`https://app.starsonic.local`) e, a partir do chat `0.6.0`, a do iPhone (`starsonic-app://app`), ou as `origens` da configuração, que trocam as duas;
   - os métodos aceitos são `GET`, `POST`, `PUT` e `DELETE`;
   - os cabeçalhos aceitos são `Authorization`, `Content-Type` e `X-Arquivo-Nome`;
   - a resposta ao `OPTIONS` vem com o `Access-Control-Max-Age: 600`.
@@ -815,3 +815,58 @@ A partir do chat `0.5.0`, o servidor lê a planilha de contatos que a empresa ca
 - **O que não vai aos registros:** nenhum nome, número ou observação da lista.
 
 **O aviso de que a lista mudou.** Quando uma leitura boa guarda uma versão diferente da guardada antes, e quando o `Tirar a lista` da administração tira uma lista que existia, o servidor manda o evento `{"tipo": "listaDeContatos", "versao": "<versão>"}` (seção 7) aos celulares ativos da empresa que estiverem com o WebSocket aberto. A `versao` é a da lista guardada agora, ou `""` quando a empresa ficou sem lista. O aviso não sai quando a leitura dá a mesma versão, quando ela falha, nem ao salvar um link novo antes de uma leitura boa. O celular confere com o `GET /api/v1/empresa/contatos` de sempre (o `If-None-Match` evita baixar a mesma lista). O aviso é só uma pressa: quem perdeu o evento (canal fechado) confere ao abrir o canal e nas conferências de sempre. Os registros do servidor levam só a empresa e quantos celulares ativos ela tem (o aviso só chega aos que estão conectados).
+
+## 15. O aviso do iPhone (a partir da 0.6.0)
+
+No iPhone, o app fora da tela para em poucos segundos, e o canal dos eventos (seção 7) fecha junto. Por isso, a partir do chat `0.6.0`, o servidor avisa o iPhone pelo serviço de avisos da Apple (o APNs): a mensagem nova, o número de não lidas e o computador novo. Um chat mais antigo que a `0.6.0` responde `404 naoEncontrado` às rotas desta seção. Sem a chave da Apple no servidor (o `apple.json`, no guia do servidor), as rotas funcionam, mas nenhum aviso sai.
+
+**O registro.** O iPhone diz ao servidor o endereço dos avisos dele (o token da Apple), a chave do aviso que ele criou, o ambiente da Apple e o Não perturbe do app. As rotas levam a chave do computador (seção 1), não precisam de pessoa e contam nos 600 pedidos por minuto (seção 8). Só valem para um aparelho do tipo `celular`.
+
+| Operação | O que faz |
+|---|---|
+| `PUT /api/v1/computadores/eu/aviso` | Guarda o registro do aparelho. O novo troca o de antes. |
+| `DELETE /api/v1/computadores/eu/aviso` | Apaga o registro do aparelho. Sem registro, também responde `204`. |
+
+```json
+// Corpo do PUT
+{"token": "0123…cdef", "ambiente": "producao", "chave": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=", "naoPerturbe": false}
+```
+- **`token`:** o token que o iPhone recebeu da Apple, em hexadecimal, com 64 a 200 caracteres e um número par deles. O servidor guarda em minúsculas.
+- **`ambiente`:** `producao` (o app do TestFlight e da App Store) ou `teste` (o app instalado pelo Xcode).
+- **`chave`:** a chave do aviso, em base64 padrão, com exatamente 32 bytes. Ela nasce no iPhone e cifra o nome e o texto de cada aviso.
+- **`naoPerturbe`:** obrigatório. Com `true`, o aparelho recebe só o número de não lidas, sem alerta e sem som.
+- **As respostas:** `204` sem corpo. Os erros, nesta ordem: `401 chave`; `403 proibido` (o aparelho não é um celular, também no `DELETE`); `400 invalido` com o `campo` (`token`, `ambiente`, `chave` ou `naoPerturbe`); um corpo que não é JSON, ou com um campo de outro tipo, `400 invalido` sem `campo`.
+- **Um token só:** registrar um token que outro aparelho tinha apaga o registro do outro (o app reinstalado e ligado de novo ao chat é um aparelho novo com o token de antes).
+- **O registro sai** quando o aparelho sai: o `DELETE /api/v1/computadores/eu`, o `Tirar` da administração, a pessoa tirada e a empresa apagada. Sai também quando a Apple recusa o token (o app foi apagado do iPhone, por exemplo).
+- **O que não vai aos registros:** o token, a chave do aviso e a chave da Apple.
+
+**Quando o servidor avisa.** O aviso vai, pela Apple, a cada celular registrado cuja pessoa da vez é a pessoa avisada:
+- **A mensagem nova** (de texto ou de arquivo; os avisos de grupo não avisam): para cada pessoa da conversa, menos a que escreveu. Com o `naoPerturbe`, só o número.
+- **A mensagem lida** (o `lida` que avança, seção 5): o número novo, para os celulares da pessoa, menos o aparelho que marcou.
+- **O computador novo** (o evento `computadorNovo`, seção 7): para os outros celulares da pessoa, menos os que estão no Não perturbe.
+
+O aviso sai depois da resposta e dos eventos, numa fila à parte: ele nunca atrasa a mensagem. Duas mensagens seguidas avisam na ordem delas.
+
+**O que vai à Apple.** O título e o texto às claras não dizem nada. O nome e o texto de verdade vão cifrados.
+
+```json
+// A mensagem nova (apns-priority 10, apns-collapse-id "conversa-7")
+{"aps": {"alert": {"title": "Chat", "body": "Nova mensagem"}, "sound": "default", "badge": 3,
+         "thread-id": "conversa-7", "mutable-content": 1},
+ "conversa": 7, "mensagem": 123, "cifrado": "<base64>"}
+
+// Só o número (apns-priority 5, apns-collapse-id "numero")
+{"aps": {"badge": 3}}
+
+// O computador novo (apns-priority 10, apns-collapse-id "computador")
+{"aps": {"alert": {"title": "Chat", "body": "Seu chat entrou em outro computador"}, "sound": "default",
+         "thread-id": "computador", "mutable-content": 1},
+ "conversa": 0, "cifrado": "<base64>"}
+```
+- **O `badge`** é o total de não lidas da pessoa, a soma do `naoLidas` das conversas dela (seção 4).
+- **Os cabeçalhos** de todos: `apns-topic: br.com.starsonic.phone`, `apns-push-type: alert` e `apns-expiration` de 24 horas.
+- **Os textos cifrados** são os do aviso do PC: o título é o nome de quem escreveu e, no grupo, `<nome> no <grupo>`; o texto é o começo da mensagem (120 pontos de código, com `…` quando corta), `Foto`, ou `Arquivo: <nome>` (o nome sem as marcas de direção). No computador novo, o título é `Chat` e o texto, `Seu chat entrou em outro computador: <nome do computador>`.
+
+**O cifrado.** O `cifrado` é o base64 padrão (com `=`) de `nonce (12 bytes) || texto cifrado || marca (16 bytes)`, em AES-256-GCM com a chave do aviso do aparelho e sem dados adicionais. O texto claro é o JSON `{"titulo": "…", "texto": "…"}`. O nonce é novo a cada aviso. O vetor de teste está em `chat-servidor/internal/aviso/testdata/vetor.json`, calculado fora do código do servidor; o teste da extensão das notificações do iPhone usa o mesmo arquivo.
+
+**A Apple.** O servidor fala com o `https://api.push.apple.com` (ambiente `producao`) ou com o `https://api.sandbox.push.apple.com` (ambiente `teste`), em HTTP/2, com o JWT da chave da Apple, refeito a cada 40 minutos. Uma falha da Apple (`429`, `5xx` ou a rede) tenta de novo depois de 1 s, 5 s e 30 s, e desiste. Um `403` que não é o `ExpiredProviderToken` (a chave errada) para os avisos até o servidor reiniciar.
