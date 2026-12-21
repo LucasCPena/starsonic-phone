@@ -1,7 +1,7 @@
 # Starsonic Phone para iPhone 1.0 — as telas novas (chat, lista da empresa e localização) — especificação de design
 
 - **Data:** 21/12/2026
-- **Status:** combinado no chat em 21/12/2026 (as decisões abaixo). Esta spec espera a aprovação do responsável. Ela
+- **Status:** combinado no chat em 21/12/2026 (as decisões abaixo) e aprovado pelo responsável no mesmo dia, às 10:47 ("pode"). Ela
   muda a spec do iPhone de 29/10/2026 (`docs/superpowers/specs/2026-10-29-starsonic-phone-iphone-design.md`) só nos
   pontos da seção 12. O resto daquela spec continua valendo.
 - **Versões alvo:**
