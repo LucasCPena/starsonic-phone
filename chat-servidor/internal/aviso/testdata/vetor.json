@@ -1,0 +1,9 @@
+{
+  "descricao": "Vetor da cifra do aviso do iPhone (AES-256-GCM, sem dados adicionais): o cifrado é o base64 de nonce || texto cifrado || marca, e o texto claro é o JSON {\"titulo\",\"texto\"}. Calculado com a biblioteca cryptography do Python, fora do código do servidor. O teste do servidor e o da extensão do iPhone usam este arquivo.",
+  "chave": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "nonce": "oKGio6Slpqeoqaqr",
+  "titulo": "Ana Souza no Comercial",
+  "texto": "O pedido 4471 saiu 🚚",
+  "claro": "{\"titulo\":\"Ana Souza no Comercial\",\"texto\":\"O pedido 4471 saiu 🚚\"}",
+  "cifrado": "oKGio6SlpqeoqaqrnToIRDG+btBAX6WSaRvgjR/ZI3Gy2S1M32FL4w3IHGC+VGvd20crSTC+PupGWvOcI3IiJ0LkLklwfng/zQWlQCsmH01Nk3QxfNOaSf6ICHfneVRvxw=="
+}

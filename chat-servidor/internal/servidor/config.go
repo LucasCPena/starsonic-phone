@@ -34,6 +34,9 @@ type Config struct {
 	Mapa MapaConfig
 	// Versao é a versão do servidor (o -ldflags do main), que vai no User-Agent das buscas do mapa.
 	Versao string
+	// PastaDoConfig é a pasta do config.json, que o LerConfig preenche: o apple.json fica nela. Vazia no modo de
+	// teste.
+	PastaDoConfig string
 }
 
 // MapaConfig é o "mapa" do config.json.
@@ -69,8 +72,8 @@ type arquivoConfig struct {
 // "endereco" das imagens, https:// com {z}, {x} e {y}, e o "credito", que nunca é vazio; o que faltar vale o do
 // OpenStreetMap).
 // O endereço é obrigatório, e a pasta de dados tem de ser um caminho inteiro (o serviço roda em
-// outra pasta que a de quem o instalou). Sem "origens", vale ["https://app.starsonic.local"];
-// sem "porta", vale 443. A porta vai de 1 a 65535 e não pode ser a 80, que é a do desafio do
+// outra pasta que a de quem o instalou). Sem "origens", valem as do app do Windows e do
+// iPhone (api.OrigensPadrao); sem "porta", vale 443. A porta vai de 1 a 65535 e não pode ser a 80, que é a do desafio do
 // certificado e do desvio para o HTTPS.
 func LerConfig(caminho string) (Config, error) {
 	dados, err := os.ReadFile(caminho)
@@ -88,7 +91,8 @@ func LerConfig(caminho string) (Config, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return Config{}, fmt.Errorf("configuração %s: tem coisa depois do objeto JSON", caminho)
 	}
-	c := Config{Endereco: strings.TrimSpace(a.Endereco), Dados: a.Dados, Origens: a.Origens, Porta: portaPadrao}
+	c := Config{Endereco: strings.TrimSpace(a.Endereco), Dados: a.Dados, Origens: a.Origens, Porta: portaPadrao,
+		PastaDoConfig: filepath.Dir(caminho)}
 	if a.Porta != nil {
 		c.Porta = *a.Porta
 	}
@@ -120,7 +124,7 @@ func LerConfig(caminho string) (Config, error) {
 		}
 	}
 	if len(c.Origens) == 0 {
-		c.Origens = []string{api.OrigemPadrao}
+		c.Origens = api.OrigensPadrao()
 	}
 	return c, nil
 }

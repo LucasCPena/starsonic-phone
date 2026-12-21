@@ -161,6 +161,8 @@ func (s *servidor) enviar(w http.ResponseWriter, r *http.Request) {
 	if nova {
 		status = http.StatusCreated
 		s.avisos.Mensagens(ctx, id, []int64{m.ID})
+		// Ainda com a conversa travada: os avisos de duas mensagens seguidas entram na fila na ordem delas.
+		s.iphone.mensagem(c.EmpresaID, c.PessoaID, id, m)
 	}
 	escreverJSON(w, status, map[string]any{"mensagem": novaMensagemJSON(m)})
 }
@@ -189,6 +191,7 @@ func (s *servidor) lida(w http.ResponseWriter, r *http.Request) {
 	}
 	if avancou {
 		s.avisarLida(r.Context(), c.PessoaID, c.ID, id, ate)
+		s.iphone.lida(c.PessoaID, c.ID)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -31,6 +31,7 @@ var daEmpresa = map[string]string{
 	"reunioes":           `SELECT COUNT(*) FROM reunioes WHERE empresa_id = ?`,
 	"leituras":           `SELECT COUNT(*) FROM leituras x JOIN conversas c ON c.id = x.conversa_id WHERE c.empresa_id = ?`,
 	"listas_de_contatos": `SELECT COUNT(*) FROM listas_de_contatos WHERE empresa_id = ?`,
+	"avisos_do_iphone":   `SELECT COUNT(*) FROM avisos_do_iphone x JOIN computadores c ON c.id = x.computador_id WHERE c.empresa_id = ?`,
 }
 
 // Tabelas são as tabelas do banco com dados de empresa, lidas do sqlite_master, em ordem de

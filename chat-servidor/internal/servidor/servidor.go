@@ -76,6 +76,10 @@ type Deps struct {
 	// Agenda é o leitor das planilhas de contatos das empresas: o da página de administração. Nil: a página não
 	// tem a lista de contatos.
 	Agenda *agenda.Leitor
+	// Aviso leva o aviso do iPhone à Apple. Nil: nenhum aviso do iPhone sai.
+	Aviso api.Avisos
+	// Contexto é a vida da fila dos avisos do iPhone na API. Nil: context.Background().
+	Contexto context.Context
 }
 
 // Montar monta o servidor: a API em /api/v1/, a página de administração em /admin/, e a raiz
@@ -92,7 +96,8 @@ func montar(d Deps) (http.Handler, *sync.WaitGroup, *api.Canais) {
 	mux := http.NewServeMux()
 	canais := api.NovosCanais()
 	mux.Handle("/api/v1/", api.Novo(api.Deps{Banco: d.Banco, Hub: d.Hub, Armazem: d.Armazem, Origens: d.Origens,
-		Gerente: d.Gerente, Base: d.Base, Canais: canais, Localizacao: d.Localizacao, Mapa: d.Mapa}))
+		Gerente: d.Gerente, Base: d.Base, Canais: canais, Localizacao: d.Localizacao, Mapa: d.Mapa,
+		Aviso: d.Aviso, Contexto: d.Contexto}))
 	mux.Handle("/admin/", registrarAdmin(admin.Novo(admin.Deps{Banco: d.Banco, Hub: d.Hub, Armazem: d.Armazem, Teste: d.Teste,
 		Gerente: d.Gerente, Base: d.Base, Localizacao: d.Localizacao, Mapa: d.Mapa,
 		Agenda: d.Agenda})))
@@ -429,8 +434,21 @@ func rodar(ctx context.Context, c Config, teste bool, base string, servicos func
 	leitor := agenda.NovoLeitor(agenda.Config{Banco: b, Relogio: tempo.Real(), Versao: c.Versao, Teste: teste,
 		Avisos: hub})
 	ligarVideo(ctx, b, gerente, teste)
+	// O aviso do iPhone, pelo apple.json ao lado do config.json (não no modo de teste). A fila da API e a da Apple
+	// param antes de o banco fechar: o defer delas roda antes do que fecha o banco.
+	ctxAviso, pararAviso := context.WithCancel(ctx)
+	defer pararAviso()
+	var av api.Avisos // nil de verdade sem a Apple: um *aviso.Apple nil dentro da interface valeria como ligado
+	if !teste {
+		apple, linha := MontarAviso(c.PastaDoConfig, b, tempo.Real())
+		slog.Info(linha)
+		if apple != nil {
+			go apple.Rodar(ctxAviso)
+			av = apple
+		}
+	}
 	h, sockets, canais := montar(Deps{Banco: b, Hub: hub, Armazem: a, Origens: c.Origens, Teste: teste, Gerente: gerente, Base: base,
-		Localizacao: loc, Mapa: mp, Agenda: leitor})
+		Localizacao: loc, Mapa: mp, Agenda: leitor, Aviso: av, Contexto: ctxAviso})
 
 	// O ctx das tarefas acaba junto com o ctx do servidor, ou seja, quando o desligamento
 	// começa (ou, se um servidor falhar, no defer abaixo). O defer espera as tarefas voltarem;

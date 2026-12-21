@@ -73,3 +73,15 @@ func TestConfig_Mapa(t *testing.T) {
 		}
 	})
 }
+
+// Sem "origens", a lista padrão tem a origem do app do Windows e a do iPhone.
+func TestLerConfig_OrigensPadraoTemOIphone(t *testing.T) {
+	dados := filepath.Join(t.TempDir(), "dados")
+	c, err := LerConfig(escreverConfig(t, `{"endereco":"chat.example.com","dados":`+quote(dados)+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(c.Origens, " ") != "https://app.starsonic.local starsonic-app://app" {
+		t.Fatalf("origens %v", c.Origens)
+	}
+}

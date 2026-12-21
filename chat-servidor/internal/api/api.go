@@ -3,6 +3,7 @@ package api
 
 import (
 	"bufio"
+	"context"
 	"log/slog"
 	"net"
 	"net/http"
@@ -20,8 +21,15 @@ import (
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/segredo"
 )
 
-// OrigemPadrao é a origem do WebView do app.
+// OrigemPadrao é a origem do WebView do app do Windows.
 const OrigemPadrao = "https://app.starsonic.local"
+
+// OrigemIphone é a origem do WKWebView do app do iPhone: o endereço fixo de onde ele serve a interface.
+const OrigemIphone = "starsonic-app://app"
+
+// OrigensPadrao são as origens do CORS e do canal dos eventos quando a configuração não diz outras: a do app do
+// Windows e a do iPhone. Cada chamada devolve uma lista nova.
+func OrigensPadrao() []string { return []string{OrigemPadrao, OrigemIphone} }
 
 const prefixo = "/api/v1/"
 
@@ -30,7 +38,7 @@ type Deps struct {
 	Banco   *banco.Banco
 	Hub     *eventos.Hub     // obrigatório, e o mesmo da página de administração: o Fora dela só alcança as conexões deste hub
 	Armazem *armazem.Armazem // obrigatório: os arquivos no disco
-	Origens []string         // as origens do CORS; sem nenhuma, vale OrigemPadrao
+	Origens []string         // as origens do CORS; sem nenhuma, valem as OrigensPadrao
 	// Gerente é o das reuniões (Task 11). Sem ele, as rotas das reuniões não existem (404 naoEncontrado).
 	Gerente *reunioes.Gerente
 	// Base é o começo do link das reuniões, sem a barra do fim: https://chat.exemplo.com.br:8443. O link é
@@ -43,12 +51,17 @@ type Deps struct {
 	Localizacao *localizacao.Servico
 	// Mapa serve as imagens do mapa. Sem ele, a rota das imagens não existe e o crédito do mapa é o padrão.
 	Mapa *mapa.Mapa
+	// Aviso leva o aviso do iPhone à Apple (o *aviso.Apple). Nil: nenhum aviso do iPhone sai.
+	Aviso Avisos
+	// Contexto é a vida da fila dos avisos do iPhone. Nil: context.Background().
+	Contexto context.Context
 }
 
 type servidor struct {
 	banco    *banco.Banco
 	hub      *eventos.Hub
-	avisos   *Avisador // os eventos mensagem e conversa
+	avisos   *Avisador     // os eventos mensagem e conversa
+	iphone   *filaDoIphone // o aviso do iPhone pela Apple; nil sem o Deps.Aviso
 	armazem  *armazem.Armazem
 	origens  map[string]bool
 	padroes  []string        // as origens, como OriginPatterns do websocket.Accept
@@ -109,6 +122,7 @@ func Novo(d Deps) http.Handler {
 		banco:          d.Banco,
 		hub:            d.Hub,
 		avisos:         NovoAvisador(d.Banco, d.Hub),
+		iphone:         novaFilaDoIphone(d.Contexto, d.Banco, d.Aviso),
 		armazem:        d.Armazem,
 		origens:        map[string]bool{},
 		erradas:        limites.Nova(maxErradas, periodoErradas, d.Banco.Relogio()),
@@ -148,7 +162,7 @@ func Novo(d Deps) http.Handler {
 	}
 	origens := d.Origens
 	if len(origens) == 0 {
-		origens = []string{OrigemPadrao}
+		origens = OrigensPadrao()
 	}
 	for _, o := range origens {
 		s.origens[o] = true
@@ -158,6 +172,8 @@ func Novo(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/computadores", s.ligarComputador)
 	mux.HandleFunc("DELETE /api/v1/computadores/eu", s.autenticar(s.desligarComputador))
+	mux.HandleFunc("PUT /api/v1/computadores/eu/aviso", s.autenticar(s.guardarAviso))
+	mux.HandleFunc("DELETE /api/v1/computadores/eu/aviso", s.autenticar(s.apagarAviso))
 	mux.HandleFunc("PUT /api/v1/computadores/eu/ramal",
 		s.proteger(precisaPessoa(s.dizerRamal), s.banco.ComputadorPorChave, s.ramalLimite))
 	mux.HandleFunc("POST /api/v1/pessoas/eu", s.autenticarTroca(s.entrarComoPessoa))

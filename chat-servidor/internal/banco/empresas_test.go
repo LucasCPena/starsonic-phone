@@ -164,7 +164,12 @@ func encherEmpresa(t *testing.T, b *Banco, empresaID int64, prefixo string) (com
 	if err := b.GuardarLinkDaLista(ctx, empresaID, "https://exemplo.com.br/"+prefixo+".csv"); err != nil {
 		t.Fatal(err)
 	}
-	return []int64{c1.ID, c2.ID, c3.ID}, []string{f1, f2}
+	c4 := celularTeste(t, b, empresaID, prefixo+"-cel")
+	entrar(t, b, c4, "2004", "Bia "+prefixo)
+	if err := b.GuardarAviso(ctx, c4.ID, tokenDeTeste(prefixo), "producao", chaveDoAvisoDeTeste(1), false); err != nil {
+		t.Fatal(err)
+	}
+	return []int64{c1.ID, c2.ID, c3.ID, c4.ID}, []string{f1, f2}
 }
 
 func TestApagarEmpresa(t *testing.T) {

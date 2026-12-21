@@ -124,11 +124,16 @@ func (b *Banco) CelularesDaEmpresa(ctx context.Context, empresaID int64) ([]int6
 	return ids, err
 }
 
-// DesligarComputador faz a chave do computador deixar de valer.
+// DesligarComputador faz a chave do computador deixar de valer. O registro do aviso do iPhone sai junto.
 func (b *Banco) DesligarComputador(ctx context.Context, id int64) error {
-	_, err := b.db.ExecContext(ctx,
-		`UPDATE computadores SET saiu_em = ? WHERE id = ? AND saiu_em IS NULL`, b.agoraMs(), id)
-	return err
+	return b.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE computadores SET saiu_em = ? WHERE id = ? AND saiu_em IS NULL`, b.agoraMs(), id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM avisos_do_iphone WHERE computador_id = ?`, id)
+		return err
+	})
 }
 
 // MarcarChat grava em chat_em o instante (ms desde 1970) em que o celular abriu o canal de eventos pela primeira
@@ -147,7 +152,7 @@ func (b *Banco) MarcarChat(ctx context.Context, computadorID int64, agoraMs int6
 
 // TirarComputador faz a chave do computador da empresa deixar de valer, pela página de
 // administração. Tirar de novo não muda nada. Um computador de outra empresa, ou que não
-// existe, dá ErrNaoEncontrado.
+// existe, dá ErrNaoEncontrado. O registro do aviso do iPhone sai junto.
 func (b *Banco) TirarComputador(ctx context.Context, empresaID, computadorID int64) error {
 	return b.Tx(ctx, func(tx *sql.Tx) error {
 		var saiu sql.NullInt64
@@ -159,7 +164,10 @@ func (b *Banco) TirarComputador(ctx context.Context, empresaID, computadorID int
 		if err != nil || saiu.Valid {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE computadores SET saiu_em = ? WHERE id = ?`, b.agoraMs(), computadorID)
+		if _, err = tx.ExecContext(ctx, `UPDATE computadores SET saiu_em = ? WHERE id = ?`, b.agoraMs(), computadorID); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM avisos_do_iphone WHERE computador_id = ?`, computadorID)
 		return err
 	})
 }

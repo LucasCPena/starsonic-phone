@@ -31,8 +31,8 @@ func TestTabelas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	quer := []string{"arquivos", "computador_pessoas", "computadores", "conversas", "empresas", "leituras",
-		"listas_de_contatos", "membros", "mensagens", "pessoas", "reunioes"}
+	quer := []string{"arquivos", "avisos_do_iphone", "computador_pessoas", "computadores", "conversas", "empresas",
+		"leituras", "listas_de_contatos", "membros", "mensagens", "pessoas", "reunioes"}
 	if !slices.Equal(tabelas, quer) {
 		t.Fatalf("Tabelas = %v; queria %v", tabelas, quer)
 	}

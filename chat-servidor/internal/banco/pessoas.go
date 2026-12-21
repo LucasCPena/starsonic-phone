@@ -354,8 +354,14 @@ func (b *Banco) TirarPessoa(ctx context.Context, empresaID, pessoaID int64) (com
 		if err != nil {
 			return err
 		}
+		if _, err = tx.ExecContext(ctx,
+			`UPDATE computadores SET saiu_em = ? WHERE pessoa_id = ? AND saiu_em IS NULL`, agora, pessoaID); err != nil {
+			return err
+		}
+		// Os aparelhos da pessoa saíram: os registros do aviso do iPhone deles saem junto.
 		_, err = tx.ExecContext(ctx,
-			`UPDATE computadores SET saiu_em = ? WHERE pessoa_id = ? AND saiu_em IS NULL`, agora, pessoaID)
+			`DELETE FROM avisos_do_iphone WHERE computador_id IN (SELECT id FROM computadores WHERE pessoa_id = ?)`,
+			pessoaID)
 		return err
 	})
 	if err != nil {

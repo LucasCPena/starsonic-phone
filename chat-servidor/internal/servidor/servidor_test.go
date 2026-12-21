@@ -55,7 +55,7 @@ func TestConfig(t *testing.T) {
 		if c.Endereco != "chat.example.com" || c.Dados != dados {
 			t.Fatalf("config %+v", c)
 		}
-		if len(c.Origens) != 1 || c.Origens[0] != "https://app.starsonic.local" {
+		if len(c.Origens) != 2 || c.Origens[0] != "https://app.starsonic.local" || c.Origens[1] != "starsonic-app://app" {
 			t.Fatalf("origens %v", c.Origens)
 		}
 	})
