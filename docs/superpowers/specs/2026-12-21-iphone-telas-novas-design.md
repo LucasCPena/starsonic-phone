@@ -380,14 +380,14 @@ Cada parte ganha plano próprio. O da parte 1B vem primeiro.
 
 - **A regra da Apple:** a partir de abril de 2027, a App Store só aceita apps feitos com o SDK do iOS 27, ou seja, com o
   Xcode 27, que pede o macOS Tahoe 26.6 ou mais novo. No Sequoia, o Xcode mais novo é o 26.3.
-- **O Mac da Starsonic:** Intel de quatro núcleos, no Sequoia 15.8.4. Entre os MacBook com Intel, só o MacBook Pro de
-  13 polegadas, 2020, com quatro portas Thunderbolt 3, recebe o Tahoe. Nenhum Mac com Intel recebe o macOS 27. O modelo
-  exato ainda falta.
-- **Para as etapas 2 e 3,** o Mac de hoje serve: com o Xcode 26.3, ou com o Xcode 27 se ele for o de 2020 com quatro
-  portas e for para o Tahoe.
-- **Para a etapa 4,** se o Mac não for para o Tahoe, a Starsonic precisa de um Mac com chip da Apple antes da
-  publicação, ou de alugar um (o que muda a decisão 6 da spec de 29/10). A decisão é do responsável, com as opções e os
-  custos ditos no chat em 21/12.
+- **O Mac da Starsonic** (21/12, 10:44): o MacBook Pro de 13 polegadas, 2018, com quatro portas Thunderbolt 3 (Intel
+  de quatro núcleos), no Sequoia 15.8.4. Ele não recebe o Tahoe: entre os MacBook com Intel, só o de 13 polegadas de
+  2020 com quatro portas e o de 16 polegadas de 2019 recebem. Nenhum Mac com Intel recebe o macOS 27.
+- **Para as etapas 2 e 3,** o Mac de hoje serve, com o Xcode 26.3 (baixado da página de downloads da Apple, porque a
+  App Store só oferece o Xcode mais novo). Se ele não instalar o app num iPhone com o iOS 27, o teste no aparelho usa
+  um iPhone com um iOS mais antigo até haver outro Mac.
+- **Para a etapa 4,** a Starsonic precisa de um Mac com chip da Apple antes da publicação, ou de alugar um (o que muda
+  a decisão 6 da spec de 29/10). A decisão é do responsável, com as opções e os custos ditos no chat em 21/12.
 - **O hospedeiro já nasce pronto para o Xcode 27:** ele usa o ciclo de vida por cenas (o `UIScene`), que o SDK do iOS
   27 exige.
 - **O iPhone com iOS 16:** se o Xcode da vez não instalar o app nele, o teste desse iPhone vai pelo TestFlight.
