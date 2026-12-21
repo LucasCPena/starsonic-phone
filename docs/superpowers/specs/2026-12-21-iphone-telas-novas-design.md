@@ -263,8 +263,9 @@ Apple (o APNs), como nos outros apps de mensagem.
     servidor e o tópico `br.com.starsonic.phone`, no ambiente que o aparelho registrou.
   - **O conteúdo:** o `aps` com o "Chat" e o "Nova mensagem", o som, o número (`badge`), a conversa como grupo
     (`thread-id`) e o `mutable-content`; mais a conversa, a mensagem e o cifrado. A cifra é AES-256-GCM, com a chave do
-    aviso do aparelho e um nonce novo a cada envio. Vão cifrados o título e o texto, nos limites do `chatNotify` (200 e
-    500 caracteres), dentro dos 4 KB que a Apple aceita.
+    aviso do aparelho e um nonce novo a cada envio. Vão cifrados o título e o texto do aviso do PC (o `tituloDoAviso` e
+    o `textoDoAviso` de `windows/ui/src/chat/formato.ts`, com o mesmo limite do começo), dentro dos 4 KB que a Apple
+    aceita.
   - **No Não perturbe do aparelho:** só o `badge`, sem alerta e sem som.
   - **Numa fila à parte:** o aviso nunca atrasa a mensagem nem o WebSocket. Uma falha da Apple (429 ou 5xx) tenta de
     novo algumas vezes, com uma espera crescente, e depois desiste.
