@@ -187,6 +187,16 @@ func TestApagarEmpresa(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Um registro do aviso do iPhone em cada empresa, direto no banco.
+	for _, d := range []struct {
+		computador string
+		token      string
+	}{{"NOTE-ANA", strings.Repeat("a", 64)}, {"PC-ABEL", strings.Repeat("b", 64)}} {
+		id := int64(p.a.Contar(`SELECT id FROM computadores WHERE nome = ?`, d.computador))
+		if err := p.a.Banco.GuardarAviso(t.Context(), id, d.token, "producao", make([]byte, 32), false); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cAna := p.a.Conectar(kAna)
 	daOutra := linhas(p, outra.ID)
 	for tabela, c := range linhas(p, acme.ID) {
