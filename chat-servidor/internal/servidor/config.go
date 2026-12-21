@@ -34,6 +34,9 @@ type Config struct {
 	Mapa MapaConfig
 	// Versao é a versão do servidor (o -ldflags do main), que vai no User-Agent das buscas do mapa.
 	Versao string
+	// PastaDoConfig é a pasta do config.json, que o LerConfig preenche: o apple.json fica nela. Vazia no modo de
+	// teste.
+	PastaDoConfig string
 }
 
 // MapaConfig é o "mapa" do config.json.
@@ -88,7 +91,8 @@ func LerConfig(caminho string) (Config, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return Config{}, fmt.Errorf("configuração %s: tem coisa depois do objeto JSON", caminho)
 	}
-	c := Config{Endereco: strings.TrimSpace(a.Endereco), Dados: a.Dados, Origens: a.Origens, Porta: portaPadrao}
+	c := Config{Endereco: strings.TrimSpace(a.Endereco), Dados: a.Dados, Origens: a.Origens, Porta: portaPadrao,
+		PastaDoConfig: filepath.Dir(caminho)}
 	if a.Porta != nil {
 		c.Porta = *a.Porta
 	}
