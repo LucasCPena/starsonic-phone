@@ -257,3 +257,67 @@ func TestNaoLidasDaPessoa_SomaAsConversas(t *testing.T) {
 		t.Fatalf("do Caio: %d, %v", n, err)
 	}
 }
+
+// A contagem vai pelo índice das mensagens de cada conversa, e não pela tabela inteira (a revisão final, C1).
+func TestNaoLidasDaPessoa_UsaOIndice(t *testing.T) {
+	b := abrirTeste(t)
+	linhas, err := b.db.Query("EXPLAIN QUERY PLAN "+sqlNaoLidasDaPessoa, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer linhas.Close()
+	var plano []string
+	for linhas.Next() {
+		var id, pai, nada int
+		var detalhe string
+		if err := linhas.Scan(&id, &pai, &nada, &detalhe); err != nil {
+			t.Fatal(err)
+		}
+		plano = append(plano, detalhe)
+	}
+	texto := strings.Join(plano, "\n")
+	if !strings.Contains(texto, "USING INDEX mensagens_conversa") || strings.Contains(texto, "SCAN x") {
+		t.Fatalf("o plano não usa o índice das mensagens:\n%s", texto)
+	}
+}
+
+// Quem é avisado de uma mensagem: na dupla, as duas pessoas; no grupo, só quem já estava nele quando ela foi escrita
+// e não saiu (a revisão final, I1).
+func TestPessoasParaAvisar(t *testing.T) {
+	b := abrirTeste(t)
+	ctx := context.Background()
+	e, _ := b.CriarEmpresa(ctx, "ACME Comércio Ltda")
+	ana := pessoaDe(t, b, e.ID, "2001", "Ana")
+	bia := pessoaDe(t, b, e.ID, "2002", "Bia")
+	caio := pessoaDe(t, b, e.ID, "2003", "Caio")
+	dani := pessoaDe(t, b, e.ID, "2004", "Dani")
+
+	dupla, _, err := b.CriarDupla(ctx, e.ID, ana.ID, bia.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := b.PessoasParaAvisar(ctx, dupla, b.agoraMs()); err != nil || len(got) != 2 {
+		t.Fatalf("na dupla: %v, %v", got, err)
+	}
+
+	grupo, _, err := b.CriarGrupo(ctx, e.ID, ana.ID, "Vendas", []int64{bia.ID, dani.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	avancar(b, time.Second)
+	escrita := b.agoraMs()
+	avancar(b, time.Second)
+	if _, err := b.PorNoGrupo(ctx, ana.ID, grupo, []int64{caio.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.TirarMembro(ctx, ana.ID, grupo, dani.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.PessoasParaAvisar(ctx, grupo, escrita)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != ana.ID || got[1] != bia.ID {
+		t.Fatalf("no grupo: %v; queria a Ana e a Bia (o Caio entrou depois, a Dani saiu)", got)
+	}
+}

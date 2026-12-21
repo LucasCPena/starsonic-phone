@@ -43,9 +43,12 @@ type Config struct {
 
 // Apple leva os envios ao APNs, um por vez, na ordem da fila.
 type Apple struct {
-	c      Config
-	fila   chan Envio
-	parada atomic.Bool
+	c    Config
+	fila chan Envio
+
+	// Cada ambiente para sozinho: as chaves novas da Apple valem só para um (Sandbox ou Production), e uma chave
+	// de produção recusada no teste não pode calar os iPhones da loja.
+	paradaProducao, paradaTeste atomic.Bool
 
 	// Só o laço do Rodar mexe no JWT.
 	jwt   string
@@ -81,9 +84,10 @@ func NovaApple(c Config) *Apple {
 	return &Apple{c: c, fila: make(chan Envio, c.TamanhoDaFila)}
 }
 
-// Enfileirar põe o envio na fila. Ele volta false com a fila cheia ou com a Apple parada, e nunca espera.
+// Enfileirar põe o envio na fila. Ele volta false com a fila cheia ou com o ambiente do envio parado, e nunca
+// espera.
 func (a *Apple) Enfileirar(e Envio) bool {
-	if a.parada.Load() {
+	if a.Parada(e.Ambiente) {
 		return false
 	}
 	select {
@@ -94,9 +98,23 @@ func (a *Apple) Enfileirar(e Envio) bool {
 	}
 }
 
-// Parada diz se a Apple recusou a chave (um 403 que não é o ExpiredProviderToken). Parada, ela não manda mais nada
-// até o servidor reiniciar.
-func (a *Apple) Parada() bool { return a.parada.Load() }
+// Parada diz se a Apple recusou a chave no ambiente ("producao" ou "teste"): um 403 que não é o
+// ExpiredProviderToken. Parado, o ambiente não manda mais nada até o servidor reiniciar; o outro segue.
+func (a *Apple) Parada(ambiente string) bool {
+	m := a.marca(ambiente)
+	return m != nil && m.Load()
+}
+
+// marca é a marca de parada do ambiente, ou nil para um ambiente que não existe.
+func (a *Apple) marca(ambiente string) *atomic.Bool {
+	switch ambiente {
+	case "producao":
+		return &a.paradaProducao
+	case "teste":
+		return &a.paradaTeste
+	}
+	return nil
+}
 
 // Rodar é o laço da fila: manda um envio por vez, até o ctx acabar.
 func (a *Apple) Rodar(ctx context.Context) {
@@ -105,8 +123,8 @@ func (a *Apple) Rodar(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case e := <-a.fila:
-			if a.parada.Load() {
-				continue // a chave foi recusada: o que sobrou na fila é descartado
+			if a.Parada(e.Ambiente) {
+				continue // a chave foi recusada nesse ambiente: o que sobrou dele na fila é descartado
 			}
 			a.enviar(ctx, e)
 		}
@@ -153,9 +171,9 @@ func (a *Apple) enviar(ctx context.Context, e Envio) {
 			renovou, renovar = true, true // refaz o JWT e tenta de novo, sem contar
 			continue
 		case r.status == http.StatusForbidden:
-			a.parada.Store(true)
-			slog.Error("aviso do iPhone: a Apple recusou a chave; os avisos param até o servidor reiniciar",
-				slog.String("motivo", r.motivo))
+			a.marca(e.Ambiente).Store(true)
+			slog.Error("aviso do iPhone: a Apple recusou a chave; os avisos desse ambiente param até o servidor reiniciar",
+				slog.String("ambiente", e.Ambiente), slog.String("motivo", r.motivo))
 			return
 		case r.status == 0 || r.status == http.StatusTooManyRequests || r.status >= 500:
 			if tentativa >= len(a.c.Esperas) {

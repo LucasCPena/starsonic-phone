@@ -15,10 +15,15 @@ import (
 )
 
 // avisosFalsos faz o papel da Apple: guarda os envios num canal. Com o travar, o Enfileirar espera o teste soltar.
+// Com o recusar, o Enfileirar recusa tudo; com o parada, ele diz que os dois ambientes pararam.
 type avisosFalsos struct {
-	ch     chan aviso.Envio
-	travar chan struct{}
+	ch      chan aviso.Envio
+	travar  chan struct{}
+	recusar bool
+	parada  bool
 }
+
+func (f *avisosFalsos) Parada(string) bool { return f.parada }
 
 func novosAvisosFalsos() *avisosFalsos { return &avisosFalsos{ch: make(chan aviso.Envio, 100)} }
 
@@ -27,7 +32,7 @@ func (f *avisosFalsos) Enfileirar(e aviso.Envio) bool {
 		<-f.travar
 	}
 	f.ch <- e
-	return true
+	return !f.recusar
 }
 
 func esperarEnvio(t *testing.T, f *avisosFalsos) aviso.Envio {
@@ -323,4 +328,90 @@ func (e *escritorTravadoAPI) Write(p []byte) (int, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.w.Write(p)
+}
+
+// Quem entra no grupo depois de uma mensagem não recebe o aviso dela, mesmo com a fila atrasada (a revisão final, I1).
+func TestEnvio_QuemEntrouDepoisNaoRecebe(t *testing.T) {
+	f := novosAvisosFalsos()
+	f.travar = make(chan struct{})
+	c := novaCenaDoAviso(t, f)
+	c.registrarBia(t, false)
+	// O celular da Carla, registrado.
+	kCelCarla := c.a.Pedir("", "POST", "/api/v1/computadores",
+		map[string]string{"codigo": c.codigo, "computador": "CEL-CARLA", "tipo": "celular"})
+	chaveCarla := apitest.LerJSON[struct {
+		Chave string `json:"chave"`
+	}](t, kCelCarla).Chave
+	c.a.Entrar(chaveCarla, "2005", "Carla")
+	const tokenDaCarla = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	if st := c.a.Pedir(chaveCarla, "PUT", rotaDoAviso, corpoDoAviso(tokenDaCarla, "producao", chaveDoAvisoB64(32), false)).StatusCode; st != 204 {
+		t.Fatalf("registrar a Carla: %d", st)
+	}
+
+	g := c.grupo(t, c.kAna, "Comercial", c.bia.ID)
+	c.texto(t, c.kAna, g, "um")                        // o laço trava no envio desta
+	c.texto(t, c.kAna, g, "segredo de antes da Carla") // fica na fila
+	c.a.Relogio.Avancar(time.Second)
+	if resp := c.a.Pedir(c.kAna, "POST", fmt.Sprintf("/api/v1/conversas/%d/membros", g),
+		map[string]any{"pessoas": []int64{c.carla.ID}}); resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("pôr a Carla: %d", resp.StatusCode)
+	}
+	close(f.travar)
+	for _, queria := range []string{"um", "segredo de antes da Carla"} {
+		if e := esperarEnvio(t, f); e.Token != tokenDaBia || e.Texto != queria {
+			t.Fatalf("envio %+v; queria o %q da Bia", e, queria)
+		}
+	}
+	semEnvio(t, f)
+	c.texto(t, c.kAna, g, "agora a Carla está")
+	recebidos := map[string]string{}
+	for range 2 {
+		e := esperarEnvio(t, f)
+		recebidos[e.Token] = e.Texto
+	}
+	if recebidos[tokenDaCarla] != "agora a Carla está" || recebidos[tokenDaBia] != "agora a Carla está" {
+		t.Fatalf("depois de a Carla entrar: %v", recebidos)
+	}
+}
+
+// Com a Apple parada nos dois ambientes, a fila da API não trabalha: nada chega ao Enfileirar (a revisão final, I4).
+func TestEnvio_ParadaNaoTrabalha(t *testing.T) {
+	f := novosAvisosFalsos()
+	f.parada = true
+	c := novaCenaDoAviso(t, f)
+	c.registrarBia(t, false)
+	conv := c.dupla(t, c.kAna, c.bia.ID)
+	c.texto(t, c.kAna, conv, "Oi")
+	semEnvio(t, f)
+}
+
+// Os envios que a Apple não aceita viram uma linha só no log, por mensagem (a revisão final, I4).
+func TestEnvio_RecusadosNumaLinha(t *testing.T) {
+	f := novosAvisosFalsos()
+	f.recusar = true
+	c := novaCenaDoAviso(t, f)
+	c.registrarBia(t, false)
+	kCel := c.a.Pedir("", "POST", "/api/v1/computadores",
+		map[string]string{"codigo": c.codigo, "computador": "CEL-CARLA", "tipo": "celular"})
+	chaveCarla := apitest.LerJSON[struct {
+		Chave string `json:"chave"`
+	}](t, kCel).Chave
+	c.a.Entrar(chaveCarla, "2005", "Carla")
+	c.a.Pedir(chaveCarla, "PUT", rotaDoAviso, corpoDoAviso(strings.Repeat("cd", 32), "producao", chaveDoAvisoB64(32), false))
+	var buf bytes.Buffer
+	var mu sync.Mutex
+	antes := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(antes) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&escritorTravadoAPI{w: &buf, mu: &mu}, nil)))
+	g := c.grupo(t, c.kAna, "Comercial", c.bia.ID, c.carla.ID)
+	c.texto(t, c.kAna, g, "Oi")
+	esperarEnvio(t, f)
+	esperarEnvio(t, f)
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	log := buf.String()
+	mu.Unlock()
+	if n := strings.Count(log, "aviso do iPhone: envios recusados"); n != 1 || !strings.Contains(log, "recusados=2") {
+		t.Fatalf("queria uma linha com recusados=2:\n%s", log)
+	}
 }

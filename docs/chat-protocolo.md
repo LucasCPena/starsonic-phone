@@ -838,10 +838,11 @@ No iPhone, o app fora da tela para em poucos segundos, e o canal dos eventos (se
 - **As respostas:** `204` sem corpo. Os erros, nesta ordem: `401 chave`; `403 proibido` (o aparelho não é um celular, também no `DELETE`); `400 invalido` com o `campo` (`token`, `ambiente`, `chave` ou `naoPerturbe`); um corpo que não é JSON, ou com um campo de outro tipo, `400 invalido` sem `campo`.
 - **Um token só:** registrar um token que outro aparelho tinha apaga o registro do outro (o app reinstalado e ligado de novo ao chat é um aparelho novo com o token de antes).
 - **O registro sai** quando o aparelho sai: o `DELETE /api/v1/computadores/eu`, o `Tirar` da administração, a pessoa tirada e a empresa apagada. Sai também quando a Apple recusa o token (o app foi apagado do iPhone, por exemplo).
+- **A troca de pessoa:** quando o celular passa para outra pessoa (o `POST /api/v1/pessoas/eu` com outro ramal, seção 3), o servidor apaga o registro do aparelho. O app apaga a chave do aviso de antes e, depois da resposta do `POST`, registra de novo com uma chave nova. Assim, um aviso da pessoa de antes que ainda estava a caminho não se abre no celular da pessoa nova: ele fica com o título e o texto às claras.
 - **O que não vai aos registros:** o token, a chave do aviso e a chave da Apple.
 
 **Quando o servidor avisa.** O aviso vai, pela Apple, a cada celular registrado cuja pessoa da vez é a pessoa avisada:
-- **A mensagem nova** (de texto ou de arquivo; os avisos de grupo não avisam): para cada pessoa da conversa, menos a que escreveu. Com o `naoPerturbe`, só o número.
+- **A mensagem nova** (de texto ou de arquivo; os avisos de grupo não avisam): para cada pessoa da conversa, menos a que escreveu. No grupo, só para quem já estava nele quando a mensagem foi escrita. Com o `naoPerturbe`, só o número.
 - **A mensagem lida** (o `lida` que avança, seção 5): o número novo, para os celulares da pessoa, menos o aparelho que marcou.
 - **O computador novo** (o evento `computadorNovo`, seção 7): para os outros celulares da pessoa, menos os que estão no Não perturbe.
 
@@ -869,4 +870,4 @@ O aviso sai depois da resposta e dos eventos, numa fila à parte: ele nunca atra
 
 **O cifrado.** O `cifrado` é o base64 padrão (com `=`) de `nonce (12 bytes) || texto cifrado || marca (16 bytes)`, em AES-256-GCM com a chave do aviso do aparelho e sem dados adicionais. O texto claro é o JSON `{"titulo": "…", "texto": "…"}`. O nonce é novo a cada aviso. O vetor de teste está em `chat-servidor/internal/aviso/testdata/vetor.json`, calculado fora do código do servidor; o teste da extensão das notificações do iPhone usa o mesmo arquivo.
 
-**A Apple.** O servidor fala com o `https://api.push.apple.com` (ambiente `producao`) ou com o `https://api.sandbox.push.apple.com` (ambiente `teste`), em HTTP/2, com o JWT da chave da Apple, refeito a cada 40 minutos. Uma falha da Apple (`429`, `5xx` ou a rede) tenta de novo depois de 1 s, 5 s e 30 s, e desiste. Um `403` que não é o `ExpiredProviderToken` (a chave errada) para os avisos até o servidor reiniciar.
+**A Apple.** O servidor fala com o `https://api.push.apple.com` (ambiente `producao`) ou com o `https://api.sandbox.push.apple.com` (ambiente `teste`), em HTTP/2, com o JWT da chave da Apple, refeito a cada 40 minutos. Uma falha da Apple (`429`, `5xx` ou a rede) tenta de novo depois de 1 s, 5 s e 30 s, e desiste. Um `403` que não é o `ExpiredProviderToken` (a chave errada, ou uma chave que não vale para esse ambiente) para os avisos daquele ambiente até o servidor reiniciar; o outro ambiente segue.

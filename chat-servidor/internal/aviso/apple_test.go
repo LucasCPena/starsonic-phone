@@ -37,8 +37,10 @@ type appleFalsa struct {
 	srv       *httptest.Server
 	mu        sync.Mutex
 	respostas []resposta
-	vistos    []pedidoVisto
-	chegou    chan pedidoVisto
+	// porAmbiente, quando tem o ambiente do caminho ("producao" ou "teste"), manda no lugar das respostas.
+	porAmbiente map[string]resposta
+	vistos      []pedidoVisto
+	chegou      chan pedidoVisto
 }
 
 func novaAppleFalsa(t *testing.T, respostas ...resposta) *appleFalsa {
@@ -53,6 +55,9 @@ func novaAppleFalsa(t *testing.T, respostas ...resposta) *appleFalsa {
 		resp := resposta{status: 200}
 		if len(f.respostas) > 0 {
 			resp = f.respostas[min(n, len(f.respostas)-1)]
+		}
+		if r, ok := f.porAmbiente[strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")[0]]; ok {
+			resp = r
 		}
 		f.mu.Unlock()
 		if resp.motivo != "" {
@@ -222,6 +227,37 @@ func TestApple_TentaDeNovoEDesiste(t *testing.T) {
 	})
 }
 
+// Uma chave de um ambiente só (as chaves novas da Apple são de Sandbox ou de Production) é recusada no outro: a
+// recusa para só o ambiente dela (a revisão final, I2).
+func TestApple_ChaveRecusadaSoNoAmbiente(t *testing.T) {
+	f := novaAppleFalsa(t)
+	f.porAmbiente = map[string]resposta{"teste": {403, "BadEnvironmentKeyInToken"}, "producao": {200, ""}}
+	a := montarApple(t, f, relogioDeTeste(), &recusados{}, nil)
+	deTeste := envioDeTeste(Mensagem)
+	deTeste.Ambiente = "teste"
+	a.Enfileirar(deTeste)
+	f.esperar(t)
+	prazo := time.Now().Add(3 * time.Second)
+	for !a.Parada("teste") {
+		if time.Now().After(prazo) {
+			t.Fatal("o ambiente de teste não parou")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if a.Parada("producao") {
+		t.Fatal("a recusa no teste parou a produção")
+	}
+	if a.Enfileirar(deTeste) {
+		t.Fatal("Enfileirar no teste parado: true")
+	}
+	if !a.Enfileirar(envioDeTeste(Mensagem)) {
+		t.Fatal("Enfileirar na produção: false")
+	}
+	if v := f.esperar(t); !strings.HasPrefix(v.caminho, "/producao/") {
+		t.Fatalf("caminho %s", v.caminho)
+	}
+}
+
 func TestApple_TokenVencido(t *testing.T) {
 	f := novaAppleFalsa(t, resposta{403, "ExpiredProviderToken"}, resposta{200, ""})
 	a := montarApple(t, f, relogioDeTeste(), &recusados{}, nil)
@@ -231,7 +267,7 @@ func TestApple_TokenVencido(t *testing.T) {
 	if primeiro.cabecalhos.Get("Authorization") == segundo.cabecalhos.Get("Authorization") {
 		t.Fatal("o JWT não foi refeito depois do ExpiredProviderToken")
 	}
-	if a.Parada() {
+	if a.Parada("producao") {
 		t.Fatal("o ExpiredProviderToken parou a Apple")
 	}
 }
@@ -242,7 +278,7 @@ func TestApple_ChaveRecusadaPara(t *testing.T) {
 	a.Enfileirar(envioDeTeste(Mensagem))
 	f.esperar(t)
 	prazo := time.Now().Add(3 * time.Second)
-	for !a.Parada() {
+	for !a.Parada("producao") {
 		if time.Now().After(prazo) {
 			t.Fatal("a Apple não parou")
 		}

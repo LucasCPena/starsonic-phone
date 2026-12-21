@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/banco"
@@ -62,10 +63,17 @@ func (s *servidor) entrarComoPessoa(w http.ResponseWriter, r *http.Request) {
 		erroServidor(w, err)
 		return
 	}
-	if c.Tipo == banco.TipoCelular && s.localizacao != nil && c.PessoaID != 0 && c.PessoaID != p.ID {
+	if c.Tipo == banco.TipoCelular && c.PessoaID != 0 && c.PessoaID != p.ID {
 		// O celular passou para outra pessoa: o que ele mandou da pessoa de antes não vale mais.
-		for _, id := range s.localizacao.Memoria().ApagarDoComputador(c.EmpresaID, c.ID) {
-			s.localizacao.AvisarMotorista(r.Context(), c.EmpresaID, id)
+		if s.localizacao != nil {
+			for _, id := range s.localizacao.Memoria().ApagarDoComputador(c.EmpresaID, c.ID) {
+				s.localizacao.AvisarMotorista(r.Context(), c.EmpresaID, id)
+			}
+		}
+		// E o registro do aviso do iPhone sai: o app registra de novo, com uma chave do aviso nova, e um aviso
+		// feito para a pessoa de antes não se abre mais nele.
+		if err := s.banco.ApagarAviso(r.Context(), c.ID); err != nil {
+			slog.Error("aviso do iPhone: o registro não saiu na troca de pessoa", "aparelho", c.ID, "erro", err)
 		}
 	}
 	if len(outros) > 0 {

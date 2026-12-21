@@ -776,7 +776,7 @@ A partir do chat `0.6.0`, o servidor pode avisar o app do iPhone pela Apple: a m
 
 O passo a passo precisa da conta de desenvolvedor da Apple em nome da Starsonic.
 
-1. **Crie a chave na conta da Apple.** Em `developer.apple.com`, entre em Certificates, Identifiers & Profiles → Keys e clique no `+`. Dê um nome (por exemplo, `Chat Starsonic`), marque `Apple Push Notifications service (APNs)` e confirme. Baixe o arquivo `AuthKey_XXXXXXXXXX.p8` e anote o `Key ID` (10 letras e números) e o `Team ID` (aparece no alto da página da conta, também com 10).
+1. **Crie a chave na conta da Apple.** Em `developer.apple.com`, entre em Certificates, Identifiers & Profiles → Keys e clique no `+`. Dê um nome (por exemplo, `Chat Starsonic`), marque `Apple Push Notifications service (APNs)` e confirme. Se a Apple pedir o ambiente da chave, escolha `Production` (produção): é o dos iPhones que instalam o app pela App Store e pelo TestFlight. Baixe o arquivo `AuthKey_XXXXXXXXXX.p8` e anote o `Key ID` (10 letras e números) e o `Team ID` (aparece no alto da página da conta, também com 10).
 2. **Copie o `.p8` para a VM do chat,** para a pasta `/etc/starsonic-chat/`. Do seu computador, por exemplo:
    ```
    scp AuthKey_XXXXXXXXXX.p8 <usuario>@<endereço da VM>:/tmp/
@@ -810,6 +810,8 @@ O passo a passo precisa da conta de desenvolvedor da Apple em nome da Starsonic.
 
 > **Atenção:** o `.p8` e o `apple.json` não vão na cópia de segurança do banco (seção 5). Numa VM refeita, refaça os passos 2 a 5.
 
+> **Atenção:** com a chave de produção, o iPhone com o app instalado pelo Xcode (o ambiente de teste) não recebe os avisos do chat. Teste o aviso com o app do TestFlight.
+
 > **Atenção:** um `config.json` com `"origens"` troca as origens do app inteiras. Nesse caso, ponha também a do iPhone, `starsonic-app://app`, ao lado da do Windows, `https://app.starsonic.local`.
 
-**Os registros.** Os registros não levam o token do iPhone, as chaves nem o texto das mensagens. Eles dizem só quantos avisos saíram, o id do aparelho e, num erro, o status e o motivo que a Apple deu. Uma linha `aviso do iPhone: a Apple recusou a chave; os avisos param até o servidor reiniciar` quer dizer que a chave foi revogada ou que o Key ID ou o Team ID estão trocados: confira o `apple.json` e reinicie.
+**Os registros.** Os registros não levam o token do iPhone, as chaves nem o texto das mensagens. Eles dizem só quantos avisos saíram, o id do aparelho e, num erro, o status e o motivo que a Apple deu. Uma linha `aviso do iPhone: a Apple recusou a chave; os avisos desse ambiente param até o servidor reiniciar` traz o ambiente: `ambiente=producao` ou `ambiente=teste`. Com `ambiente=teste` e a chave de produção, está tudo certo: é um iPhone com o app do Xcode, e os iPhones da loja seguem recebendo. Com `ambiente=producao`, a chave foi revogada, é só de teste, ou o Key ID ou o Team ID estão trocados: confira a chave e o `apple.json` e reinicie. Uma linha `aviso do iPhone: envios recusados` diz quantos avisos de uma mensagem ficaram para trás com a fila da Apple cheia ou com o ambiente parado.

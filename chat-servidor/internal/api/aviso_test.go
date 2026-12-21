@@ -155,3 +155,25 @@ func TestAviso_MesmoTokenEmOutroCelular(t *testing.T) {
 		t.Fatal("o segundo celular ficou sem o token")
 	}
 }
+
+// O celular que passa a outra pessoa perde o registro: o app registra de novo, com uma chave do aviso nova, e um
+// aviso feito para a pessoa anterior não se abre mais nele (a revisão final). A mesma pessoa, e a primeira, mantêm.
+func TestAviso_TrocaDePessoaApagaORegistro(t *testing.T) {
+	a := apitest.Novo(t)
+	e := a.Empresa("ACME Comércio Ltda")
+	chave, id := ligarCelular(a, e, "CEL-1")
+	token := strings.Repeat("ab", 32)
+	a.Pedir(chave, "PUT", rotaDoAviso, corpoDoAviso(token, "producao", chaveDoAvisoB64(32), false))
+	a.Entrar(chave, "2004", "Beatriz") // a primeira pessoa: fica
+	if todos, _ := registrosDoAviso(a, id, token); todos != 1 {
+		t.Fatalf("a primeira pessoa apagou o registro: %d", todos)
+	}
+	a.Entrar(chave, "2004", "Beatriz") // a mesma pessoa: fica
+	if todos, _ := registrosDoAviso(a, id, token); todos != 1 {
+		t.Fatalf("a mesma pessoa apagou o registro: %d", todos)
+	}
+	a.Entrar(chave, "2006", "Daniela") // outra pessoa: sai
+	if todos, _ := registrosDoAviso(a, id, token); todos != 0 {
+		t.Fatalf("a troca de pessoa deixou o registro: %d", todos)
+	}
+}

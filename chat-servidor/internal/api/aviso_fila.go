@@ -14,6 +14,11 @@ type Avisos interface {
 	Enfileirar(aviso.Envio) bool
 }
 
+// paradaPorAmbiente é o que o *aviso.Apple tem a mais: diz se a Apple recusou a chave num ambiente.
+type paradaPorAmbiente interface {
+	Parada(ambiente string) bool
+}
+
 const tamanhoDaFilaDoIphone = 1000
 
 // trabalhoDoIphone é o que um pedido deixa para a fila: o pedido só põe o trabalho na fila, e o laço consulta o
@@ -37,6 +42,8 @@ type filaDoIphone struct {
 	banco  *banco.Banco
 	avisos Avisos
 	ch     chan trabalhoDoIphone
+
+	recusados int // os envios do trabalho da vez que a Apple não aceitou; só o laço mexe nele
 }
 
 // novaFilaDoIphone sobe a fila e o laço dela, até o ctx acabar. Sem avisos, devolve nil.
@@ -89,6 +96,10 @@ func (f *filaDoIphone) rodar(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case t := <-f.ch:
+			if f.parada() {
+				continue // a Apple já disse no log que parou; o trabalho nem consulta o banco
+			}
+			f.recusados = 0
 			var n int
 			var err error
 			switch t.tipo {
@@ -104,16 +115,27 @@ func (f *filaDoIphone) rodar(ctx context.Context) {
 			} else if n > 0 {
 				slog.Info("aviso do iPhone: envios", "tipo", int(t.tipo), "mensagem", t.mensagem.ID, "envios", n)
 			}
+			if f.recusados > 0 {
+				// Uma linha por trabalho, e não por aparelho: com a fila da Apple cheia, o log não enche junto.
+				slog.Warn("aviso do iPhone: envios recusados", "tipo", int(t.tipo), "mensagem", t.mensagem.ID,
+					"recusados", f.recusados)
+			}
 		}
 	}
 }
 
-// enfileirar passa o envio à Apple e diz se foi.
+// parada diz se a Apple parou os dois ambientes: então nenhum envio sairia.
+func (f *filaDoIphone) parada() bool {
+	p, ok := f.avisos.(paradaPorAmbiente)
+	return ok && p.Parada("producao") && p.Parada("teste")
+}
+
+// enfileirar passa o envio à Apple e diz se foi; o que não foi conta nos recusados do trabalho.
 func (f *filaDoIphone) enfileirar(e aviso.Envio) int {
 	if f.avisos.Enfileirar(e) {
 		return 1
 	}
-	slog.Warn("aviso do iPhone: a Apple não aceitou o envio", "aparelho", e.ComputadorID)
+	f.recusados++
 	return 0
 }
 
@@ -122,7 +144,8 @@ func envioDoRegistro(r banco.RegistroDoAviso, tipo aviso.Tipo) aviso.Envio {
 }
 
 func (f *filaDoIphone) daMensagem(ctx context.Context, t trabalhoDoIphone) (int, error) {
-	pessoas, err := f.banco.PessoasDaConversa(ctx, t.conversaID)
+	// Quem estava na conversa quando a mensagem foi escrita: quem entrou depois não recebe, mesmo com a fila atrasada.
+	pessoas, err := f.banco.PessoasParaAvisar(ctx, t.conversaID, t.mensagem.CriadaEm)
 	if err != nil {
 		return 0, err
 	}
