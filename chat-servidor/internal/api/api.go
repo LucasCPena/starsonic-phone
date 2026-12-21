@@ -20,8 +20,15 @@ import (
 	"github.com/LucasCPena/starsonic-phone/chat-servidor/internal/segredo"
 )
 
-// OrigemPadrao é a origem do WebView do app.
+// OrigemPadrao é a origem do WebView do app do Windows.
 const OrigemPadrao = "https://app.starsonic.local"
+
+// OrigemIphone é a origem do WKWebView do app do iPhone: o endereço fixo de onde ele serve a interface.
+const OrigemIphone = "starsonic-app://app"
+
+// OrigensPadrao são as origens do CORS e do canal dos eventos quando a configuração não diz outras: a do app do
+// Windows e a do iPhone. Cada chamada devolve uma lista nova.
+func OrigensPadrao() []string { return []string{OrigemPadrao, OrigemIphone} }
 
 const prefixo = "/api/v1/"
 
@@ -30,7 +37,7 @@ type Deps struct {
 	Banco   *banco.Banco
 	Hub     *eventos.Hub     // obrigatório, e o mesmo da página de administração: o Fora dela só alcança as conexões deste hub
 	Armazem *armazem.Armazem // obrigatório: os arquivos no disco
-	Origens []string         // as origens do CORS; sem nenhuma, vale OrigemPadrao
+	Origens []string         // as origens do CORS; sem nenhuma, valem as OrigensPadrao
 	// Gerente é o das reuniões (Task 11). Sem ele, as rotas das reuniões não existem (404 naoEncontrado).
 	Gerente *reunioes.Gerente
 	// Base é o começo do link das reuniões, sem a barra do fim: https://chat.exemplo.com.br:8443. O link é
@@ -148,7 +155,7 @@ func Novo(d Deps) http.Handler {
 	}
 	origens := d.Origens
 	if len(origens) == 0 {
-		origens = []string{OrigemPadrao}
+		origens = OrigensPadrao()
 	}
 	for _, o := range origens {
 		s.origens[o] = true

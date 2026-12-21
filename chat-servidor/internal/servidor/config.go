@@ -69,8 +69,8 @@ type arquivoConfig struct {
 // "endereco" das imagens, https:// com {z}, {x} e {y}, e o "credito", que nunca é vazio; o que faltar vale o do
 // OpenStreetMap).
 // O endereço é obrigatório, e a pasta de dados tem de ser um caminho inteiro (o serviço roda em
-// outra pasta que a de quem o instalou). Sem "origens", vale ["https://app.starsonic.local"];
-// sem "porta", vale 443. A porta vai de 1 a 65535 e não pode ser a 80, que é a do desafio do
+// outra pasta que a de quem o instalou). Sem "origens", valem as do app do Windows e do
+// iPhone (api.OrigensPadrao); sem "porta", vale 443. A porta vai de 1 a 65535 e não pode ser a 80, que é a do desafio do
 // certificado e do desvio para o HTTPS.
 func LerConfig(caminho string) (Config, error) {
 	dados, err := os.ReadFile(caminho)
@@ -120,7 +120,7 @@ func LerConfig(caminho string) (Config, error) {
 		}
 	}
 	if len(c.Origens) == 0 {
-		c.Origens = []string{api.OrigemPadrao}
+		c.Origens = api.OrigensPadrao()
 	}
 	return c, nil
 }
