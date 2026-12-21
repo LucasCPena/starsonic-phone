@@ -165,6 +165,8 @@ func Novo(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/computadores", s.ligarComputador)
 	mux.HandleFunc("DELETE /api/v1/computadores/eu", s.autenticar(s.desligarComputador))
+	mux.HandleFunc("PUT /api/v1/computadores/eu/aviso", s.autenticar(s.guardarAviso))
+	mux.HandleFunc("DELETE /api/v1/computadores/eu/aviso", s.autenticar(s.apagarAviso))
 	mux.HandleFunc("PUT /api/v1/computadores/eu/ramal",
 		s.proteger(precisaPessoa(s.dizerRamal), s.banco.ComputadorPorChave, s.ramalLimite))
 	mux.HandleFunc("POST /api/v1/pessoas/eu", s.autenticarTroca(s.entrarComoPessoa))
