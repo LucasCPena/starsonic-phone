@@ -174,7 +174,11 @@ struct LocationDeps {
 // - Toda parada desliga o GPS na hora e joga fora a posicao guardada e o ultimo envio, e o envio a caminho deixa de
 //   valer (a resposta dele nao muda nada). O Stop para tudo: as consultas, as tarefas e os pedidos a caminho.
 // - Antes da primeira consulta e de cada envio, entra no chat como a conta de agora (POST /api/v1/pessoas/eu), uma vez
-//   por ligacao e conta (so na memoria).
+//   por ligacao e conta (so na memoria). Outro ramal (ou outra chave) e outra pessoa: no comeco de uma consulta, o
+//   estado, as marcas e os pedidos a caminho da pessoa de antes saem antes de entrar, e o GPS fica desligado ate a
+//   entrada dar certo; num envio, a entrada que da certo consulta antes de mandar. O 409 "pessoa" entra de novo, e a
+//   posicao vai na volta seguinte. O 401 "chave" (so o da chave de agora) chama o removed e para tudo; sem a ligacao
+//   ou sem a conta, tambem para tudo. A resposta a um pedido feito com outra chave nao vale.
 // - O diagnostico recebe so as linhas fixas (cada uma quando muda): nunca a posicao, a chave ou o corpo de uma
 //   resposta.
 class LocationEngine {
@@ -227,9 +231,15 @@ private:
     void DropSend();
     void Enter(const ChatLink& link, const LocationAccount& account, Part part, std::function<void(bool)> then);
     bool EnteredAs(const ChatLink& link, const LocationAccount& account) const;
+    bool AnotherPerson(const ChatLink& link, const LocationAccount& account) const;
+    void ForgetPerson();
+    void NewPerson();
+    void ReEnter();
+    void OutOfChat(const char* why);
+    void Removed();
 
     void Consult();
-    void AskState(const std::string& key);
+    void AskState(const std::string& key, std::function<void()> after = nullptr);
     void Answered(const LocationState& state);
     void NoAnswer();
     void ChangePassed();
@@ -258,6 +268,7 @@ private:
     std::optional<LocationState> state_;
     std::optional<int64_t> changesAt_;   // a hora (da parede) do muda que vale; a tarefa dele e o changeTimer_
     std::optional<Entered> entered_;
+    bool mustReenter_ = false;   // o 409 "pessoa": o servidor esqueceu quem esta neste iPhone
     Timer consultTimer_;
     Timer changeTimer_;
     Timer turnTimer_;
@@ -268,6 +279,7 @@ private:
     // O ciclo das posicoes: ligado, a hora (da parede) em que comecou, se uma posicao ja foi tentada nele, a mais nova
     // que chegou desde a volta anterior, a guardada e o ultimo envio aceito.
     bool cycling_ = false;
+    uint64_t cycleGeneration_ = 0;   // muda a cada ciclo que comeca
     bool gpsOn_ = false;
     int64_t cycleStartMs_ = 0;
     bool triedInCycle_ = false;

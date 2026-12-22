@@ -262,14 +262,22 @@ void LocationEngine::Disarm(Timer& timer) {
 }
 
 // Um pedido por vez: o de agora e o asking_, e a resposta de um pedido que nao e mais o de agora sai sem fazer nada.
-// Depois da resposta, a consulta que esperava vai.
+// A resposta a um pedido feito com outra chave (a ligacao mudou no caminho) tambem nao vale: a consulta seguinte vai
+// com a ligacao de agora. Depois da resposta, a consulta que esperava vai.
 void LocationEngine::Ask(const ChatHttpRequest& request, Part part,
                          std::function<void(const ChatHttpResponse&)> then) {
     const uint64_t generation = ++askGeneration_;
     asking_ = Asking{part, generation};
-    deps_.request(request, [this, generation, then](const ChatHttpResponse& response) {
+    const std::string key = request.key;
+    deps_.request(request, [this, generation, key, then](const ChatHttpResponse& response) {
         if (asking_.part == Part::None || asking_.generation != generation) return;
         asking_ = Asking{};
+        const std::optional<ChatLink> link = deps_.link();
+        if (!link || link->chave != key) {
+            consultPending_ = false;
+            if (running_) Arm(consultTimer_, 0, &LocationEngine::Consult);
+            return;
+        }
         then(response);
         if (consultPending_ && running_ && asking_.part == Part::None) {
             consultPending_ = false;
@@ -296,29 +304,111 @@ void LocationEngine::Enter(const ChatLink& link, const LocationAccount& account,
     const std::string text = body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     Ask(ChatHttpRequest{"POST", ChatUrl("/api/v1/pessoas/eu"), link.chave, text}, part,
         [this, link, account, then](const ChatHttpResponse& response) {
+            if (ReactionTo(response.status, ErrorCodeOf(response.body)) == LocationReaction::Removed) {
+                Removed();
+                return;
+            }
             const bool entered = Answered2xx(response.status);
-            if (entered) entered_ = Entered{link.chave, account.ramal, account.name};
+            if (entered) {
+                entered_ = Entered{link.chave, account.ramal, account.name};
+                mustReenter_ = false;
+            }
             then(entered);
         });
 }
 
 bool LocationEngine::EnteredAs(const ChatLink& link, const LocationAccount& account) const {
-    return entered_ && entered_->key == link.chave && entered_->ramal == account.ramal &&
+    return !mustReenter_ && entered_ && entered_->key == link.chave && entered_->ramal == account.ramal &&
            entered_->name == account.name;
+}
+
+// Outra pessoa no iPhone: a ultima entrada que deu certo foi com outra chave ou com outro ramal (o mesmo ramal com
+// outro nome e a mesma pessoa no servidor).
+bool LocationEngine::AnotherPerson(const ChatLink& link, const LocationAccount& account) const {
+    return entered_ && (entered_->key != link.chave || entered_->ramal != account.ramal);
+}
+
+// Outra pessoa, no comeco de uma consulta: o estado, as marcas e os pedidos a caminho sao da pessoa de antes e saem ja,
+// antes da entrada da nova, que pode demorar. Sem estado, o ciclo para: o GPS fica desligado ate a entrada dar certo.
+void LocationEngine::ForgetPerson() {
+    asking_ = Asking{};
+    consultPending_ = false;
+    state_.reset();
+    LocationView view = view_;
+    view.sends = false;
+    view.paused = false;
+    Show(view);
+    Reevaluate();
+}
+
+// A entrada como outra pessoa deu certo num envio: o estado, as marcas, o ultimo envio e a posicao guardada eram da
+// pessoa de antes. A consulta que vem logo decide se a nova localiza.
+void LocationEngine::NewPerson() {
+    state_.reset();
+    last_.reset();
+    kept_.reset();
+    LocationView view = view_;
+    view.sends = false;
+    view.paused = false;
+    Show(view);
+}
+
+// O 409 "pessoa": o servidor nao sabe quem esta neste iPhone. Entra de novo agora, tambem com a mesma conta; a posicao
+// vai na volta seguinte. Com outra pessoa no iPhone, a consulta entra e decide.
+void LocationEngine::ReEnter() {
+    const std::optional<ChatLink> link = deps_.link();
+    const std::optional<LocationAccount> account = deps_.account();
+    if (!link) {
+        OutOfChat("fora do chat");
+        return;
+    }
+    if (!account) {
+        OutOfChat("sem conta");
+        return;
+    }
+    if (AnotherPerson(*link, *account)) {
+        Arm(consultTimer_, 0, &LocationEngine::Consult);
+        return;
+    }
+    Enter(*link, *account, Part::Send, [](bool) {});
+}
+
+// Sem a ligacao ou sem a conta: para tudo, e a View fica so com o que falta no iPhone. O ConsultNow de depois de ligar
+// de novo (ou de entrar com uma conta) recomeca.
+void LocationEngine::OutOfChat(const char* why) {
+    StopAll();
+    ClearView();
+    Note(std::string("localizacao: parada (") + why + ")");
+}
+
+// O 401 "chave" com a chave de agora: o iPhone foi tirado do chat. Para tudo, e quem chama esquece a ligacao e a lista.
+void LocationEngine::Removed() {
+    StopAll();
+    ClearView();
+    Note("localizacao: parada (iPhone tirado do chat)");
+    if (deps_.removed) deps_.removed();
 }
 
 // A consulta: entra como a conta de agora, se ainda nao entrou, e pergunta ao servidor o estado deste iPhone.
 void LocationEngine::Consult() {
     if (!running_) return;
     Disarm(consultTimer_);
+    const std::optional<ChatLink> link = deps_.link();
+    const std::optional<LocationAccount> account = deps_.account();
+    if (!link) {
+        OutOfChat("fora do chat");
+        return;
+    }
+    if (!account) {
+        OutOfChat("sem conta");
+        return;
+    }
+    if (AnotherPerson(*link, *account)) ForgetPerson();
     if (asking_.part != Part::None) {
         consultPending_ = true;
         return;
     }
     consultPending_ = false;
-    const std::optional<ChatLink> link = deps_.link();
-    const std::optional<LocationAccount> account = deps_.account();
-    if (!link || !account) return;
     linked_ = true;
     if (!EnteredAs(*link, *account)) {
         const std::string key = link->chave;
@@ -334,16 +424,22 @@ void LocationEngine::Consult() {
     AskState(link->chave);
 }
 
-void LocationEngine::AskState(const std::string& key) {
+// O GET do estado; after roda depois da resposta (nao com o 401 "chave", que para tudo).
+void LocationEngine::AskState(const std::string& key, std::function<void()> after) {
     Ask(ChatHttpRequest{"GET", ChatUrl("/api/v1/localizacao"), key, std::string()}, Part::Consult,
-        [this](const ChatHttpResponse& response) {
+        [this, after](const ChatHttpResponse& response) {
             if (Answered2xx(response.status)) {
                 if (const std::optional<LocationState> state = ParseLocationState(response.body)) {
                     Answered(*state);
+                    if (after) after();
                     return;
                 }
+            } else if (ReactionTo(response.status, ErrorCodeOf(response.body)) == LocationReaction::Removed) {
+                Removed();
+                return;
             }
             NoAnswer();
+            if (after) after();
         });
 }
 
@@ -410,6 +506,7 @@ void LocationEngine::Reevaluate() {
 
 void LocationEngine::StartCycle() {
     cycling_ = true;
+    ++cycleGeneration_;
     cycleStartMs_ = deps_.clock.NowMs();
     triedInCycle_ = false;
     newest_.reset();
@@ -467,20 +564,38 @@ void LocationEngine::Turn() {
     Send(*position, now);
 }
 
-// Manda a posicao, depois de entrar no chat como a conta de agora. Os 2 min contam da hora da volta.
+// Manda a posicao, depois de entrar no chat como a conta de agora. Os 2 min contam da hora da volta. Com outra pessoa
+// no iPhone, o ultimo envio era da de antes (a posicao vai), e a entrada que da certo consulta antes de mandar: so
+// manda se a nova localiza, no mesmo ciclo.
 void LocationEngine::Send(const Kept& position, int64_t turnMs) {
-    if (!ShouldSend(last_, position.lat, position.lon, turnMs)) return;
     const std::optional<ChatLink> link = deps_.link();
     const std::optional<LocationAccount> account = deps_.account();
-    if (!link || !account) return;
+    if (!link) {
+        OutOfChat("fora do chat");
+        return;
+    }
+    if (!account) {
+        OutOfChat("sem conta");
+        return;
+    }
+    const bool another = AnotherPerson(*link, *account);
+    if (!another && !ShouldSend(last_, position.lat, position.lon, turnMs)) return;
     if (!EnteredAs(*link, *account)) {
         const std::string key = link->chave;
-        Enter(*link, *account, Part::Send, [this, key, position, turnMs](bool entered) {
-            if (entered) {
-                PutPosition(key, position, turnMs);
-            } else {
+        const uint64_t cycle = cycleGeneration_;
+        Enter(*link, *account, Part::Send, [this, key, position, turnMs, another, cycle](bool entered) {
+            if (!entered) {
                 Keep(position);
+                return;
             }
+            if (!another) {
+                PutPosition(key, position, turnMs);
+                return;
+            }
+            NewPerson();
+            AskState(key, [this, key, position, turnMs, cycle] {
+                if (cycling_ && cycleGeneration_ == cycle) PutPosition(key, position, turnMs);
+            });
         });
         return;
     }
@@ -516,9 +631,18 @@ void LocationEngine::Sent(const ChatHttpResponse& response, const Kept& position
         if (contradicts) Arm(consultTimer_, kLocationPeriodMs, &LocationEngine::Consult);
         return;
     }
-    case LocationReaction::Wait:
     case LocationReaction::ReEnter:
+        // O servidor nao sabe quem esta neste iPhone: entra de novo agora, e a posicao vai na volta seguinte (logo: o
+        // ultimo envio sai).
+        Keep(position);
+        last_.reset();
+        mustReenter_ = true;
+        ReEnter();
+        return;
     case LocationReaction::Removed:
+        Removed();
+        return;
+    case LocationReaction::Wait:
         Keep(position);
         return;
     }

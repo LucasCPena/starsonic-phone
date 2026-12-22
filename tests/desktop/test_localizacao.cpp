@@ -623,8 +623,8 @@ TEST_CASE("engine: a send answered after the change does not count") {
     REQUIRE(r.server.held.size() == 1);
     r.time.Advance(29 * kSecond);   // o muda: o GPS desliga, e o envio a caminho deixa de valer
     CHECK(r.gps == std::vector<bool>{true, false});
-    // A consulta de logo depois do muda vai sem esperar por ele, e diz que esta no expediente de novo (so para ver o que
-    // a resposta de antes faria no ciclo novo).
+    // A consulta de logo depois do muda vai sem esperar por ele, e diz que esta no expediente de novo (so para ver o
+    // que a resposta de antes faria no ciclo novo).
     r.server.segurar = false;
     r.server.estado.body = Inside(kStart + 20 * kHour);
     r.time.Advance(5 * kSecond);
@@ -634,4 +634,362 @@ TEST_CASE("engine: a send answered after the change does not count") {
     const size_t before = r.Positions().size();
     r.Deliver();   // parado no mesmo lugar, a primeira do ciclo novo vai na hora
     CHECK(r.Positions().size() == before + 1);
+}
+
+namespace {
+
+const char* const kOtherKey = "Outra_chave-inventada-0123456789-ABCDEFGHIJ";
+const char* const kKeyRefused = R"({"erro":"chave"})";
+const char* const kNoPerson = R"({"erro":"pessoa"})";
+
+// A pessoa de antes (o 2001) localizando, andando.
+void Locating(LocationRig& r) {
+    r.Link();
+    r.next = r.Walking();
+    r.Start();
+    REQUIRE(r.engine.View().locating);
+}
+
+// Os ultimos n pedidos, resumidos.
+std::vector<std::string> Last(const LocationRig& r, size_t n) {
+    const auto& calls = r.server.calls;
+    const auto begin = calls.end() - static_cast<std::ptrdiff_t>(std::min(n, calls.size()));
+    return std::vector<std::string>(begin, calls.end());
+}
+
+}  // namespace
+
+TEST_CASE("engine: an account change enters again") {
+    LocationRig r;
+    Locating(r);
+    const size_t before = r.server.calls.size();
+    r.account = LocationAccount{"2003", "Bruno Lima"};
+    r.Minutes(1);   // antes do envio, entra como a pessoa nova e consulta as marcas dela
+    REQUIRE(r.server.calls.size() == before + 3);
+    CHECK(Last(r, 3) == std::vector<std::string>{"entrar:2003", "localizacao", "posicao"});
+    CHECK(r.engine.View().locating);
+}
+
+TEST_CASE("engine: a new person without the mark does not send") {
+    LocationRig r;
+    Locating(r);
+    const size_t sent = r.Positions().size();
+    r.account = LocationAccount{"2003", "Bruno Lima"};
+    ServerState state;
+    state.manda = false;
+    r.server.estado.body = state.Body();
+    r.Minutes(1);
+    CHECK(Last(r, 2) == std::vector<std::string>{"entrar:2003", "localizacao"});
+    CHECK_FALSE(r.engine.View().locating);
+    CHECK_FALSE(r.engine.View().sends);
+    CHECK(r.gps == std::vector<bool>{true, false});
+    r.Minutes(30);
+    CHECK(r.Positions().size() == sent);
+}
+
+TEST_CASE("engine: no network on entering keeps the position") {
+    LocationRig r;
+    Locating(r);
+    r.account = LocationAccount{"2003", "Bruno Lima"};
+    r.server.aoEntrar = ChatHttpResponse{0, ""};
+    r.Minutes(2);   // nao deu para entrar como a pessoa nova: nada vai, e a mais nova fica guardada
+    CHECK(r.Positions().size() == 1);
+    CHECK(r.Count("entrar:2003") == 2);
+    const LocationFix newest = r.delivered.back();
+    r.server.aoEntrar = ChatHttpResponse{200, kPersonBody};
+    r.next = nullptr;
+    r.Minutes(1);   // entra, consulta, e a guardada vai
+    CHECK(Last(r, 3) == std::vector<std::string>{"entrar:2003", "localizacao", "posicao"});
+    REQUIRE(r.Positions().size() == 2);
+    CHECK(r.Positions().back().lat == newest.lat);
+}
+
+TEST_CASE("engine: an account that leaves stops everything") {
+    LocationRig r;
+    Locating(r);
+    r.account.reset();
+    r.engine.ConsultNow();   // a consulta seguinte: sem conta, para tudo
+    r.time.Advance(0);
+    CHECK(r.gps == std::vector<bool>{true, false});
+    const LocationView& view = r.engine.View();
+    CHECK_FALSE(view.on);
+    CHECK_FALSE(view.sends);
+    CHECK_FALSE(view.paused);
+    CHECK(view.hours.empty());
+    CHECK_FALSE(view.locating);
+    CHECK(r.HasLog("localizacao: parada (sem conta)"));
+    const size_t calls = r.server.calls.size();
+    r.Minutes(180);
+    CHECK(r.server.calls.size() == calls);
+
+    // A volta tambem: a conta que sai no meio do ciclo para tudo no envio seguinte.
+    LocationRig s;
+    Locating(s);
+    s.account.reset();
+    s.Minutes(1);
+    CHECK(s.gps == std::vector<bool>{true, false});
+    CHECK(s.HasLog("localizacao: parada (sem conta)"));
+    CHECK(s.Positions().size() == 1);
+}
+
+TEST_CASE("engine: removed on entering, consulting or sending") {
+    // Ao entrar como a pessoa nova.
+    LocationRig enter;
+    Locating(enter);
+    enter.account = LocationAccount{"2003", "Bruno Lima"};
+    enter.server.aoEntrar = ChatHttpResponse{401, kKeyRefused};
+    enter.Minutes(1);
+    CHECK(enter.removed == 1);
+    CHECK(enter.gps == std::vector<bool>{true, false});
+    CHECK(enter.HasLog("localizacao: parada (iPhone tirado do chat)"));
+    CHECK_FALSE(enter.engine.View().sends);
+    const size_t calls = enter.server.calls.size();
+    enter.time.Advance(3 * kHour);
+    CHECK(enter.server.calls.size() == calls);
+    CHECK(enter.removed == 1);
+
+    // Na consulta.
+    LocationRig consult;
+    consult.Link();
+    consult.server.estado = ChatHttpResponse{401, kKeyRefused};
+    consult.Start();
+    CHECK(consult.removed == 1);
+    CHECK(consult.gps.empty());
+    CHECK(consult.HasLog("localizacao: parada (iPhone tirado do chat)"));
+    consult.time.Advance(3 * kHour);
+    CHECK(consult.server.calls == std::vector<std::string>{"entrar:2001", "localizacao"});
+
+    // No envio.
+    LocationRig send;
+    Locating(send);
+    send.server.aoMandar = ChatHttpResponse{401, kKeyRefused};
+    send.Minutes(1);
+    CHECK(send.removed == 1);
+    CHECK(send.gps == std::vector<bool>{true, false});
+    CHECK(send.HasLog("localizacao: parada (iPhone tirado do chat)"));
+
+    // O 401 sem o "chave" nao tira: espera.
+    LocationRig other;
+    Locating(other);
+    other.server.aoMandar = ChatHttpResponse{401, ""};
+    other.Minutes(2);
+    CHECK(other.removed == 0);
+    CHECK(other.gps == std::vector<bool>{true});
+}
+
+TEST_CASE("engine: the person enters again on 409 pessoa") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Still();
+    r.Start();   // 0 min: vai
+    r.server.aoMandar = ChatHttpResponse{409, kNoPerson};
+    r.Minutes(2);   // 2 min: o servidor nao sabe quem esta no iPhone: entra de novo na hora
+    CHECK(Last(r, 2) == std::vector<std::string>{"posicao", "entrar:2001"});
+    r.server.aoMandar = ChatHttpResponse{204, ""};
+    r.Minutes(1);   // 3 min: a posicao vai na volta seguinte, sem esperar os 2 min
+    CHECK(Last(r, 1) == std::vector<std::string>{"posicao"});
+    CHECK(r.Positions().size() == 3);
+    CHECK(r.Count("entrar:2001") == 2);
+}
+
+TEST_CASE("engine: an edit that does not enter turns the gps off") {
+    LocationRig r;
+    Locating(r);
+    CHECK(r.engine.View().sends);
+    // O Editar troca o ramal e consulta, e a entrada como a conta nova falha: o estado e as marcas eram da pessoa de
+    // antes.
+    r.account = LocationAccount{"2003", "Ana Prado"};
+    r.server.aoEntrar = ChatHttpResponse{0, ""};
+    r.engine.ConsultNow();
+    r.time.Advance(0);
+    CHECK(r.gps == std::vector<bool>{true, false});
+    CHECK_FALSE(r.engine.View().locating);
+    CHECK_FALSE(r.engine.View().sends);
+    r.Minutes(10);   // a entrada e tentada de novo a cada minuto, sem o GPS
+    CHECK(r.gps == std::vector<bool>{true, false});
+    CHECK(r.Positions().size() == 1);
+    CHECK(r.Count("entrar:2003") == 11);
+    // A entrada da certo: a consulta diz as marcas da pessoa nova, e ela localiza.
+    r.server.aoEntrar = ChatHttpResponse{200, kPersonBody};
+    r.Minutes(1);
+    CHECK(r.engine.View().locating);
+    CHECK(r.gps == std::vector<bool>{true, false, true});
+}
+
+TEST_CASE("engine: an edit to another ramal shows nothing of the previous person") {
+    LocationRig r;
+    r.Link();
+    ServerState paused;
+    paused.pausada = true;
+    r.server.estado.body = paused.Body();
+    r.Start();
+    REQUIRE(r.engine.View().sends);
+    REQUIRE(r.engine.View().paused);
+    // O Editar para o 2003 consulta, e a entrada demora: antes dela, as marcas da pessoa de antes ja sairam.
+    r.account = LocationAccount{"2003", "Ana Prado"};
+    r.server.segurar = true;
+    r.engine.ConsultNow();
+    r.time.Advance(0);
+    REQUIRE(r.server.held.size() == 1);
+    CHECK(r.server.calls.back() == "entrar:2003");
+    CHECK_FALSE(r.engine.View().sends);
+    CHECK_FALSE(r.engine.View().paused);
+    // Depois da entrada, a resposta da pessoa nova decide.
+    r.server.Answer(0, 200, kPersonBody);
+    r.time.Advance(0);
+    REQUIRE(r.server.held.size() == 2);
+    r.server.Answer(1, 200, Inside());
+    r.time.Advance(0);
+    CHECK(r.engine.View().sends);
+    CHECK_FALSE(r.engine.View().paused);
+    CHECK(r.engine.View().locating);
+}
+
+TEST_CASE("engine: an edit in the middle of a send shows nothing of the previous person") {
+    LocationRig r;
+    Locating(r);
+    r.server.segurar = true;
+    r.Minutes(1);   // o envio da pessoa de antes a caminho
+    REQUIRE(r.server.held.size() == 1);
+    r.account = LocationAccount{"2003", "Ana Prado"};
+    r.engine.ConsultNow();   // o Editar
+    r.time.Advance(0);
+    CHECK_FALSE(r.engine.View().sends);
+    CHECK_FALSE(r.engine.View().locating);
+    // A resposta do envio de antes chega depois: nao volta as marcas da pessoa de antes.
+    r.server.Answer(0, 409, kPaused);
+    r.time.Advance(0);
+    CHECK_FALSE(r.engine.View().sends);
+    CHECK_FALSE(r.engine.View().paused);
+    CHECK(r.gps == std::vector<bool>{true, false});
+    // A entrada da pessoa nova (ja a caminho) e a consulta dela decidem.
+    REQUIRE(r.server.held.size() == 2);
+    CHECK(r.server.calls.back() == "entrar:2003");
+    r.server.Answer(1, 200, kPersonBody);
+    r.time.Advance(0);
+    REQUIRE(r.server.held.size() == 3);
+    r.server.Answer(2, 200, Inside());
+    r.time.Advance(0);
+    CHECK(r.engine.View().sends);
+    CHECK_FALSE(r.engine.View().paused);
+}
+
+TEST_CASE("engine: not linked stops") {
+    LocationRig r;
+    r.Start();   // sem a ligacao
+    CHECK(r.server.calls.empty());
+    CHECK(r.gps.empty());
+    CHECK(r.HasLog("localizacao: parada (fora do chat)"));
+    r.Minutes(120);
+    CHECK(r.server.calls.empty());
+    // Ligado de novo (o chatLink chama o ConsultNow): recomeca.
+    r.Link();
+    r.engine.ConsultNow();
+    r.time.Advance(0);
+    CHECK(r.server.calls == std::vector<std::string>{"entrar:2001", "localizacao"});
+    CHECK(r.engine.View().locating);
+
+    // O chatUnlink no meio do ciclo: o GPS desliga, e nada mais vai.
+    LocationRig s;
+    Locating(s);
+    s.link.reset();
+    s.engine.ConsultNow();
+    s.time.Advance(0);
+    CHECK(s.gps == std::vector<bool>{true, false});
+    CHECK_FALSE(s.engine.View().on);
+    CHECK(s.HasLog("localizacao: parada (fora do chat)"));
+    const size_t calls = s.server.calls.size();
+    s.Minutes(120);
+    CHECK(s.server.calls.size() == calls);
+}
+
+TEST_CASE("engine: a late answer for the previous person is ignored") {
+    LocationRig r;
+    r.Link();
+    r.server.segurar = true;
+    r.engine.Start();
+    r.time.Advance(0);
+    r.server.Answer(0, 200, kPersonBody);   // entrou como o 2001
+    r.time.Advance(0);
+    REQUIRE(r.server.held.size() == 2);     // a consulta do 2001 a caminho
+    r.account = LocationAccount{"2003", "Ana Prado"};
+    r.engine.ConsultNow();
+    r.time.Advance(0);
+    REQUIRE(r.server.held.size() == 3);     // a entrada do 2003
+    const int changes = r.changed;
+    r.server.Answer(1, 200, Inside());      // a resposta do 2001, tarde
+    r.time.Advance(0);
+    CHECK(r.gps.empty());
+    CHECK_FALSE(r.engine.View().sends);
+    CHECK(r.engine.View().hours.empty());
+    CHECK(r.changed == changes);
+    CHECK(r.server.held.size() == 3);       // e nao manda nada pela pessoa de antes
+}
+
+TEST_CASE("engine: a key change drops the old answers") {
+    LocationRig r;
+    r.Link();
+    r.server.segurar = true;
+    r.engine.Start();
+    r.time.Advance(0);
+    r.server.Answer(0, 200, kPersonBody);
+    r.time.Advance(0);
+    REQUIRE(r.server.held.size() == 2);   // a consulta com a chave de antes a caminho
+    r.link = ChatLink{kOtherKey, "Outra Empresa"};
+    r.server.Answer(1, 401, kKeyRefused);   // a resposta de antes (mesmo a que tiraria o iPhone) nao vale
+    r.time.Advance(0);
+    CHECK(r.removed == 0);
+    CHECK(r.gps.empty());
+    // A consulta seguinte vai com a chave nova (entrando antes).
+    REQUIRE(r.server.held.size() == 3);
+    CHECK(r.server.calls.back() == "entrar:2001");
+    CHECK(r.server.requests.back().key == kOtherKey);
+    r.server.Answer(2, 200, kPersonBody);
+    r.time.Advance(0);
+    REQUIRE(r.server.held.size() == 4);
+    CHECK(r.server.calls.back() == "localizacao");
+    CHECK(r.server.requests.back().key == kOtherKey);
+    r.server.Answer(3, 200, Inside());
+    r.time.Advance(0);
+    CHECK(r.engine.View().locating);
+
+    // Com o ConsultNow do chatLink: a consulta de antes tambem nao vale.
+    LocationRig s;
+    s.Link();
+    s.server.segurar = true;
+    s.engine.Start();
+    s.time.Advance(0);
+    s.server.Answer(0, 200, kPersonBody);
+    s.time.Advance(0);
+    s.link = ChatLink{kOtherKey, "Outra Empresa"};
+    s.engine.ConsultNow();
+    s.time.Advance(0);
+    REQUIRE(s.server.held.size() == 3);
+    CHECK(s.server.requests.back().key == kOtherKey);
+    s.server.Answer(1, 200, Inside());   // a resposta com a chave de antes
+    s.time.Advance(0);
+    CHECK(s.gps.empty());
+    CHECK_FALSE(s.engine.View().sends);
+}
+
+TEST_CASE("engine: a position of a stopped cycle does not go with the new person") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.server.estado.body = Inside(kStart + 2 * kMinute + 30 * kSecond);
+    r.Start();
+    r.Minutes(1);   // localizando como o 2001
+    r.account = LocationAccount{"2003", "Ana Prado"};
+    r.server.segurar = true;
+    r.Minutes(1);   // 2 min: o envio entra como a pessoa nova (a caminho)
+    REQUIRE(r.server.held.size() == 1);
+    r.server.Answer(0, 200, kPersonBody);   // entrou: a consulta da pessoa nova a caminho
+    r.time.Advance(0);
+    REQUIRE(r.server.held.size() == 2);
+    r.time.Advance(30 * kSecond);   // o muda (2 min 30 s): o ciclo para
+    CHECK(r.gps == std::vector<bool>{true, false});
+    r.server.Answer(1, 200, Inside(kStart + 10 * kHour));   // a nova localiza: um ciclo novo
+    r.time.Advance(0);
+    CHECK(r.gps == std::vector<bool>{true, false, true});
+    CHECK(r.server.calls.back() == "localizacao");   // a posicao do ciclo que parou nao vai
 }
