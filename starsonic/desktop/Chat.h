@@ -39,6 +39,9 @@ bool ValidChatKey(const std::string& chave);
 bool ValidChatCompany(const std::string& empresa);
 // O id de um arquivo do chat: 32 caracteres de [0-9a-f] (sem as maiusculas).
 bool ValidFileId(const std::string& id);
+// A dona da lista da empresa no iPhone: o SHA-256 dos bytes da chave, em hexadecimal minusculo (64 caracteres). A lista
+// guardada vale so para a ligacao com essa chave; a chave em si nunca vai ao arquivo da lista.
+std::string ChatKeyOwner(const std::string& chave);
 
 // O par de um ramal conectado ("servidor|ramal"): o servidor sem os espacos das pontas e em minusculas, "|", e o ramal
 // sem os espacos das pontas. O servidor nao tem "|" (a regra da tela Entrar), entao dois pares diferentes nunca dao o

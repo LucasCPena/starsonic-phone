@@ -541,6 +541,11 @@ private:
     void ScheduleCompanyTimer();
     void CancelCompanyTimer();
     void PostCompanyContacts();
+    // iPhone: a lista da empresa do servidor do chat (docs/ponte-windows.md, "A lista da empresa no iPhone").
+    bool HasIPhoneCompanyList() const;
+    void StartIPhoneCompanyList();
+    void HandleIPhoneCompanyList(const CompanyListFields& list);
+    void ClearIPhoneCompanyList(const char* why);
     // iPhone
     void ApplyAgenda(AgendaPermission permission, std::vector<AgendaContact> contacts);
     void PostAgenda();

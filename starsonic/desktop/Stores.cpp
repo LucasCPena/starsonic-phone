@@ -475,6 +475,8 @@ bool CompanyListStore::Load() {
     contacts_.clear();
     byNumber_.clear();
     updatedMs_ = 0;
+    version_.clear();
+    owner_.clear();
     Json root;
     const ReadResult result = ReadRoot(files_, path_, root);
     if (result == ReadResult::Missing) return true;
@@ -493,6 +495,9 @@ bool CompanyListStore::Load() {
     contacts_ = std::move(contacts);
     int64_t updatedMs = 0;   // sem a hora (ou com uma que nao presta), a lista vale e a hora e 0
     if (GetInt64(root, "atualizada", updatedMs) && updatedMs > 0) updatedMs_ = updatedMs;
+    // O iPhone: a versao da lista do servidor do chat e a dona (sem elas, ou de outro tipo, "").
+    version_ = GetString(root, "versaoDaLista");
+    owner_ = GetString(root, "dona");
     return true;
 }
 
@@ -506,9 +511,17 @@ int64_t CompanyListStore::UpdatedMs() const {
     return updatedMs_;
 }
 
-bool CompanyListStore::Write(const std::vector<SheetContact>& contacts, int64_t updatedMs) const {
+const std::string& CompanyListStore::Version() const { return version_; }
+
+const std::string& CompanyListStore::Owner() const { return owner_; }
+
+bool CompanyListStore::Write(const std::vector<SheetContact>& contacts, int64_t updatedMs, const std::string& version,
+                             const std::string& owner) const {
     Json root = NewRoot();
     root["atualizada"] = updatedMs;
+    // O "versao" do NewRoot e o do formato do arquivo: a versao da lista e o "versaoDaLista".
+    if (!version.empty()) root["versaoDaLista"] = version;
+    if (!owner.empty()) root["dona"] = owner;
     Json list = Json::array();
     for (const SheetContact& contact : contacts) {
         Json item = Json::object();
@@ -521,24 +534,29 @@ bool CompanyListStore::Write(const std::vector<SheetContact>& contacts, int64_t 
     return WriteRoot(files_, path_, root);
 }
 
-bool CompanyListStore::Replace(std::vector<SheetContact> contacts, int64_t updatedMs) {
+bool CompanyListStore::Replace(std::vector<SheetContact> contacts, int64_t updatedMs, std::string version,
+                               std::string owner) {
     if (updatedMs < 0) updatedMs = 0;
     // A conta dos numeros fica fora da trava: o NameFor roda na thread do motor e nao deve esperar por ela.
     std::unordered_map<std::wstring, size_t> byNumber = KeepEntries(contacts);
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!Write(contacts, updatedMs)) return false;
+    if (!Write(contacts, updatedMs, version, owner)) return false;
     contacts_ = std::move(contacts);
     byNumber_ = std::move(byNumber);
     updatedMs_ = updatedMs;
+    version_ = std::move(version);
+    owner_ = std::move(owner);
     return true;
 }
 
 bool CompanyListStore::Clear() {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!Write(std::vector<SheetContact>(), 0)) return false;
+    if (!Write(std::vector<SheetContact>(), 0, std::string(), std::string())) return false;
     contacts_.clear();
     byNumber_.clear();
     updatedMs_ = 0;
+    version_.clear();
+    owner_.clear();
     return true;
 }
 

@@ -145,7 +145,8 @@ TEST_CASE("the iPhone state carries the platform and the neutral PC fields") {
                                     {"erro", ""},
                                     {"atualizadaEm", 0},
                                     {"quantos", 0},
-                                    {"vez", 0}}));
+                                    {"vez", 0},
+                                    {"versao", ""}}));   // o versao: a lista do servidor do chat, so no iPhone
     CHECK(state["audio"] == json({{"microfones", json::array()},
                                   {"altoFalantes", json::array()},
                                   {"microfone", ""},
@@ -542,11 +543,17 @@ TEST_CASE("the iPhone start does not migrate, read the company list or watch BLF
         REQUIRE(settings.Save(saved));
     }
     h.SeedCompanyList({SheetContact{L"Empresa Teste", "3001", L""}}, 1761062400000LL);
-    const std::map<std::string, std::string> disk = h.files.files;
+    std::map<std::string, std::string> disk = h.files.files;
     h.Start();
 
-    // Nada no disco muda: sem a migracao (a rc.7 fica como estava), sem a lista da empresa e sem o admin.json.
-    CHECK(h.files.files == disk);
+    // Nada no disco muda, fora a lista da empresa: sem a migracao (a rc.7 fica como estava) e sem o admin.json. A lista
+    // do PC (sem a dona: nao e de uma ligacao do chat deste iPhone) sai na abertura.
+    CHECK(h.Logged("lista da empresa: apagada (outra ligacao)"));
+    CHECK(h.File("dados/contatos-empresa.json")["contatos"] == json::array());
+    disk.erase("dados/contatos-empresa.json");
+    std::map<std::string, std::string> now = h.files.files;
+    now.erase("dados/contatos-empresa.json");
+    CHECK(now == disk);
     CHECK_FALSE(h.Logged("migracao"));
     CHECK(h.port.accounts.empty());   // nenhuma conta da rc.7
     // Sem a lista da empresa: nenhuma leitura, nem a de 15 min; e sem o canal de atualizacao do admin.json.
@@ -1702,4 +1709,277 @@ TEST_CASE("the meeting commands are refused on the iPhone") {
         CHECK(h.logs == std::vector<std::string>{std::string("comando recusado no modo iPhone: ") + command.name});
     }
     CHECK_FALSE(h.State().contains("reuniao"));
+}
+
+// A lista da empresa no iPhone (docs/ponte-windows.md, "A lista da empresa no iPhone"): a que a interface baixa do
+// servidor do chat e manda no companyList, guardada com a dona (a ligacao de agora).
+namespace {
+
+const char* const kListVersion = "0123456789abcdef0123456789abcdef";
+const int64_t kListReadAt = 1793790000000LL;
+const char* const kOtherChatKey = "Outra_chave-inventada-0123456789-ABCDEFGHIJ";   // 43 de [A-Za-z0-9_-]
+const char* const kSampleListMessage =
+    R"({"v":1,"type":"contatosEmpresa","vez":1,"contatos":[{"nome":"Helena Costa","numero":"11911112222",)"
+    R"("observacao":"Financeiro"},{"nome":"Igor Mendes","numero":"11933334444","observacao":""}]})";
+
+std::string ListCommand(const json& versao, const json& contatos, const json& lidaEm = kListReadAt) {
+    return json({{"v", 1}, {"cmd", "companyList"}, {"versao", versao}, {"lidaEm", lidaEm}, {"contatos", contatos}})
+        .dump();
+}
+// A lista de exemplo (inventada): a Helena com a observacao e o Igor sem.
+json SampleList() {
+    return json::array({json({{"nome", "Helena Costa"}, {"numero", "11911112222"}, {"obs", "Financeiro"}}),
+                        json({{"nome", "Igor Mendes"}, {"numero", "11933334444"}})});
+}
+// A lista dos nomes: a Ana tambem na agenda (vale a agenda) e a recepcao (com acento) so na lista.
+json NamesList() {
+    return json::array({json({{"nome", "Ana da Lista"}, {"numero", "2003"}}),
+                        json({{"nome", "Recep\xc3\xa7\xc3\xa3o"}, {"numero", "3001"}})});
+}
+json ListSummary(int quantos, int vez) {
+    return json({{"link", ""}, {"situacao", "ok"}, {"erro", ""}, {"atualizadaEm", kListReadAt}, {"quantos", quantos},
+                 {"vez", vez}, {"versao", kListVersion}});
+}
+json NoListSummary(int vez) {
+    return json({{"link", ""}, {"situacao", "nenhuma"}, {"erro", ""}, {"atualizadaEm", 0}, {"quantos", 0},
+                 {"vez", vez}, {"versao", ""}});
+}
+// A ultima contatosEmpresa (o teste falha sem nenhuma).
+json LastList(const Harness& h) {
+    const std::vector<json> lists = h.Messages("contatosEmpresa");
+    REQUIRE_FALSE(lists.empty());
+    return lists.back();
+}
+// Um iPhone com a conta 2001, ligado ao chat com a chave dada.
+void LinkedIPhone(Harness& h, const char* key = kChatKey) {
+    h.StartRegistered();
+    h.Send(json({{"v", 1}, {"cmd", "chatLink"}, {"chave", key}, {"empresa", kChatCompany}}).dump());
+}
+// Uma recebida do numero, com o nome que a central mandou, que acaba sem atender (uma perdida). O nome da tela.
+std::string MissedFrom(Harness& h, int id, const std::string& number, const std::string& central) {
+    h.time.Advance(1000);
+    h.app->OnIncomingCall(id, number, central);
+    h.Run();
+    const std::string name = h.State()["ligacao"]["top"]["name"];
+    h.time.Advance(1000);
+    h.app->OnCallState(id, CallState::Disconnected, 487);
+    h.Run();
+    return name;
+}
+
+}  // namespace
+
+TEST_CASE("companyList stores the list, sends contatosEmpresa and the summary") {
+    Harness h(Platform::IPhone);
+    LinkedIPhone(h);
+    h.logs.clear();
+    h.Send(ListCommand(kListVersion, SampleList()));
+    CHECK(LastList(h) == json::parse(kSampleListMessage));
+    for (const std::string& post : h.posts) {
+        if (json::parse(post)["type"] == "contatosEmpresa") CHECK(post == kSampleListMessage);
+    }
+    CHECK(h.State()["empresa"] == ListSummary(2, 1));
+    CHECK(h.logs == std::vector<std::string>{"lista da empresa: 2 contatos (chat)"});
+    // O ready a manda de novo, depois da agenda e antes da janela.
+    h.app->SetAgenda(AgendaPermission::Granted, SampleAgenda());
+    h.Run();
+    h.posts.clear();
+    h.Send(kReady);
+    CHECK(TypesSince(h, 0) == std::vector<std::string>{"state", "agenda", "contatosEmpresa", "janela"});
+    CHECK(h.posts[2] == kSampleListMessage);
+}
+
+TEST_CASE("the company list names calls after the agenda and before the central name") {
+    Harness h(Platform::IPhone);
+    LinkedIPhone(h);
+    h.app->SetAgenda(AgendaPermission::Granted, SampleAgenda());
+    h.Send(ListCommand(kListVersion, NamesList()));
+    CHECK(MissedFrom(h, 4, "2003", "Central") == "Ana Souza");
+    CHECK(LastToast(h) == kMissedAna);
+    CHECK(h.State()["recentes"][0]["nome"] == "Ana Souza");
+    CHECK(MissedFrom(h, 5, "3001", "Central") == "Recep\xc3\xa7\xc3\xa3o");
+    CHECK(LastToast(h) == "Liga\xc3\xa7\xc3\xa3o perdida de Recep\xc3\xa7\xc3\xa3o");
+    CHECK(h.State()["recentes"][0]["nome"] == "Recep\xc3\xa7\xc3\xa3o");
+    CHECK(MissedFrom(h, 6, "4000", "Fulano") == "Fulano");
+    CHECK(LastToast(h) == "Liga\xc3\xa7\xc3\xa3o perdida de 4000");
+    CHECK(h.State()["recentes"][0]["nome"] == "Fulano");
+}
+
+TEST_CASE("the stored list names calls after a restart, before any ready") {
+    Harness h(Platform::IPhone);
+    LinkedIPhone(h);
+    h.Send(ListCommand(kListVersion, NamesList()));
+    h.Restart();   // o Restart ja abre o app de novo
+    h.app->OnRegistration(200, true, h.port.LastId());
+    h.Run();
+    // Sem ready (o app acordado so pela ligacao): o nome da lista guardada.
+    h.app->OnIncomingCall(4, "3001", "Central");
+    h.Run();
+    CHECK(h.State()["ligacao"]["top"]["name"] == "Recep\xc3\xa7\xc3\xa3o");
+    h.app->OnCallState(4, CallState::Disconnected, 487);
+    h.Run();
+    CHECK(h.State()["empresa"] == ListSummary(2, 1));
+    h.posts.clear();
+    h.Send(kReady);
+    REQUIRE(h.Messages("contatosEmpresa").size() == 1);
+    CHECK(h.Messages("contatosEmpresa")[0]["vez"] == 1);
+    CHECK(h.Messages("contatosEmpresa")[0]["contatos"].size() == 2);
+}
+
+TEST_CASE("the list goes away with chatUnlink and with another link") {
+    Harness h(Platform::IPhone);
+    LinkedIPhone(h);
+    h.Send(ListCommand(kListVersion, NamesList()));
+    h.logs.clear();
+    h.Send(R"({"v":1,"cmd":"chatUnlink"})");
+    CHECK(LastList(h) == json::parse(R"({"v":1,"type":"contatosEmpresa","vez":2,"contatos":[]})"));
+    CHECK(h.State()["empresa"] == NoListSummary(2));
+    CHECK(h.Logged("lista da empresa: apagada (fora do chat)"));
+    CHECK(MissedFrom(h, 4, "3001", "Central") == "Central");
+
+    // O chatLink com outra chave tira a lista da ligacao de antes.
+    h.Send(json({{"v", 1}, {"cmd", "chatLink"}, {"chave", kChatKey}, {"empresa", kChatCompany}}).dump());
+    h.Send(ListCommand(kListVersion, NamesList()));
+    h.logs.clear();
+    h.Send(json({{"v", 1}, {"cmd", "chatLink"}, {"chave", kOtherChatKey}, {"empresa", kChatCompany}}).dump());
+    CHECK(LastList(h)["contatos"] == json::array());
+    CHECK(h.State()["empresa"]["situacao"] == "nenhuma");
+    CHECK(h.Logged("lista da empresa: apagada (outra ligacao)"));
+    CHECK(MissedFrom(h, 5, "3001", "Central") == "Central");
+
+    // O arquivo de outra dona sai na abertura, e o ready nao manda lista.
+    h.Send(ListCommand(kListVersion, NamesList()));   // a dona: a outra chave, a de agora
+    {
+        json file = h.File("dados/contatos-empresa.json");
+        file["dona"] = std::string(64, 'f');
+        h.files.files["dados/contatos-empresa.json"] = file.dump();
+    }
+    h.logs.clear();
+    h.Restart();   // o Restart ja abre o app de novo
+    CHECK(h.Logged("lista da empresa: apagada (outra ligacao)"));
+    h.posts.clear();
+    h.Send(kReady);
+    CHECK(h.Messages("contatosEmpresa").empty());
+    CHECK(h.State()["empresa"]["situacao"] == "nenhuma");
+}
+
+TEST_CASE("an empty versao clears the list") {
+    Harness h(Platform::IPhone);
+    LinkedIPhone(h);
+    // Sem lista: nada muda, e nenhuma mensagem vai.
+    size_t posts = h.posts.size();
+    h.Send(ListCommand("", json::array()));
+    CHECK(h.posts.size() == posts);
+    CHECK(h.State()["empresa"] == NoListSummary(0));
+    // Com lista: sai, como no chatUnlink.
+    h.Send(ListCommand(kListVersion, SampleList()));
+    h.logs.clear();
+    h.Send(ListCommand("", json::array()));
+    CHECK(LastList(h) == json::parse(R"({"v":1,"type":"contatosEmpresa","vez":2,"contatos":[]})"));
+    CHECK(h.State()["empresa"] == NoListSummary(2));
+    CHECK(h.Logged("lista da empresa: apagada (a empresa sem lista)"));
+}
+
+TEST_CASE("invalid companyList commands are refused whole") {
+    Harness h(Platform::IPhone);
+    LinkedIPhone(h);
+    h.Send(ListCommand(kListVersion, SampleList()));
+    json many = json::array();
+    for (int i = 0; i < 10001; ++i) {
+        many.push_back(json({{"nome", "Contato " + std::to_string(i)}, {"numero", std::to_string(30000000 + i)}}));
+    }
+    struct Bad {
+        const char* field;
+        std::string command;
+    };
+    const std::vector<Bad> bad = {
+        {"versao", ListCommand("0123456789ABCDEF0123456789abcdef", SampleList())},
+        {"versao", ListCommand("0123456789abcdef0123456789abcde", SampleList())},
+        {"versao", ListCommand(7, SampleList())},
+        {"lidaEm", ListCommand(kListVersion, SampleList(), -1)},
+        {"lidaEm", ListCommand(kListVersion, SampleList(), "1")},
+        {"contatos", ListCommand(kListVersion, json::object())},
+        {"contatos", ListCommand(kListVersion, many)},
+        {"contatos", ListCommand(kListVersion, json::array({json({{"nome", "Ana"}, {"numero", 2003}})}))},
+    };
+    for (const Bad& item : bad) {
+        INFO(item.command.substr(0, 120));
+        const std::string before = Effects(h);
+        h.logs.clear();
+        h.Send(item.command);
+        CHECK(Effects(h) == before);
+        CHECK(h.logs == std::vector<std::string>{std::string("comando ignorado: companyList: ") + item.field +
+                                                 " invalido"});
+    }
+    // Fora do chat: nada muda.
+    Harness out(Platform::IPhone);
+    out.StartRegistered();
+    const std::string before = Effects(out);
+    out.logs.clear();
+    out.Send(ListCommand(kListVersion, SampleList()));
+    CHECK(Effects(out) == before);
+    CHECK(out.logs == std::vector<std::string>{"comando ignorado: companyList: sem a ligacao"});
+}
+
+TEST_CASE("companyList is refused on Windows and the spreadsheet commands stay refused on the iPhone") {
+    Harness pc;
+    pc.StartRegistered();
+    const std::string before = Effects(pc);
+    pc.logs.clear();
+    pc.Send(ListCommand(kListVersion, SampleList()));
+    CHECK(Effects(pc) == before);
+    CHECK(pc.logs == std::vector<std::string>{"comando recusado no modo Windows: companyList"});
+    Harness h(Platform::IPhone);
+    LinkedIPhone(h);
+    h.logs.clear();
+    h.Send(std::string(R"({"v":1,"cmd":"setCompanyList","link":")") + kCompanyLink + R"("})");
+    h.Send(R"({"v":1,"cmd":"refreshCompanyList"})");
+    CHECK(h.logs == std::vector<std::string>{"comando recusado no modo iPhone: setCompanyList",
+                                             "comando recusado no modo iPhone: refreshCompanyList"});
+}
+
+TEST_CASE("the diagnostics never carry the names or numbers of the company list") {
+    Harness h(Platform::IPhone);
+    LinkedIPhone(h);
+    h.logs.clear();
+    h.Send(ListCommand(kListVersion, NamesList()));
+    MissedFrom(h, 4, "3001", "Central");
+    h.Send(R"({"v":1,"cmd":"chatUnlink"})");
+    REQUIRE_FALSE(h.logs.empty());
+    for (const std::string& line : h.logs) {
+        INFO(line);
+        CHECK(line.find("Recep") == std::string::npos);
+        CHECK(line.find("3001") == std::string::npos);
+        CHECK(line.find("Ana da Lista") == std::string::npos);
+        CHECK(line.find("2003") == std::string::npos);
+        CHECK(line.find(kListVersion) == std::string::npos);
+    }
+}
+
+TEST_CASE("a list of 10000 contacts is stored once and names a call") {
+    Harness h(Platform::IPhone);
+    LinkedIPhone(h);
+    json many = json::array();
+    for (int i = 0; i < 10000; ++i) {
+        many.push_back(json({{"nome", "Contato " + std::to_string(i)}, {"numero", std::to_string(30000000 + i)}}));
+    }
+    const int writes = h.files.writeCount;
+    h.Send(ListCommand(kListVersion, many));
+    CHECK(h.files.writeCount == writes + 1);
+    CHECK(h.State()["empresa"]["quantos"] == 10000);
+    CHECK(MissedFrom(h, 4, "30009999", "Central") == "Contato 9999");
+}
+
+TEST_CASE("the list stays with another account") {
+    Harness h(Platform::IPhone);
+    LinkedIPhone(h);
+    h.Send(ListCommand(kListVersion, NamesList()));
+    const size_t lists = h.Messages("contatosEmpresa").size();
+    h.Send(Login("pbx.example.com", "2003", "segredo"));
+    h.app->OnRegistration(200, true, h.port.LastId());
+    h.Run();
+    REQUIRE(h.State()["conta"]["ramal"] == "2003");
+    CHECK(h.Messages("contatosEmpresa").size() == lists);
+    CHECK(h.State()["empresa"] == ListSummary(2, 1));
+    CHECK(MissedFrom(h, 4, "3001", "Central") == "Recep\xc3\xa7\xc3\xa3o");
 }

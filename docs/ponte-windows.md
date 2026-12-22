@@ -1303,7 +1303,8 @@ Os campos do PC continuam todos no estado (todas as chaves sempre presentes), co
 - `contas`: no máximo a conta em uso (uma conta por iPhone);
 - `contatos` e `atalhos`: `[]`; `iniciarComWindows`: `false`;
 - `admin`: fechado, com `naoPerturbe` e `atenderAuto` `true` (os dois botões aparecem) e `blf` e `puxa` `false`;
-- `empresa`: com `situacao` `"nenhuma"` (`link` e `erro` `""`; `atualizadaEm`, `quantos` e `vez` `0`);
+- `empresa`: a lista da empresa do servidor do chat, com o campo a mais `versao` (ver "A lista da empresa no
+  iPhone"); sem lista, `situacao` `"nenhuma"` (`link`, `erro` e `versao` `""`; `atualizadaEm` e `quantos` `0`);
 - `video`: neutro, com `ligado` `false`, `cameras` `[]`, `camera` `""`, `cameraDesconectada` e `teste` `false`, `h264`
   com `cartao` e `pessoa` `false` e `situacao` `desligado`, e `janela` `normal` (o motor do iPhone não tem vídeo: o
   `DesktopApp` não chama o porto nem os ganchos do vídeo);
@@ -1312,8 +1313,8 @@ Os campos do PC continuam todos no estado (todas as chaves sempre presentes), co
 
 O `chat` (0.2.0) vem como no Windows, com o `computador` `iPhone` (ver "O chat no iPhone").
 
-Os nomes (a recebida, os Recentes e o aviso da perdida) vêm da agenda: o do contato com o número, senão o que a central
-mandou. O `recentes[].contatoId` é sempre `""` (os contatos da agenda não têm id, e a interface não oferece o "Salvar
+Os nomes (a recebida, os Recentes e o aviso da perdida) vêm da agenda: o do contato com o número; sem ele, o da lista
+da empresa (ver "A lista da empresa no iPhone"); senão, o que a central mandou. O `recentes[].contatoId` é sempre `""` (os contatos da agenda não têm id, e a interface não oferece o "Salvar
 contato").
 
 ```json
@@ -1341,7 +1342,8 @@ contato").
   "admin":{"aberto":false,"naoPerturbe":true,"atenderAuto":true,"blf":false,"puxa":false},
   "entrarAdmin":{"erro":"","esperaAte":0,"vez":0},
   "config":{"bipeFim":true,"bipeTecla":true},
-  "empresa":{"link":"","situacao":"nenhuma","erro":"","atualizadaEm":0,"quantos":0,"vez":0},
+  "empresa":{"link":"","situacao":"ok","erro":"","atualizadaEm":1793790000000,"quantos":2,"vez":1,
+             "versao":"0123456789abcdef0123456789abcdef"},
   "video":{"ligado":false,"soVoz":false,"cameras":[],"camera":"","cameraDesconectada":false,"teste":false,
            "h264":{"cartao":false,"pessoa":false,"situacao":"desligado"},"janela":"normal"},
   "chat":{"ligado":true,"empresa":"ACME Comércio Ltda","computador":"iPhone","contaConectada":true},
@@ -1413,8 +1415,8 @@ registro da conta põe nele o par `servidor|ramal` (o `chat.contaConectada`). As
   quando deixa de ficar). A mensagem `janela` vem como no Windows: na hora, a cada mudança, e no `ready`.
 - **O `abrir` do chat:** o toque na notificação (`DesktopApp::OpenChat`). Antes do primeiro `ready`, um `abrir` só, o do
   último toque (o da perdida ou o do chat).
-- **O `ready` do iPhone** manda, nesta ordem: o estado, a `agenda` (com a `vez` maior que 0), a `janela` e o `abrir`
-  pedido antes dele.
+- **O `ready` do iPhone** manda, nesta ordem: o estado, a `agenda` (com a `vez` maior que 0), a `contatosEmpresa` (com
+  a `empresa.vez` maior que 0; ver "A lista da empresa no iPhone"), a `janela` e o `abrir` pedido antes dele.
 - **O `chatDownload`** ganha o campo opcional `acao`: `abrir` (o de fábrica: a pré-visualização do iPhone, com o
   Compartilhar e o Salvar em Arquivos), `salvarNasFotos` (a foto grande) ou `compartilhar`. Ele vai ao gancho
   `chatFile` (`arquivo`, `nome`, a chave guardada e a `acao`), e não ao `chatDownload`. Outra `acao` faz o comando ser
@@ -1429,6 +1431,41 @@ registro da conta põe nele o par `servidor|ramal` (o `chat.contaConectada`). As
 ```json
 {"v":1,"cmd":"chatDownload","arquivo":"0123456789abcdef0123456789abcdef","nome":"Foto.jpg","acao":"salvarNasFotos"}
 {"v":1,"cmd":"chatClearNotices","conversa":7}
+```
+
+### A lista da empresa no iPhone
+
+Desde o iPhone 1.0, a lista da empresa do iPhone é a do servidor do chat (a planilha que a administração do chat
+guarda), e não a planilha do Windows (o `setCompanyList` e o `refreshCompanyList` continuam recusados no iPhone).
+
+- **De onde vem:** a interface baixa o `GET /api/v1/empresa/contatos` (`docs/chat-protocolo.md`, seção 14), com o
+  `If-None-Match` da `empresa.versao`, e manda a resposta 200 inteira no `companyList`. A 304 e uma falha de rede não
+  mandam nada: a lista fica como está. A 200 com a `versao` `""` (a empresa sem lista) manda o `companyList` com a
+  `versao` `""`, e a lista sai.
+- **A dona:** o núcleo guarda a lista no `contatos-empresa.json` com a versão (`versaoDaLista`) e a dona (`dona`: o
+  SHA-256 da chave do chat em hexadecimal, `ChatKeyOwner`; a chave nunca vai ao arquivo). Na abertura, a lista de outra
+  dona (ou sem a ligação) sai sem mensagem; a que vale aparece com a `vez` 1. Sem a ligação ao chat, o `companyList` é
+  ignorado (`comando ignorado: companyList: sem a ligacao`).
+- **Quando a lista sai:** o `chatUnlink` (também o do 401 da chave), o `chatLink` com outra chave (outra empresa, ou a
+  mesma ligada de novo) e a `versao` `""`. A `contatosEmpresa` vazia vai à interface, com a `vez` seguinte, e o
+  diagnóstico ganha `lista da empresa: apagada (fora do chat)`, `(outra ligacao)` ou `(a empresa sem lista)`. A troca
+  de conta não tira a lista: ela é da empresa.
+- **A mensagem** é a `contatosEmpresa` de sempre (ver "A lista da empresa (rc.4)"), a cada lista nova e no `ready`
+  (depois da `agenda`). O `obs` do servidor vem na `observacao`.
+- **O estado:** o `empresa` do iPhone tem `situacao` `"ok"` com lista e `"nenhuma"` sem ela, `atualizadaEm` (o
+  `lidaEm` do servidor), `quantos`, `vez` e o campo a mais `versao` (`""` sem lista); `link` e `erro` são sempre `""`.
+- **Os nomes:** a agenda do iPhone primeiro, depois a lista da empresa, depois o nome que a central mandou: na
+  recebida (também com o app acordado só pela ligação, antes do `ready`), nos Recentes e no aviso da perdida.
+- **O diagnóstico** leva só a contagem (`lista da empresa: <n> contatos (chat)`), nunca um nome, um número, uma
+  observação ou a versão.
+
+| Comando | Campos | O que faz |
+|---|---|---|
+| `companyList` | `versao` (texto: `""` ou 32 de `[0-9a-f]`), `lidaEm` (inteiro ≥ 0), `contatos` (lista de até 10.000 `{nome, numero, obs}`, com `nome` e `numero` em texto e o `obs` opcional, em texto) | Troca a lista guardada pela nova, com a dona da ligação de agora; a `versao` `""` tira a lista. Um campo fora da regra faz o comando ser ignorado inteiro (`comando ignorado: companyList: versao invalido`, `lidaEm invalido` ou `contatos invalido`). Os contatos sem nome ou sem número que valha ficam de fora, como na planilha. Só do iPhone. |
+
+```json
+{"v":1,"cmd":"companyList","versao":"0123456789abcdef0123456789abcdef","lidaEm":1793790000000,
+ "contatos":[{"nome":"Helena Costa","numero":"11911112222","obs":"Financeiro"},{"nome":"Igor Mendes","numero":"11933334444"}]}
 ```
 
 ### Os comandos de sempre no iPhone
@@ -1466,6 +1503,6 @@ Recusados inteiros: nada muda, nenhum gancho é chamado, e o diagnóstico ganha 
   `false`, e a `sessao` e o `abrir` da reunião nunca vão a ele;
 O chat não está nesta lista desde o iPhone 1.0: ver "O chat no iPhone".
 
-**No Windows,** os comandos do iPhone (`contactsOpened`, `allowContacts`, `audioRoute`, `keyTone`, `chatClearNotices` e
-o `setSetting` com `bipeTecla`) são recusados do mesmo jeito, com a linha `comando recusado no modo Windows: <nome>`, e o `openExternal`
+**No Windows,** os comandos do iPhone (`contactsOpened`, `allowContacts`, `audioRoute`, `keyTone`, `chatClearNotices`,
+`companyList` e o `setSetting` com `bipeTecla`) são recusados do mesmo jeito, com a linha `comando recusado no modo Windows: <nome>`, e o `openExternal`
 continua recusando o `tel:`.

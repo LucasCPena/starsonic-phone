@@ -676,6 +676,42 @@ TEST_CASE("company list: Replace writes the exact format and another store reads
     CHECK(reloaded.NameFor("11 5060 3000") == L"Jos\u00e9 da Silva");
 }
 
+// O iPhone 1.0 (a lista do servidor do chat): a versao da lista e a dona (o SHA-256 da chave do chat) vao ao arquivo so
+// quando nao sao vazias, com nomes que nao batem com o "versao" do formato do arquivo.
+TEST_CASE("company list: the iPhone list keeps its version and its owner") {
+    MemoryFileSystem files;
+    CompanyListStore store(files, kCompanyPath);
+    const std::vector<SheetContact> list = {MakeSheetContact(L"Helena Costa", "11911112222", L"Financeiro")};
+    const std::string owner = "a113ecbfd3dada9513f259df2d69392311c7d2ef22bba3ba70cde3ff23e7880e";
+    REQUIRE(store.Replace(list, 1793790000000, "0123456789abcdef0123456789abcdef", owner));
+    nlohmann::json json = nlohmann::json::parse(files.files.at(kCompanyPath));
+    CHECK(Keys(json) == std::vector<std::string>{"atualizada", "contatos", "dona", "versao", "versaoDaLista"});
+    CHECK(json["versao"] == 1);   // o formato do arquivo continua o 1
+    CHECK(json["versaoDaLista"] == "0123456789abcdef0123456789abcdef");
+    CHECK(json["dona"] == owner);
+    CHECK(store.Version() == "0123456789abcdef0123456789abcdef");
+    CHECK(store.Owner() == owner);
+    CompanyListStore reloaded(files, kCompanyPath);
+    REQUIRE(reloaded.Load());
+    CHECK(reloaded.Version() == "0123456789abcdef0123456789abcdef");
+    CHECK(reloaded.Owner() == owner);
+    CHECK(reloaded.NameFor("11911112222") == L"Helena Costa");
+
+    // Sem as duas (a planilha do Windows): o arquivo de sempre.
+    REQUIRE(store.Replace(list, 5));
+    json = nlohmann::json::parse(files.files.at(kCompanyPath));
+    CHECK(Keys(json) == std::vector<std::string>{"atualizada", "contatos", "versao"});
+    CHECK(store.Version().empty());
+    CHECK(store.Owner().empty());
+    // O Clear as tira.
+    REQUIRE(store.Replace(list, 5, "0123456789abcdef0123456789abcdef", owner));
+    REQUIRE(store.Clear());
+    CHECK(store.Version().empty());
+    CHECK(store.Owner().empty());
+    CHECK(Keys(nlohmann::json::parse(files.files.at(kCompanyPath))) ==
+          std::vector<std::string>{"atualizada", "contatos", "versao"});
+}
+
 TEST_CASE("company list: a store with no file is an empty list and not an error") {
     MemoryFileSystem files;
     CompanyListStore store(files, kCompanyPath);

@@ -132,6 +132,7 @@ CommandPlatform PlatformOf(const Command& command) {
         case CommandKind::AudioRoute:
         case CommandKind::KeyTone:
         case CommandKind::ChatClearNotices:   // o chat do iPhone: as notificacoes da conversa lida
+        case CommandKind::CompanyList:        // a lista da empresa do iPhone (a do servidor do chat)
             return CommandPlatform::IPhone;
         case CommandKind::SetSetting:
             // A chave decide: o Iniciar com o Windows e do PC, o Bipe ao digitar e do iPhone; o bipeFim vale nos dois.
@@ -324,14 +325,20 @@ CompanyFailure FailureOf(CompanyFetchError error) {
 }  // namespace
 
 // Os nomes dos contatos para o controlador (as lojas tem a trava delas: qualquer thread): o meu contato com o numero e,
-// sem ele, o da lista da empresa (spec da rc.4, 5.6); no iPhone, o da agenda (os meus contatos e a lista da empresa
-// nao existem la). Sem nenhum, o controlador usa o nome da central.
+// sem ele, o da lista da empresa (spec da rc.4, 5.6); no iPhone, o da agenda e, sem ele, o da lista da empresa (a do
+// servidor do chat; os meus contatos nao existem la). Sem nenhum, o controlador usa o nome da central.
 class DesktopApp::Names : public ContactNames {
 public:
     Names(bool iphone, ContactsStore& contacts, CompanyListStore& company, const AgendaStore& agenda)
         : iphone_(iphone), contacts_(contacts), company_(company), agenda_(agenda) {}
     std::optional<std::string> NameFor(const std::string& number) override {
-        if (iphone_) return agenda_.NameFor(number);
+        if (iphone_) {
+            std::optional<std::string> name = agenda_.NameFor(number);
+            if (name) return name;
+            const std::wstring company = company_.NameFor(number);
+            if (company.empty()) return std::nullopt;
+            return U8(company);
+        }
         std::wstring name = contacts_.NameFor(number);
         if (name.empty()) name = company_.NameFor(number);
         if (name.empty()) return std::nullopt;
@@ -732,9 +739,11 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
             PublishState(/*force=*/true);
             if (IPhone()) {
                 // O estado, a agenda (se houve uma desde a abertura: com o vez 0 ela e vazia, como a da interface), a
-                // janela (o app na frente) e o abrir pedido antes do primeiro ready (um so, o do ultimo toque), nessa
-                // ordem; nada de toque nem de pergunta da atualizacao (docs/ponte-windows.md, "O modo iPhone").
+                // lista da empresa (a mesma regra do vez), a janela (o app na frente) e o abrir pedido antes do
+                // primeiro ready (um so, o do ultimo toque), nessa ordem; nada de toque nem de pergunta da atualizacao
+                // (docs/ponte-windows.md, "O modo iPhone").
                 if (agendaSeq_ > 0) PostAgenda();
+                if (companySeq_ > 0) PostCompanyContacts();   // a lista da empresa do servidor do chat
                 if (hooks_.post) hooks_.post(WindowMessage(windowInFront_));
                 if (openRecentsPending_) {
                     openRecentsPending_ = false;
@@ -1000,11 +1009,20 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
             if (!chat_.SetLink(ChatLink{command.chat.key, command.chat.company})) {
                 Log("chat.json: a chave do chat nao foi gravada");
                 Toast(kChatLinkFailed);
+                break;
+            }
+            // iPhone: a lista guardada e da ligacao de antes (outra chave): sai antes de qualquer nome vir dela.
+            if (IPhone() && HasIPhoneCompanyList() && company_.Owner() != ChatKeyOwner(command.chat.key)) {
+                ClearIPhoneCompanyList("outra ligacao");
             }
             break;
         case CommandKind::ChatUnlink:
             Log("chat: chatUnlink");
             if (!chat_.ClearLink()) Log("chat.json: a chave do chat nao foi apagada");
+            if (IPhone()) ClearIPhoneCompanyList("fora do chat");   // a lista e da ligacao
+            break;
+        case CommandKind::CompanyList:
+            HandleIPhoneCompanyList(command.companyList);
             break;
         case CommandKind::ChatNotify:
             // Com o Nao perturbe, nenhum aviso: uma linha so, a do aviso calado.
@@ -1155,8 +1173,12 @@ void DesktopApp::Initialize() {
     if (!recents_.Load()) Log("recentes.json ilegivel: lido como vazio");
     if (!settings_.Load()) Log("config.json ilegivel: valem os padroes");
     if (!IPhone()) StartPcParts();
-    // O chat no iPhone (o mesmo chat.json do Windows, pelo cifrador do iPhone); no Windows, o StartPcParts o le.
-    if (IPhone() && !chat_.Load()) Log("chat.json ilegivel: o computador fica desligado do chat");
+    // O chat no iPhone (o mesmo chat.json do Windows, pelo cifrador do iPhone) e a lista da empresa dele; no Windows, o
+    // StartPcParts os le.
+    if (IPhone()) {
+        if (!chat_.Load()) Log("chat.json ilegivel: o computador fica desligado do chat");
+        StartIPhoneCompanyList();
+    }
 
     ApplyAdminLimits();   // no iPhone, o administrador de fabrica: nada a desligar
     const Settings settings = settings_.Get();
@@ -1675,9 +1697,15 @@ BridgeState DesktopApp::BuildState() const {
         view.startMs = recent.startMs;
         view.durationMs = recent.durationMs;
         if (IPhone()) {
-            // O nome da agenda, senao o da central; o contatoId fica "" (os contatos da agenda nao tem id).
+            // O nome da agenda, senao o da lista da empresa, senao o da central; o contatoId fica "" (os contatos da
+            // agenda nao tem id).
             const std::optional<std::string> name = agenda_.NameFor(recent.number);
-            if (name) view.name = *name;
+            if (name) {
+                view.name = *name;
+            } else {
+                const std::wstring company = company_.NameFor(recent.number);
+                if (!company.empty()) view.name = U8(company);
+            }
             state.recents.push_back(view);
             continue;
         }
@@ -1774,7 +1802,13 @@ BridgeState DesktopApp::BuildState() const {
         state.startWithWindows = false;
         state.shortcuts.clear();
         state.admin = AdminView();   // o de fabrica: fechado, com os dois botoes, sem o BLF e sem o puxar
+        // A lista da empresa do iPhone: a do servidor do chat (sem o link e sem o erro da planilha), com a versao dela.
         state.company = CompanyView();
+        state.company.status = HasIPhoneCompanyList() ? CompanyListStatus::Ok : CompanyListStatus::None;
+        state.company.updatedMs = company_.UpdatedMs();
+        state.company.count = companyCount_;
+        state.company.seq = companySeq_;
+        state.company.version = company_.Version();
         IPhoneView iphone;
         iphone.permission = agenda_.Permission();
         iphone.agendaSeq = agendaSeq_;
@@ -2418,6 +2452,60 @@ void DesktopApp::CompanyListChanged() {
 
 void DesktopApp::PostCompanyContacts() {
     if (hooks_.post) hooks_.post(CompanyContactsMessage(companySeq_, company_.All()));
+}
+
+// ---------------------------------------------------------------- iPhone: a lista da empresa do servidor do chat
+
+// Ha uma lista guardada (a versao do servidor; uma lista vazia de uma planilha so com o cabecalho tambem conta).
+bool DesktopApp::HasIPhoneCompanyList() const { return !company_.Version().empty() || !company_.All().empty(); }
+
+// Na abertura (docs/ponte-windows.md, "A lista da empresa no iPhone"): a lista guardada vale so com a ligacao dela (a
+// dona). A de outra ligacao, ou sem ligacao, sai sem mensagem (nada foi mostrado desde a abertura); a que vale aparece
+// com a vez 1, como a guardada do Windows.
+void DesktopApp::StartIPhoneCompanyList() {
+    if (!company_.Load()) Log("contatos-empresa.json ilegivel: lido como vazio");
+    if (!HasIPhoneCompanyList()) return;
+    const std::optional<ChatLink>& link = chat_.Link();
+    if (!link || company_.Owner() != ChatKeyOwner(link->chave)) {
+        if (company_.Clear()) {
+            Log("lista da empresa: apagada (outra ligacao)");
+        } else {
+            Log("contatos-empresa.json: a lista nao foi apagada (o disco recusou)");
+        }
+        return;
+    }
+    CompanyListChanged();
+}
+
+// O companyList: a lista nova (com a dona da ligacao de agora), ou a empresa sem lista (versao "").
+void DesktopApp::HandleIPhoneCompanyList(const CompanyListFields& list) {
+    const std::optional<ChatLink>& link = chat_.Link();
+    if (!link) {
+        Log("comando ignorado: companyList: sem a ligacao");
+        return;
+    }
+    if (list.version.empty()) {
+        if (HasIPhoneCompanyList()) ClearIPhoneCompanyList("a empresa sem lista");
+        return;
+    }
+    if (!company_.Replace(list.contacts, list.readAtMs, list.version, ChatKeyOwner(link->chave))) {
+        Log("contatos-empresa.json: a lista nao foi gravada");
+        return;
+    }
+    CompanyListChanged();
+    Log("lista da empresa: " + std::to_string(companyCount_) + " contatos (chat)");
+}
+
+// A lista sai (o chatUnlink, o 401 da chave, a ligacao de outra chave, a empresa sem lista): a contatosEmpresa vazia
+// vai a interface, com a vez seguinte. Sem lista, nada.
+void DesktopApp::ClearIPhoneCompanyList(const char* why) {
+    if (!HasIPhoneCompanyList()) return;
+    if (!company_.Clear()) {
+        Log("contatos-empresa.json: a lista nao foi apagada (o disco recusou)");
+        return;
+    }
+    CompanyListChanged();
+    Log(std::string("lista da empresa: apagada (") + why + ")");
 }
 
 // A proxima leitura de 15 min, contada desta (a que estava agendada sai). A tarefa so poe na fila.

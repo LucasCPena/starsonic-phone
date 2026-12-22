@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <utility>
 
+#include "Pbkdf2.h"
 #include "Text.h"
 #include "nlohmann/json.hpp"
 
@@ -72,6 +73,18 @@ bool ValidChatCompany(const std::string& empresa) {
         return code < 0x20 || (code >= 0x7F && code <= 0x9F);
     });
     return !control && CountCharacters(empresa) <= kMaxCompanyChars;
+}
+
+std::string ChatKeyOwner(const std::string& chave) {
+    static const char kHex[] = "0123456789abcdef";
+    const std::vector<uint8_t> digest = Sha256Digest(std::vector<uint8_t>(chave.begin(), chave.end()));
+    std::string out;
+    out.reserve(digest.size() * 2);
+    for (const uint8_t byte : digest) {
+        out.push_back(kHex[byte >> 4]);
+        out.push_back(kHex[byte & 0x0F]);
+    }
+    return out;
 }
 
 bool ValidFileId(const std::string& id) {

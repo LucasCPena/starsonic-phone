@@ -79,6 +79,7 @@ enum class CommandKind {
     ChatBadge,
     ChatDownload,
     ChatClearNotices,     // iPhone: tirar as notificacoes do chat de uma conversa (a conversa em Command::chat)
+    CompanyList,          // iPhone: a lista da empresa que a interface baixou do servidor do chat (Command::companyList)
     SetVideo,        // 0.3.0: o video (so no Windows): a camera e a chave do H.264 da pessoa
     CameraTest,      // o teste da camera (a imagem vai na vista local)
     VideoViews,      // as vistas do video que a pagina mostra agora
@@ -136,6 +137,14 @@ struct ChatFields {
     std::string fileName;         // chatDownload: nome (1 a 255 caracteres)
     std::string action = "abrir"; // chatDownload: acao ("abrir", "salvarNasFotos" ou "compartilhar"; as duas
                                   // ultimas so no iPhone)
+};
+
+// O companyList do iPhone (docs/ponte-windows.md, "A lista da empresa no iPhone"), ja conferido: o corpo do
+// GET /api/v1/empresa/contatos do servidor do chat. Os nomes, os numeros e as observacoes nunca vao ao diagnostico.
+struct CompanyListFields {
+    std::string version;                // versao: "" (a empresa sem lista) ou 32 de [0-9a-f]
+    int64_t readAtMs = 0;               // lidaEm: a hora da leitura no servidor (ms desde 1970)
+    std::vector<SheetContact> contacts; // contatos: ate 10.000 (kSheetMaxContacts), com o obs na observacao
 };
 
 // Os campos dos comandos das reunioes, ja conferidos (docs/ponte-windows.md). O codigo, o passe, o id, o nome e o
@@ -202,6 +211,7 @@ struct Command {
     std::string link;
     // Os do chat (0.2.0).
     ChatFields chat;
+    CompanyListFields companyList;
     // As das reunioes.
     MeetingFields meeting;
     // 0.3.0: o video. video: o dial (tambem com contato) e o answer com video; ausente, false. camera: o on. setVideo:
@@ -331,6 +341,7 @@ struct CompanyView {                // empresa (rc.4): a lista da empresa (os co
     int64_t updatedMs = 0;          // atualizadaEm: a hora da ultima leitura boa (ms desde 1970; 0: nenhuma)
     int count = 0;                  // quantos: os contatos da lista de agora
     int seq = 0;                    // vez: sobe a cada lista nova
+    std::optional<std::string> version;   // versao (so no iPhone): a da lista do servidor do chat ("" sem lista)
 };
 
 // Os campos do modo iPhone (docs/ponte-windows.md, "O estado no iPhone"), com os valores de fabrica.

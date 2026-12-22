@@ -305,3 +305,9 @@ TEST_CASE("the key, the company and the file id are checked") {
     CHECK_FALSE(ValidFileId("0123456789abcdef0123456789abcdeg"));
     CHECK_FALSE(ValidFileId(""));
 }
+
+// A dona da lista da empresa no iPhone (Chat.h): o SHA-256 dos bytes da chave, em hexadecimal minusculo.
+TEST_CASE("ChatKeyOwner is the lowercase hex SHA-256 of the key") {
+    CHECK(ChatKeyOwner("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    CHECK(ChatKeyOwner(kKey) == "a113ecbfd3dada9513f259df2d69392311c7d2ef22bba3ba70cde3ff23e7880e");
+}
