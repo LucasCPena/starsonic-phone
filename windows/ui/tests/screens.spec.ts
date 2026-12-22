@@ -670,6 +670,10 @@ test.describe('ponte e janela', () => {
       'https://leafletjs.com',
       'https://bugs.chromium.org/p/chromium/issues/detail?id=600120',
       'https://bugzilla.mozilla.org/show_bug.cgi?id=888319',
+      // (iPhone 1.0) Os nomes de espaço do XMP que a foto sem o lugar procura nos bytes de uma foto (chat/semLugar.ts):
+      // identificadores, como os do SVG, e nenhum é pedido.
+      'http://ns.adobe.com/xap/1.0/',
+      'http://ns.adobe.com/xmp/extension/',
     ]);
     const arquivos: string[] = [];
     const visitar = (pasta: string) => {

@@ -40,7 +40,8 @@
 //   app na frente e a conversa fechada (o do computador novo, só com o app na frente), e nunca o da volta de uma queda
 //   (com o app fora da tela, quem avisa é a Apple); o chatClearNotices é do AvisosDoIphone (avisosDoIphone.ts), a cada
 //   vista nova e a cada `janela`. A lista da empresa (listaDaEmpresa.ts) usa a sessão (o evento `listaDeContatos` e o
-//   `conectou`), a chave da ligação (o chaveDaLigacao) e o 401 que ela vê (o chaveRecusada).
+//   `conectou`), a chave da ligação (o chaveDaLigacao) e o 401 que ela vê (o chaveRecusada). A foto que o iPhone manda
+//   sai sem o lugar: os envios preparam cada arquivo pelo semGps (semLugar.ts), com o tipo que os bytes mostram.
 // - (Reuniões) O `pedir` e o `assinarSessao` abrem a sessão ao cliente das reuniões (reunioes/cliente.ts): um pedido
 //   como a pessoa da vez, e os eventos das reuniões, cada conexão dos eventos e cada parada. Os eventos das reuniões
 //   não entram na lista de conversas.
@@ -53,6 +54,7 @@ import { Envios, SEM_PENDENTES, type Pendente } from './envios';
 import { conectarEventos, esperaDaVez, esperaDoLimite } from './eventos';
 import { AvisosDoIphone } from './avisosDoIphone';
 import { criarAvisoDoRamal, type AvisoDoRamal } from './ramal';
+import { semGps, tipoDaFoto } from './semLugar';
 import { textoDoAviso, tituloDoAviso } from './formato';
 import { CHAT, computadorNovo } from './textos';
 import type { EventoDoMapa } from '../mapa/tipos';
@@ -205,6 +207,16 @@ function aplicar(
     default:
       return { conversas, reler: false };
   }
+}
+
+/**
+ * (iPhone 1.0) O `preparar` dos envios no iPhone: o arquivo sem o lugar onde a foto foi tirada (o semGps; o que não é
+ * foto sai como está), com o tipo que os bytes mostram ou, sem ele, o que o arquivo declarou.
+ */
+async function semOLugar(dados: File): Promise<{ dados: Blob; tipo: string }> {
+  const limpos = semGps(new Uint8Array(await dados.arrayBuffer()));
+  const tipo = tipoDaFoto(limpos) ?? (dados.type || 'application/octet-stream');
+  return { dados: new Blob([limpos], { type: tipo }), tipo };
 }
 
 export class ChatCliente {
@@ -929,6 +941,8 @@ export class ChatCliente {
       sairDoChat: () => {
         if (vez === this.vez) this.sairDoChat();
       },
+      // (iPhone 1.0) A foto sem o lugar: os bytes pelo semGps, e o tipo que eles mostram (ou, sem foto, o declarado).
+      ...(this.iphone && { preparar: semOLugar }),
     });
   }
 

@@ -4,12 +4,15 @@
 // código errado de verdade conta no limite do servidor (10 por hora do endereço), e os testes nunca mandam um. (Task 2)
 // O cliente do chat no iPhone: a lista, a conversa e o envio como no PC, sem o estado do ramal, as reuniões e o mapa; o
 // `abrir` do chat; e o iPhone tirado do chat (o 401 e o `fora`), que esquece a ligação. Os comportamentos rodam num
-// tamanho só (o 390×844); as telas nos três tamanhos ficam no ios.spec.ts e no ios-toque.spec.ts.
+// tamanho só (o 390×844); as telas nos três tamanhos ficam no ios.spec.ts e no ios-toque.spec.ts. (Task 8) A foto que
+// o iPhone manda sai sem o lugar (o semLugar.ts, com os casos no sem-lugar.spec.ts); a do Windows sai como está.
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { comandos, depoisDoQueChegou, empurrar, verTextos } from '../helpers';
 import { abrirIos, noIphone, TAMANHOS_IPHONE } from '../ios-helpers';
-import { abrirNoChat, chatDentro, esperarOsEventos } from './abrir';
-import { ApiDeTeste, baseDoChat, empresaComPessoas, ligarCelular, novaEmpresa } from './servidor';
+import { abrirAConversa, abrirNoChat, chatDentro, esperarOsEventos } from './abrir';
+import { escolher, imagemDaPagina } from './anexar';
+import { exif, juntar, tiff, tiffSemGps } from './fotos-de-teste';
+import { ApiDeTeste, baseDoChat, empresaComPessoas, ligarCelular, ligarComputador, novaEmpresa } from './servidor';
 
 const IPHONE = TAMANHOS_IPHONE[1];
 // O CSP da página só deixa falar com o endereço do chat de verdade; o servidor de teste fica no 127.0.0.1:4180.
@@ -44,7 +47,20 @@ async function anaEOIphone(mensagem: string) {
   const recepcao = await iphone.entrar(RECEPCAO.ramal, RECEPCAO.nome);
   const dupla = await ana.api.criarDupla(recepcao.id);
   await ana.api.enviarTexto(dupla, mensagem);
-  return { ana, chave, iphone, dupla };
+  return { ana, chave, iphone, dupla, codigo };
+}
+
+/** (Task 8) O arquivo da `n`-ésima mensagem com arquivo da conversa, como o servidor o guardou (o GET de quem recebe). */
+async function arquivoQueChegou(api: ApiDeTeste, conversa: number, n: number): Promise<Buffer> {
+  let id = '';
+  await expect
+    .poll(async () => {
+      const comArquivo = (await api.mensagens(conversa)).filter((m) => m.arquivo);
+      id = comArquivo[n - 1]?.arquivo.id ?? '';
+      return id;
+    })
+    .not.toBe('');
+  return api.baixar(`/api/v1/arquivos/${id}`);
 }
 
 /** (Task 2) O iPhone ligado ao chat com a chave, na aba Chat (a página conta os WebSockets, para o esperarOsEventos). */
@@ -248,4 +264,56 @@ test('the iPhone removed from the chat forgets the link and shows the invite, al
   // Um chatUnlink só, por mais pedidos que tenham voltado com o 401.
   await depoisDoQueChegou(page);
   expect((await comandos(page)).filter((c) => c.cmd === 'chatUnlink')).toHaveLength(1);
+});
+
+test('a photo sent from the iPhone goes without the GPS, and from Windows as it is', async ({ page }) => {
+  const { ana, chave, dupla, codigo } = await anaEOIphone('Pode me mandar a foto da vitrine?');
+  // Uma foto de verdade (o JPEG do canvas), com o Exif da orientação e do lugar logo depois do SOI.
+  const tirada = await imagemDaPagina(page, 320, 240);
+  const comOLugar = Buffer.from(juntar(tirada.subarray(0, 2), exif(tiff(true)), tirada.subarray(2)));
+  const semOLugar = Buffer.from(juntar(tirada.subarray(0, 2), exif(tiffSemGps(true)), tirada.subarray(2)));
+  const foto = { name: 'Vitrine.jpg', mimeType: 'image/jpeg', buffer: comOLugar };
+
+  // Do iPhone: o IFD de GPS vazio, a orientação e, do SOS ao EOI, os mesmos bytes.
+  await abrirOIphoneNoChat(page, chave);
+  await abrirAConversa(page, 'Ana Souza');
+  await escolher(page, [foto]);
+  await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+  const doIphone = await arquivoQueChegou(ana.api, dupla, 1);
+  expect(doIphone.equals(comOLugar), 'o lugar saiu da foto do iPhone').toBe(false);
+  expect(doIphone.equals(semOLugar), 'só o lugar saiu da foto do iPhone').toBe(true);
+
+  // Do Windows (um PC da Recepção, sem o modo iPhone): a foto chega como saiu.
+  const pc = await ligarComputador(codigo, 'RECEPCAO-PC');
+  await new ApiDeTeste(pc.chave).entrar(RECEPCAO.ramal, RECEPCAO.nome);
+  await abrirNoChat(page, { chave: pc.chave, ...RECEPCAO });
+  await abrirAConversa(page, 'Ana Souza');
+  await escolher(page, [foto]);
+  await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+  expect((await arquivoQueChegou(ana.api, dupla, 2)).equals(comOLugar), 'a foto do Windows como saiu').toBe(true);
+});
+
+test('a photo that cannot be read on the iPhone is Não enviada, and Tentar de novo prepares it again', async ({ page }) => {
+  const { ana, chave, dupla } = await anaEOIphone('Pode me mandar a foto da vitrine?');
+  const tirada = await imagemDaPagina(page, 320, 240);
+  const comOLugar = Buffer.from(juntar(tirada.subarray(0, 2), exif(tiff(false)), tirada.subarray(2)));
+  const semOLugar = Buffer.from(juntar(tirada.subarray(0, 2), exif(tiffSemGps(false)), tirada.subarray(2)));
+  await abrirOIphoneNoChat(page, chave);
+  await abrirAConversa(page, 'Ana Souza');
+  // O arquivo que não se lê (o arrayBuffer dele recusa): a tentativa falha na hora, bem antes dos 15 s do prazo.
+  await page.evaluate(() => {
+    const w = window as unknown as { __lerDeVerdade: typeof File.prototype.arrayBuffer };
+    w.__lerDeVerdade = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = () => Promise.reject(new DOMException('o arquivo mudou', 'NotReadableError'));
+  });
+  await escolher(page, [{ name: 'Vitrine.jpg', mimeType: 'image/jpeg', buffer: comOLugar }]);
+  await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+  const minha = page.locator('.balao-meu').last();
+  await expect(minha.getByText('Não enviada', { exact: true })).toBeVisible({ timeout: 5_000 });
+  // O arquivo lido de novo: o Tentar de novo prepara a foto outra vez, e ela chega sem o lugar.
+  await page.evaluate(() => {
+    File.prototype.arrayBuffer = (window as unknown as { __lerDeVerdade: typeof File.prototype.arrayBuffer }).__lerDeVerdade;
+  });
+  await minha.getByRole('button', { name: 'Tentar de novo' }).click();
+  expect((await arquivoQueChegou(ana.api, dupla, 1)).equals(semOLugar), 'a foto preparada de novo, sem o lugar').toBe(true);
 });
