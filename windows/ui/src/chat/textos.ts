@@ -1,6 +1,7 @@
 // Os textos do chat, letra por letra: os da seção 10 da spec (docs/superpowers/specs/2026-11-04-starsonic-phone-chat-
 // design.md) e os da lista "Os textos novos" do plano da etapa 2. A hora e a prévia da lista, o título e o texto do
 // aviso do Windows e (Task 7) o tamanho e o tipo de um arquivo ficam no formato.ts.
+import { contactCount, readTime } from '../format';
 import type { AvisoDeGrupo, Membro, Pessoa } from './tipos';
 
 export const CHAT = 'Chat';
@@ -268,4 +269,12 @@ export const FORMATO_DO_CODIGO = 'STAR-XXXX-XXXX';
 export function ligadoAoChatDa(empresa: string): string {
   const linha = `Ligado ao chat da ${empresa}`;
   return linha.endsWith('.') ? linha : `${linha}.`;
+}
+
+/**
+ * (iPhone 1.0) A linha da lista da empresa na tela Chat da empresa (a do Android, settings/SettingsFormat.kt): "Lista da
+ * empresa: 2 contatos · atualizada às 14:32" (de outro dia, "atualizada em 21/12 às 14:32").
+ */
+export function linhaDaLista(quantos: number, lidaEm: number, agora?: number): string {
+  return `Lista da empresa: ${contactCount(quantos)} · atualizada ${readTime(lidaEm, agora)}`;
 }

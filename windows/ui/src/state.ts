@@ -257,6 +257,8 @@ export interface CompanyList {
   quantos: number;
   /** Sobe a cada lista nova: é a `vez` da última contatosEmpresa. */
   vez: number;
+  /** (iPhone 1.0; só no iPhone) A versão da lista do servidor do chat ("" sem lista). */
+  versao?: string;
 }
 
 export interface AudioDevice {
@@ -502,6 +504,15 @@ export type Command =
   | { cmd: 'chatBadge'; n: number }
   | { cmd: 'chatDownload'; arquivo: string; nome: string }
   | { cmd: 'chatClearNotices'; conversa: number }
+  /** (iPhone 1.0; só do iPhone) A lista da empresa baixada do servidor do chat, com a chave com que foi baixada (a
+   *  `versao` "" tira a lista). Os limites são do docs/ponte-windows.md ("A lista da empresa no iPhone"). */
+  | {
+      cmd: 'companyList';
+      chave: string;
+      versao: string;
+      lidaEm: number;
+      contatos: Array<{ nome: string; numero: string; obs?: string }>;
+    }
   /** (reuniões; o iPhone recusa) Abrir a reunião no navegador (o passe é opcional), o pedido que o aviso mostra
    *  (sem o `pedido`, nenhum), a resposta da página do aviso e o clique fora dos botões do aviso. */
   | { cmd: 'reuniaoNavegador'; codigo: string; passe?: string }

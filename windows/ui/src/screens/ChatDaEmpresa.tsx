@@ -5,14 +5,17 @@
 //   código não existe sem sair do iPhone (o servidor conta as tentativas erradas). Um pedido por vez. Os erros são os do
 //   Android (chat/ChatLinker.kt); o texto do servidor nunca chega aqui. O código só fica no campo: ele sai do campo assim
 //   que o iPhone liga, e o teclado não o aprende (sem a correção, a capitalização em maiúsculas).
-// - Ligado: as linhas do linhasDoChat e "Para tirar o iPhone do chat, fale com a Starsonic.", sem um "Desligar do chat"
-//   (o Android também não tem: quem tira o aparelho é o técnico, na página de administração).
+// - Ligado: as linhas do linhasDoChat, (Task 4) a linha da lista da empresa (com a lista: a hora da última leitura boa
+//   desta abertura do app, quando a versão é a do estado; senão, a do estado) e "Para tirar o iPhone do chat, fale com a
+//   Starsonic.", sem um "Desligar do chat" (o Android também não tem: quem tira o aparelho é o técnico, na página de
+//   administração).
 // O POST /api/v1/computadores e o chatLink são do cliente do chat (cliente.ts, ligarComputador): a tela que sai no meio do
 // pedido não impede a ligação.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { BackBar } from '../components/BackBar';
 import { ErroChat } from '../chat/api';
 import type { ChatCliente } from '../chat/cliente';
+import type { LidaDaLista } from '../chat/listaDaEmpresa';
 import {
   CHAT_DA_EMPRESA,
   CODIGO_DA_EMPRESA,
@@ -23,6 +26,7 @@ import {
   LIGAR_AO_CHAT,
   LIGUE_ESTE_IPHONE_COM_O_CODIGO,
   ligadoAoChatDa,
+  linhaDaLista,
   NAO_DEU_PARA_LIGAR,
   PARA_TIRAR_O_IPHONE,
   SEM_INTERNET_TENTE,
@@ -39,6 +43,18 @@ export function linhasDoChat(state: Pick<AppState, 'chat'>): string[] {
   const chat = state.chat;
   if (!chat?.ligado) return [ESTE_IPHONE_NAO_ESTA_LIGADO];
   return [ligadoAoChatDa(chat.empresa)];
+}
+
+/**
+ * (iPhone 1.0) A linha da lista da empresa da tela (a do Android): só com a lista (a `empresa.situacao` "ok"), com o
+ * `lidaEm` da última leitura boa desta abertura do app quando a versão dela é a do estado, e com o `atualizadaEm` do
+ * estado quando não é (a lista guardada de antes, ou a leitura que ainda não chegou ao estado). null sem lista.
+ */
+export function linhaDaListaDoChat(state: Pick<AppState, 'empresa'>, lida: LidaDaLista | null, agora?: number): string | null {
+  const empresa = state.empresa;
+  if (empresa.situacao !== 'ok') return null;
+  const lidaEm = lida !== null && lida.versao === (empresa.versao ?? '') ? lida.lidaEm : empresa.atualizadaEm;
+  return linhaDaLista(empresa.quantos, lidaEm, agora);
 }
 
 /** O erro do Ligar ao chat (o do Android); `doCodigo`: o campo fica inválido. */
@@ -59,10 +75,12 @@ const ID_DO_ERRO = 'chat-empresa-erro';
 interface Props {
   state: AppState;
   cliente: ChatCliente;
+  /** (Task 4) A última leitura boa da lista da empresa desta abertura do app (o useLidaDaLista). */
+  lida: LidaDaLista | null;
   onBack(): void;
 }
 
-export function ChatDaEmpresa({ state, cliente, onBack }: Props) {
+export function ChatDaEmpresa({ state, cliente, lida, onBack }: Props) {
   const ligado = state.chat?.ligado === true;
   const [codigo, setCodigo] = useState('');
   const [esperando, setEsperando] = useState(false);
@@ -80,6 +98,8 @@ export function ChatDaEmpresa({ state, cliente, onBack }: Props) {
     const espera = setTimeout(() => setEsperando(false), ESPERA_DO_ESTADO_MS);
     return () => clearTimeout(espera);
   }, [ligou]);
+
+  const lista = ligado ? linhaDaListaDoChat(state, lida) : null;
 
   const ligar = async (e: Event) => {
     e.preventDefault();
@@ -117,6 +137,7 @@ export function ChatDaEmpresa({ state, cliente, onBack }: Props) {
                   {linha}
                 </p>
               ))}
+              {lista !== null && <p class="chat-empresa-linha chat-empresa-lista">{lista}</p>}
             </div>
             <p class="chat-empresa-ajuda">{PARA_TIRAR_O_IPHONE}</p>
           </>

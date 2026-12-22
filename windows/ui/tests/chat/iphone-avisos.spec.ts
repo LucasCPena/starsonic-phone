@@ -6,10 +6,10 @@
 // empurrar da mensagem `janela` (a ponte falsa do iPhone manda a `frente` verdadeira no `ready`). Os avisos só vêm pelos
 // eventos: cada teste espera o WebSocket aberto antes da mensagem. No Windows, os avisos continuam como no aviso.spec.ts
 // e no sem-conexao.spec.ts.
-import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { comandos, depoisDoQueChegou, empurrar, esperarComando, mudarEstado } from '../helpers';
 import { noIphone, TAMANHOS_IPHONE } from '../ios-helpers';
-import { abrirNoChat, chatDentro, esperarOsEventos } from './abrir';
+import { abrirNoChat, chatDentro, esperarOsEventos, eventosNoAr, eventosPelaRota, semSorteio } from './abrir';
 import { ApiDeTeste, empresaComPessoas, ligarCelular, ligarComputador } from './servidor';
 
 // O CSP da página só deixa falar com o endereço do chat de verdade; o servidor de teste fica no 127.0.0.1:4180.
@@ -28,7 +28,6 @@ const avisosDe = async (page: Page, conversa: number) => (await comandos(page)).
 const limpezas = async (page: Page) => (await comandos(page)).filter((c) => c.cmd === 'chatClearNotices').map((c) => c.conversa as number);
 const emOrdem = (ids: number[]) => [...ids].sort((x, y) => x - y);
 const naFrente = (page: Page, frente: boolean) => empurrar(page, { v: 1, type: 'janela', frente });
-const eventosNoAr = (page: Page) => page.evaluate(() => (window as unknown as { __eventosNoAr?: number }).__eventosNoAr ?? 0);
 
 /** Os colegas, cada um num PC, e a Recepção num iPhone ligado como celular, já entrada no chat; a página ainda fechada. */
 async function comOIphone(colegas: Array<{ ramal: string; nome: string }>) {
@@ -42,39 +41,6 @@ async function comOIphone(colegas: Array<{ ramal: string; nome: string }>) {
 /** O iPhone na aba Chat (a página conta os WebSockets, para o esperarOsEventos). */
 async function abrirOIphone(page: Page, chave: string): Promise<void> {
   await abrirNoChat(page, { chave, ...RECEPCAO, extra: { plataforma: 'ios' } });
-}
-
-/** O fator aleatório das esperas em 1 (0,5 + 0,5): a primeira nova tentativa dos eventos sai 1 s depois da queda. */
-async function semSorteio(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    Math.random = () => 0.5;
-  });
-}
-
-/**
- * Os eventos pela rota (antes de a página abrir): cada WebSocket passa até o servidor de verdade, até o derrubar, que
- * fecha os que estão no ar e recusa os próximos, até o voltar.
- */
-async function eventosPelaRota(page: Page): Promise<{ derrubar(): Promise<void>; voltar(): void }> {
-  let cair = false;
-  const noAr: WebSocketRoute[] = [];
-  await page.routeWebSocket(/\/api\/v1\/eventos\?/, async (ws) => {
-    if (cair) {
-      await ws.close();
-      return;
-    }
-    ws.connectToServer();
-    noAr.push(ws);
-  });
-  return {
-    async derrubar() {
-      cair = true;
-      for (const ws of noAr.splice(0)) await ws.close();
-    },
-    voltar() {
-      cair = false;
-    },
-  };
 }
 
 test('a message on the iPhone notifies only with the app in front and its conversation closed', async ({ page }) => {

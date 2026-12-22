@@ -39,7 +39,8 @@
 //   do ramal não é contado ao chat (o avisoDoRamal não sabe da conta nem do canal). Os avisos: o chatNotify só sai com o
 //   app na frente e a conversa fechada (o do computador novo, só com o app na frente), e nunca o da volta de uma queda
 //   (com o app fora da tela, quem avisa é a Apple); o chatClearNotices é do AvisosDoIphone (avisosDoIphone.ts), a cada
-//   vista nova e a cada `janela`.
+//   vista nova e a cada `janela`. A lista da empresa (listaDaEmpresa.ts) usa a sessão (o evento `listaDeContatos` e o
+//   `conectou`), a chave da ligação (o chaveDaLigacao) e o 401 que ela vê (o chaveRecusada).
 // - (Reuniões) O `pedir` e o `assinarSessao` abrem a sessão ao cliente das reuniões (reunioes/cliente.ts): um pedido
 //   como a pessoa da vez, e os eventos das reuniões, cada conexão dos eventos e cada parada. Os eventos das reuniões
 //   não entram na lista de conversas.
@@ -56,7 +57,7 @@ import { textoDoAviso, tituloDoAviso } from './formato';
 import { CHAT, computadorNovo } from './textos';
 import type { EventoDoMapa } from '../mapa/tipos';
 import type { EventoDaReuniao } from '../reunioes/tipos';
-import type { Conversa, Evento, Membro, Mensagem, Pessoa } from './tipos';
+import type { Conversa, Evento, EventoDaLista, Membro, Mensagem, Pessoa } from './tipos';
 
 export type SituacaoChat = 'desligado' | 'precisaConta' | 'entrando' | 'pronto' | 'fora';
 
@@ -149,11 +150,18 @@ interface AssinanteDaSessao {
   parou(situacao: SituacaoChat): void;
 }
 
-/** Os eventos que não são da lista do chat: os das reuniões e os do mapa (cada assinante ignora os de fora). */
-export type EventoDaSessao = EventoDaReuniao | EventoDoMapa;
+/**
+ * Os eventos que não são da lista do chat: os das reuniões, os do mapa e (iPhone 1.0) o da lista da empresa (cada
+ * assinante ignora os de fora).
+ */
+export type EventoDaSessao = EventoDaReuniao | EventoDoMapa | EventoDaLista;
 
 const ehDaSessao = (e: Evento): e is EventoDaSessao =>
-  e.tipo.startsWith('reuniao') || e.tipo === 'motorista' || e.tipo === 'motoristaSaiu' || e.tipo === 'localizacao';
+  e.tipo.startsWith('reuniao') ||
+  e.tipo === 'motorista' ||
+  e.tipo === 'motoristaSaiu' ||
+  e.tipo === 'localizacao' ||
+  e.tipo === 'listaDeContatos';
 
 const ehLimite = (e: unknown): e is ErroChat => e instanceof ErroChat && e.status === 429 && e.erro === 'limite';
 
@@ -319,6 +327,22 @@ export class ChatCliente {
     this.desligando = false;
     this.reavaliar();
     return { empresa };
+  }
+
+  /**
+   * (iPhone 1.0) A chave da ligação de agora, para quem pede ao chat com ela (a lista da empresa): a guardada, ou a que o
+   * chatKey traz; "" fora do chat.
+   */
+  async chaveDaLigacao(): Promise<string> {
+    return this.chave ?? (await this.pedirChave());
+  }
+
+  /**
+   * (iPhone 1.0) Um 401 que outro cliente viu (a lista da empresa), com a chave com que pediu. Com a chave de agora, é o
+   * 401 do chat (o sairDoChat: no iPhone, o chatUnlink); com outra (uma ligação de antes), nada.
+   */
+  chaveRecusada(chave: string): void {
+    if (chave !== '' && chave === this.chave) this.sairDoChat();
   }
 
   /** O cartão do administrador: o DELETE /api/v1/computadores/eu (mesmo sem resposta) e o chatUnlink. */

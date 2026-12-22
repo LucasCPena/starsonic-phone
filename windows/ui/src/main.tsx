@@ -51,12 +51,16 @@
 // o convite (chat/telas/Convite.tsx), cujo "Ligar ao chat" abre Configurações → Chat da empresa (a vista chatEmpresa,
 // screens/ChatDaEmpresa.tsx), como o item dela nas Configurações. No mesmo primeiro estado, o cliente das reuniões e o do
 // mapa são desligados de vez (o desligar: eles não sobem no iPhone e nunca pedem nada). O `abrir` com a tela "chat" (o
-// toque no aviso do chat) vale como no Windows: a conversa, ou a aba Chat.
+// toque no aviso do chat) vale como no Windows: a conversa, ou a aba Chat. (Task 4) O ListaDaEmpresaCliente
+// (chat/listaDaEmpresa.ts) é criado com os outros clientes e só o iPhone o atualiza (o `chat.ligado` e a
+// `empresa.versao`): ele confere a lista da empresa no servidor do chat e manda a nova no companyList; a tela Chat da
+// empresa mostra a hora da última leitura boa.
 import { render, type JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { createBridge } from './bridge';
 import { ChatCliente } from './chat/cliente';
 import { enderecoDoChat } from './chat/endereco';
+import { ListaDaEmpresaCliente, useLidaDaLista } from './chat/listaDaEmpresa';
 import { Conversa } from './chat/telas/Conversa';
 import { Convite } from './chat/telas/Convite';
 import { Lista } from './chat/telas/Lista';
@@ -121,6 +125,8 @@ const bridge = createBridge();
 const chatCliente = new ChatCliente({ bridge, base: enderecoDoChat() });
 const reunioesCliente = new ReunioesCliente({ chat: chatCliente, bridge, base: enderecoDoChat() });
 const mapaCliente = new MapaCliente({ chat: chatCliente, base: enderecoDoChat() });
+// (iPhone 1.0) Parado até o primeiro `atualizar` com o chat ligado: só o iPhone o atualiza.
+const listaDaEmpresaCliente = new ListaDaEmpresaCliente({ chat: chatCliente, bridge, base: enderecoDoChat() });
 const reuniaoNoApp = new ReuniaoNoApp({ reunioes: reunioesCliente, chat: chatCliente, bridge, base: enderecoDoChat() });
 const videoDaPagina = criarVideoDaPagina(bridge, 'principal');
 // (0.2.0, R39) Um arquivo arrastado para a janela nunca navega, em lugar nenhum dela: sem isto, o WebView2 abriria o
@@ -322,6 +328,13 @@ function App() {
     contaEmUso?.nome,
     contaEmUso?.status,
   ]);
+  // (iPhone 1.0) A lista da empresa do servidor do chat: o chat ligado e a versão da lista que o núcleo tem. Depois do
+  // atualizar do chat (a conferência pede a chave a ele).
+  const versaoDaLista = state?.empresa.versao ?? '';
+  useLayoutEffect(() => {
+    if (ios) listaDaEmpresaCliente.atualizar({ ligado: resumoDoChat?.ligado === true, versao: versaoDaLista });
+  }, [ios, resumoDoChat?.ligado, versaoDaLista]);
+  const lidaDaLista = useLidaDaLista(listaDaEmpresaCliente);
 
   // As reuniões: a aba só existe com o chat ligado e depois de uma leitura que deu certo (vistaReunioes.aba). Com ela
   // na vista (a aba aberta, sem ligação nem tela por cima), o cliente lê a lista na hora e a cada 30 s.
@@ -1027,7 +1040,7 @@ function App() {
       break;
     case 'chatEmpresa': {
       const daVista = view;
-      conteudo = <ChatDaEmpresa state={state} cliente={chatCliente} onBack={() => setView(daVista.back)} />;
+      conteudo = <ChatDaEmpresa state={state} cliente={chatCliente} lida={lidaDaLista} onBack={() => setView(daVista.back)} />;
       break;
     }
     case 'sobre':

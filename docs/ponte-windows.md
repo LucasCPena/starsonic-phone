@@ -1461,10 +1461,18 @@ registro da conta põe nele o par `servidor|ramal` (o `chat.contaConectada`). As
 Desde o iPhone 1.0, a lista da empresa do iPhone é a do servidor do chat (a planilha que a administração do chat
 guarda), e não a planilha do Windows (o `setCompanyList` e o `refreshCompanyList` continuam recusados no iPhone).
 
-- **De onde vem:** a interface baixa o `GET /api/v1/empresa/contatos` (`docs/chat-protocolo.md`, seção 14), com o
-  `If-None-Match` da `empresa.versao`, e manda a resposta 200 inteira no `companyList`. A 304 e uma falha de rede não
-  mandam nada: a lista fica como está. A 200 com a `versao` `""` (a empresa sem lista) manda o `companyList` com a
-  `versao` `""`, e a lista sai.
+- **De onde vem:** a interface baixa o `GET /api/v1/empresa/contatos` (`docs/chat-protocolo.md`, seção 14) sem o
+  `If-None-Match`: o CORS do servidor não deixa a página mandá-lo, nem ler o `ETag` e o `Lista-Lida-Em`. Ela compara a
+  `versao` do corpo com a `empresa.versao` e manda a resposta 200 inteira no `companyList` só com uma versão diferente;
+  com a mesma, nada vai (só a hora da leitura, na tela Chat da empresa, muda). Uma falha de rede não manda nada: a lista
+  fica como está. A 200 com a `versao` `""` (a empresa sem lista) manda o `companyList` com a `versao` `""`, e a lista
+  sai.
+- **Quando a interface confere,** sempre com o chat ligado: logo depois de ligar ao chat (também na abertura do app);
+  com o app de volta à frente (a `janela`), se a última conferência começou há 15 minutos ou mais; com o evento
+  `listaDeContatos` de uma versão diferente da última que o servidor deu; e na conexão dos eventos, se a última
+  conferência falhou (sem rede, um 5xx ou a resposta fora da regra do `companyList`). Uma conferência por vez. O 404 (um
+  servidor sem a lista) e o 429 esperam a próxima conferência.
+- **O 401** da lista é o da chave: a interface manda o `chatUnlink`, como no 401 do chat.
 - **A chave:** o `companyList` leva a chave do chat com que a interface baixou a lista. A lista baixada com a chave de
   antes (o `chatUnlink` e o `chatLink` no meio do download) é ignorada (`comando ignorado: companyList: outra
   ligacao`): ela é da empresa de antes.

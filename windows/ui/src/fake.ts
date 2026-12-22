@@ -15,7 +15,10 @@
 // (chat/endereco.ts). O chatKey responde com a chatChave, o chatLink guarda a chave e liga, o chatUnlink desliga; a
 // conta que registra (a escolhida nas contas, a do Entrar) fica conectada aqui. Depois de cada `ready`, a `janela` vem
 // com `frente: true`. (iPhone 1.0) O chat vale também no iPhone, com o `computador` "iPhone": os comandos dele, e a `janela`
-// no `ready`, depois da agenda e antes do `abrir`. O `chatClearNotices` só fica no `__comandos`.
+// no `ready`, depois da agenda e antes do `abrir`. O `chatClearNotices` só fica no `__comandos`. A lista da empresa do
+// iPhone segue o núcleo ("A lista da empresa no iPhone"): o `companyList` com a chave da ligação e os campos na regra
+// troca a lista (a `contatosEmpresa` com a `vez` seguinte e a `empresa` com a `versao`); o `chatUnlink`, o `chatLink`
+// com outra chave e a `versao` "" tiram a lista que houver; e o `ready` manda a `contatosEmpresa` depois da agenda.
 // (0.3.0) O vídeo: o `video` do estado e o `video` de cada cartão seguem os comandos como o núcleo (docs/ponte-windows.md,
 // "Vídeo (0.3.0)" e "O vídeo na ligação"): as escolhas do vídeo, o H.264 que baixa (1 s) e instala, o teste da câmera, o
 // modo da janela, a câmera na ligação e o cartão Vídeo do administrador. O `noticeHeight` só fica no `__comandos`. O
@@ -72,6 +75,29 @@ const CODECS: CodecDeVideo[] = ['h264', 'vp8', 'vp9'];
 const QUALIDADES: QualidadeDeVideo[] = ['baixa', 'media', 'alta'];
 const MAXIMO_DE_PORTEIROS = 20;
 const CODIGO_DE_PUXAR = /^(?:[0-9*#+]|\{ramal\})*$/;
+/**
+ * (iPhone 1.0) O companyList na regra do núcleo (docs/ponte-windows.md, "A lista da empresa no iPhone"): a `versao` ""
+ * ou 32 de [0-9a-f], o `lidaEm` inteiro de 0 para cima e até 10.000 contatos com o `nome` e o `numero` em texto e o `obs`
+ * opcional, em texto.
+ */
+function listaNaRegra(c: Record<string, unknown>): boolean {
+  return (
+    typeof c.chave === 'string' &&
+    typeof c.versao === 'string' &&
+    /^(?:[0-9a-f]{32})?$/.test(c.versao) &&
+    typeof c.lidaEm === 'number' &&
+    Number.isSafeInteger(c.lidaEm) &&
+    c.lidaEm >= 0 &&
+    Array.isArray(c.contatos) &&
+    c.contatos.length <= 10_000 &&
+    c.contatos.every((x: unknown) => {
+      if (typeof x !== 'object' || x === null) return false;
+      const k = x as Record<string, unknown>;
+      return typeof k.nome === 'string' && typeof k.numero === 'string' && (k.obs === undefined || typeof k.obs === 'string');
+    })
+  );
+}
+
 /** (0.2.0) A chave do chat que o chatLink aceita (docs/ponte-windows.md, "Os comandos do chat"). */
 const CHAVE_DO_CHAT = /^[A-Za-z0-9_-]{43}$/;
 /** (reuniões) O pedido que o núcleo aceita no `reuniaoPedido`: o id (16 hexa), o nome e o assunto. */
@@ -266,10 +292,24 @@ export function createFakeWebview(name: string): { webview: WebviewLike; view: F
   // C++, a contatosEmpresa sai antes do estado com a `vez` nova.
   const empresaNoReady = () =>
     deliver({ v: 1, type: 'contatosEmpresa', vez: state.empresa.vez, contatos: scenario.contatosEmpresa ?? [] } satisfies IncomingMessage);
+  // (iPhone 1.0) A lista da empresa de agora (a do `ready` do iPhone).
+  let listaDaEmpresa: CompanyContact[] = scenario.contatosEmpresa ?? [];
   const novaListaDaEmpresa = (contatos: CompanyContact[], empresa: Partial<CompanyList>) => {
     const vez = state.empresa.vez + 1;
+    listaDaEmpresa = contatos;
     deliver({ v: 1, type: 'contatosEmpresa', vez, contatos } satisfies IncomingMessage);
     change({ empresa: { ...state.empresa, ...empresa, vez } });
+  };
+  /**
+   * (iPhone 1.0) A lista do chat sai, como no núcleo (o chatUnlink, o chatLink com outra chave, a versão ""): com uma
+   * lista, a contatosEmpresa vazia com a `vez` seguinte e a `empresa` sem lista (o que o estado novo leva); sem, nada.
+   */
+  const semAListaDoChat = (): Partial<AppState> => {
+    if ((state.empresa.versao ?? '') === '' && state.empresa.quantos === 0) return {};
+    const vez = state.empresa.vez + 1;
+    listaDaEmpresa = [];
+    deliver({ v: 1, type: 'contatosEmpresa', vez, contatos: [] } satisfies IncomingMessage);
+    return { empresa: { ...state.empresa, situacao: 'nenhuma', erro: '', atualizadaEm: 0, quantos: 0, versao: '', vez } };
   };
   const lerPlanilha = (link: string) => {
     change({ empresa: { ...state.empresa, link, situacao: 'lendo', erro: '' } });
@@ -535,6 +575,10 @@ export function createFakeWebview(name: string): { webview: WebviewLike; view: F
         if (ios) {
           publish();
           if (state.agenda && state.agenda.vez > 0) mandarAgenda(state.agenda.vez, agendaAtual.contatos);
+          // (iPhone 1.0) A lista da empresa (com uma lista desde a abertura: `vez` > 0), depois da agenda.
+          if (state.empresa.vez > 0) {
+            deliver({ v: 1, type: 'contatosEmpresa', vez: state.empresa.vez, contatos: listaDaEmpresa } satisfies IncomingMessage);
+          }
           deliver({ v: 1, type: 'janela', frente: true } satisfies IncomingMessage);
           if (abrirNoReady) {
             abrirNoReady = false;
@@ -562,14 +606,35 @@ export function createFakeWebview(name: string): { webview: WebviewLike; view: F
         // Como o C++: a chave de 43 caracteres de [A-Za-z0-9_-] e a empresa de 1 a 80, no lugar das de antes.
         if (!state.chat || !CHAVE_DO_CHAT.test(String(command.chave)) || typeof command.empresa !== 'string') break;
         if ([...command.empresa].length < 1 || [...command.empresa].length > 80) break;
-        chaveDoChat = String(command.chave);
-        change({ chat: { ...state.chat, ligado: true, empresa: command.empresa } });
+        {
+          // (iPhone 1.0) Com outra chave, a lista do chat de antes sai.
+          const outra = ios && String(command.chave) !== chaveDoChat ? semAListaDoChat() : {};
+          chaveDoChat = String(command.chave);
+          change({ chat: { ...state.chat, ligado: true, empresa: command.empresa }, ...outra });
+        }
         break;
       case 'chatUnlink':
         if (!state.chat) break;
         chaveDoChat = '';
-        change({ chat: { ...state.chat, ligado: false, empresa: '' } });
+        // (iPhone 1.0) A lista do chat sai junto.
+        change({ chat: { ...state.chat, ligado: false, empresa: '' }, ...(ios ? semAListaDoChat() : {}) });
         break;
+      case 'companyList': {
+        // (iPhone 1.0) Como o núcleo: só no iPhone, com a chave da ligação de agora e os campos na regra; a `versao` ""
+        // tira a lista que houver.
+        if (!ios || chaveDoChat === '' || command.chave !== chaveDoChat || !listaNaRegra(command)) break;
+        const versao = command.versao as string;
+        if (versao === '') {
+          const sem = semAListaDoChat();
+          if (sem.empresa) change(sem);
+          break;
+        }
+        const contatos = (command.contatos as Array<{ nome: string; numero: string; obs?: string }>)
+          .filter((c) => c.nome.trim() !== '' && c.numero.trim() !== '')
+          .map((c) => ({ nome: c.nome, numero: c.numero, observacao: c.obs ?? '' }));
+        novaListaDaEmpresa(contatos, { situacao: 'ok', erro: '', atualizadaEm: command.lidaEm as number, quantos: contatos.length, versao });
+        break;
+      }
       case 'setVideo': {
         // (0.3.0) A câmera escolhida (uma que não está na lista fica gravada, e `cameraDesconectada` liga) e a chave da
         // pessoa para o H.264 (as outras opções não mudam).
