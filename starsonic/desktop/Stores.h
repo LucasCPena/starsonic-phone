@@ -135,16 +135,22 @@ public:
     int64_t UpdatedMs() const;               // a hora da ultima leitura boa, em ms desde 1970; 0: nenhuma
     // Troca a lista inteira e grava, com a hora da leitura (negativa vale 0). As entradas sem nome ou sem numero que
     // vale ficam de fora (a leitura da planilha ja as deixa de fora: assim a memoria e o arquivo dizem sempre o mesmo).
-    // false se o disco falhou: nada muda, nem na memoria.
-    bool Replace(std::vector<SheetContact> contacts, int64_t updatedMs);
-    bool Clear();                            // a lista vazia e atualizada 0, gravadas; false se o disco falhou: nada muda
+    // false se o disco falhou: nada muda, nem na memoria. No iPhone (a lista do servidor do chat), tambem a versao da
+    // lista (o ETag do servidor) e a dona (o ChatKeyOwner da ligacao); vazias, elas nao vao ao arquivo (o do Windows
+    // fica igual).
+    bool Replace(std::vector<SheetContact> contacts, int64_t updatedMs, std::string version = std::string(),
+                 std::string owner = std::string());
+    bool Clear();   // a lista vazia e atualizada 0 (sem versao e sem dona), gravadas; false se o disco falhou: nada muda
+    const std::string& Version() const;      // a versao da lista do servidor do chat; "" sem ela (a planilha)
+    const std::string& Owner() const;        // a dona (o ChatKeyOwner da ligacao); "" sem ela
     // O nome do primeiro contato da lista com esse numero (comparados com NormalizeDialString); vazio se nao ha. O
     // numero de cada contato e normalizado uma vez, na troca: a busca nao percorre a lista (10.000 contatos, e os
     // Recentes procuram um por um).
     std::wstring NameFor(const std::string& number) const;
 
 private:
-    bool Write(const std::vector<SheetContact>& contacts, int64_t updatedMs) const;
+    bool Write(const std::vector<SheetContact>& contacts, int64_t updatedMs, const std::string& version,
+               const std::string& owner) const;
 
     FileSystem& files_;
     std::string path_;
@@ -152,6 +158,8 @@ private:
     std::vector<SheetContact> contacts_;
     std::unordered_map<std::wstring, size_t> byNumber_;   // o numero normalizado -> o indice do primeiro com ele
     int64_t updatedMs_ = 0;
+    std::string version_;   // so na thread de comandos (o NameFor nao le): sem a trava nos getters
+    std::string owner_;
 };
 
 class RecentsStore {
@@ -204,6 +212,10 @@ struct Settings {
     // o H.264 (config.json: h264; ligada de fabrica).
     std::string cameraName;
     bool h264Person = true;
+    // iPhone 1.0: a marca da explicacao da localizacao vista (o Continuar; config.json: localizacao_explicada): a dona
+    // da ligacao ao chat (o ChatKeyOwner) e o ramal, "<dona>|<ramal>" ("" nenhuma). Outra ligacao ou outra conta ve a
+    // explicacao de novo.
+    std::string locationExplained;
 };
 
 class SettingsStore {

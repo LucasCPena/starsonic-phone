@@ -455,7 +455,7 @@ ignorado e o motor nunca recebe o H.264.
 | `video.h264` | objeto | `{cartao, pessoa, situacao}`: o H.264 ligado no cartão do administrador (`cartao`), a chave da pessoa (`pessoa`) e o módulo da Cisco. |
 | `video.h264.situacao` | `"desligado"` \| `"baixando"` \| `"instalado"` \| `"falhou"` | `desligado`: o cartão ou a pessoa desliga o H.264, ou o build não baixa o módulo (a opção `STARSONIC_H264_DOWNLOAD` desligada; o app a liga desde a etapa 2). Na abertura, ou quando o H.264 volta a ser ligado, e se ainda não está instalado, vira `baixando` (o gancho `h264Ensure`); `instalado` ou `falhou` chegam pelo `DesktopApp::SetH264State`. Um `SetH264State` com o H.264 desligado não muda nada. O motor só recebe o H.264 (`h264Available`) com o download liberado, o cartão ligado, a pessoa ligada e a situação `instalado`. |
 | `video.janela` | `"normal"` \| `"grande"` \| `"telaCheia"` | O modo da janela do vídeo (`videoWindow`); volta a `normal` quando a última ligação acaba, menos o `fixo`. |
-| `chat` | objeto | (0.2.0, só no Windows: o estado do iPhone não tem o campo) O chat deste computador: `{ligado, empresa, computador, contaConectada}` (ver "O chat (0.2.0)"). A chave nunca vem no estado. |
+| `chat` | objeto | (0.2.0; no iPhone desde o iPhone 1.0) O chat deste computador: `{ligado, empresa, computador, contaConectada}` (ver "O chat (0.2.0)" e "O chat no iPhone"). A chave nunca vem no estado. |
 
 ### `ligacao`
 
@@ -586,7 +586,8 @@ depois de abrir e a cada 24 h. Achou uma versão mais nova:
 
 ## O chat (0.2.0)
 
-O chat da empresa, só no Windows: o servidor e a API estão no `docs/chat-protocolo.md`. A interface fala com o servidor
+O chat da empresa, no Windows e, desde o iPhone 1.0, no iPhone (com as diferenças da seção "O chat no iPhone"): o
+servidor e a API estão no `docs/chat-protocolo.md`. A interface fala com o servidor
 do chat sozinha (a API e os eventos). O C++ guarda a chave do computador, sabe quais ramais já se conectaram à central
 neste computador e faz o que só o executável faz: o aviso do Windows, o número no ícone da barra de tarefas e o
 download dos arquivos.
@@ -637,13 +638,13 @@ download dos arquivos.
 ### O campo do estado
 
 `"chat":{"ligado":true,"empresa":"ACME Comércio Ltda","computador":"RECEPCAO-01","contaConectada":true}`, depois do
-`empresa`. O campo vem sempre no Windows e nunca no iPhone.
+`empresa`. O campo vem sempre, no Windows e no iPhone.
 
 | Campo | Tipo | Sentido |
 |---|---|---|
 | `chat.ligado` | booleano | Há uma chave guardada: o computador está ligado ao chat. |
 | `chat.empresa` | texto | O nome da empresa guardado com a chave; `""` sem ela. |
-| `chat.computador` | texto | O nome do computador no Windows. |
+| `chat.computador` | texto | O nome do computador no Windows; no iPhone, o nome que o hospedeiro dá ao aparelho (`iPhone`). |
 | `chat.contaConectada` | booleano | A conta em uso já se conectou à central neste computador, pelo par `servidor\|ramal` (ver acima). `false` sem conta em uso, e numa conta que ainda não registrou neste computador (também uma da migração). |
 
 ### Os comandos do chat
@@ -663,7 +664,8 @@ download dos arquivos.
   `"3"`, o `arquivo` em maiúsculas e o `nome` vazio.
 - O `chatKey`, o `chatNotify` e o `chatBadge` vêm do chat, sem a pessoa: com a área do administrador aberta, eles não
   recomeçam os 10 minutos.
-- No iPhone, os seis são recusados como os outros comandos do PC (ver "O modo iPhone").
+- No iPhone, os seis valem, com as diferenças da seção "O chat no iPhone" (o `chatDownload` com a `acao`, e o
+  `chatClearNotices`, só do iPhone).
 
 ```json
 {"v":1,"cmd":"chatKey"}
@@ -933,6 +935,10 @@ O motor do iPhone não tem vídeo nem sala: os quatro comandos são recusados co
     - `chatDownload(arquivo, nome, chave)`: baixa o arquivo com a chave, para a pasta Downloads, marca como vindo da
       internet e abre. O 410 vira o toast `Arquivo expirado`, e qualquer outro erro o `Não foi possível baixar o
       arquivo.`, os dois pelo `DesktopApp::Notify`.
+    - (iPhone 1.0) No iPhone, o `chatNotice` é a notificação no alto da tela, e o `chatBadge`, o número no ícone do
+      app. Dois ganchos só do iPhone: `chatClearNotices(conversa)` tira as notificações do chat da conversa (0: todas),
+      e `chatFile(arquivo, nome, chave, acao)` baixa o arquivo com a chave e faz a `acao` (ver "O chat no iPhone"); o
+      `chatDownload` não é chamado no iPhone.
   - `DesktopApp::SetWindowInFront(frente)`: a janela principal ficou na frente (visível, sem minimizar e ativa, com a
     sessão do Windows desbloqueada e conectada) ou saiu dela. Só põe na fila, e a `janela` vai à interface quando muda.
   - `DesktopApp::OpenChat(conversa)`: a pessoa clicou no aviso do chat. Só põe na fila; antes do primeiro `ready`, o
@@ -1291,23 +1297,27 @@ Os campos novos:
 | `agenda.quantos` | inteiro | A contagem da última lista (os contatos com algum número). |
 | `rotaAudio` | texto | A saída de som de agora, com o nome que o iPhone dá: `iPhone` (o alto-falante do ouvido), `Viva-voz` ou o nome do fone; `""` sem saber. O botão Áudio da ligação a mostra. |
 | `config.bipeTecla` | booleano | "Bipe ao digitar" (Configurações → Ligações; `setSetting` com `bipeTecla`; ligado de fábrica, gravado no `config.json`). |
+| `chat` | objeto | O chat, como no Windows, com o `computador` `iPhone` (ver "O chat no iPhone"). |
+| `empresa.versao` | texto | A versão da lista da empresa do servidor do chat (`""` sem lista; ver "A lista da empresa no iPhone"). |
+| `localizacao` | objeto | A localização no expediente (iPhone 1.0): `{ligada, manda, pausada, expediente, localizando, faltaPrecisa, faltaSempre, desligadaNoIphone, explicada}` (ver "A localização no iPhone"). |
 
 Os campos do PC continuam todos no estado (todas as chaves sempre presentes), com o valor neutro:
 
 - `contas`: no máximo a conta em uso (uma conta por iPhone);
 - `contatos` e `atalhos`: `[]`; `iniciarComWindows`: `false`;
 - `admin`: fechado, com `naoPerturbe` e `atenderAuto` `true` (os dois botões aparecem) e `blf` e `puxa` `false`;
-- `empresa`: com `situacao` `"nenhuma"` (`link` e `erro` `""`; `atualizadaEm`, `quantos` e `vez` `0`);
+- `empresa`: a lista da empresa do servidor do chat, com o campo a mais `versao` (ver "A lista da empresa no
+  iPhone"); sem lista, `situacao` `"nenhuma"` (`link`, `erro` e `versao` `""`; `atualizadaEm` e `quantos` `0`);
 - `video`: neutro, com `ligado` `false`, `cameras` `[]`, `camera` `""`, `cameraDesconectada` e `teste` `false`, `h264`
   com `cartao` e `pessoa` `false` e `situacao` `desligado`, e `janela` `normal` (o motor do iPhone não tem vídeo: o
   `DesktopApp` não chama o porto nem os ganchos do vídeo);
 - `audio`: com as listas vazias (`microfones`, `altoFalantes` e `desconectados`) e `microfone`, `altoFalante` e `toque`
   `""`: quem escolhe o caminho do som é o iPhone (`rotaAudio`).
 
-A exceção é o `chat` (0.2.0): o iPhone não tem o chat, e o estado dele vem sem o campo.
+O `chat` (0.2.0) vem como no Windows, com o `computador` `iPhone` (ver "O chat no iPhone").
 
-Os nomes (a recebida, os Recentes e o aviso da perdida) vêm da agenda: o do contato com o número, senão o que a central
-mandou. O `recentes[].contatoId` é sempre `""` (os contatos da agenda não têm id, e a interface não oferece o "Salvar
+Os nomes (a recebida, os Recentes e o aviso da perdida) vêm da agenda: o do contato com o número; sem ele, o da lista
+da empresa (ver "A lista da empresa no iPhone"); senão, o que a central mandou. O `recentes[].contatoId` é sempre `""` (os contatos da agenda não têm id, e a interface não oferece o "Salvar
 contato").
 
 ```json
@@ -1335,10 +1345,17 @@ contato").
   "admin":{"aberto":false,"naoPerturbe":true,"atenderAuto":true,"blf":false,"puxa":false},
   "entrarAdmin":{"erro":"","esperaAte":0,"vez":0},
   "config":{"bipeFim":true,"bipeTecla":true},
-  "empresa":{"link":"","situacao":"nenhuma","erro":"","atualizadaEm":0,"quantos":0,"vez":0},
+  "empresa":{"link":"","situacao":"ok","erro":"","atualizadaEm":1793790000000,"quantos":2,"vez":1,
+             "versao":"0123456789abcdef0123456789abcdef"},
+  "video":{"ligado":false,"soVoz":false,"cameras":[],"camera":"","cameraDesconectada":false,"teste":false,
+           "h264":{"cartao":false,"pessoa":false,"situacao":"desligado"},"janela":"normal"},
+  "chat":{"ligado":true,"empresa":"ACME Comércio Ltda","computador":"iPhone","contaConectada":true},
   "plataforma":"ios",
   "agenda":{"permissao":"concedida","vez":2,"quantos":312},
-  "rotaAudio":"iPhone"
+  "rotaAudio":"iPhone",
+  "localizacao":{"ligada":true,"manda":true,"pausada":false,"expediente":"de segunda a sexta, das 8:00 às 18:00",
+                 "localizando":true,"faltaPrecisa":false,"faltaSempre":false,"desligadaNoIphone":false,
+                 "explicada":true}
 }}
 ```
 
@@ -1361,8 +1378,9 @@ Duas a mais (C++ → interface), também com `v: 1`:
 - `{"v":1,"type":"abrir","tela":"recentes"}`: a pessoa tocou no aviso da perdida ("Ligação perdida de <nome ou
   número>", spec do iPhone, 7.9). A interface vai para os Recentes, como a última ligação que acaba volta ao Teclado (com
   uma ligação, a tela da ligação continua na frente). Outra `tela` não existe nesta versão: a interface a ignora.
-  Um `abrir` pedido antes do `ready` vai no `ready`, depois do estado e da agenda (o app que o iOS tinha fechado abre
-  pelo aviso, e a página ainda carregava).
+  Um `abrir` pedido antes do `ready` vai no `ready`, por último, depois do estado, da agenda e da `janela` (o app que o
+  iOS tinha fechado abre pelo aviso, e a página ainda carregava). Dois toques antes dele (o da perdida e o do chat)
+  dão um `abrir` só, o do último.
 
 ```json
 {"v":1,"type":"agenda","vez":2,"contatos":[{"nome":"Ana Souza","numeros":["+55 11 98888-7777","2003"]},{"nome":"","numeros":["(21) 97777-6666"]}]}
@@ -1388,6 +1406,167 @@ Duas a mais (C++ → interface), também com `v: 1`:
 {"v":1,"cmd":"setSetting","chave":"bipeTecla","valor":false}
 {"v":1,"cmd":"openExternal","url":"tel:+551150603000"}
 ```
+
+### O chat no iPhone
+
+Desde o iPhone 1.0, o chat vale no iPhone como no Windows (ver "O chat (0.2.0)"): os seis comandos, a `chatChave`, a
+`janela` e o `abrir` do chat. O `chat.json` é o mesmo, pelo cifrador do iPhone (a chave dele fica no Keychain), e o
+registro da conta põe nele o par `servidor|ramal` (o `chat.contaConectada`). As diferenças:
+
+- **O `chat.computador`** é o nome que o hospedeiro dá ao aparelho (`DesktopConfig::computerName`): `iPhone`, sem a
+  permissão especial da Apple.
+- **O aviso** (`chatNotify`, pelo gancho `chatNotice`) é a notificação no alto da tela, com o app na frente. A interface
+  manda só com o app na tela e a conversa fechada; com o app fechado, quem avisa é o servidor, pela Apple.
+- **A janela:** o `DesktopApp::SetWindowInFront` é o app na frente (o hospedeiro chama quando a cena fica ativa e
+  quando deixa de ficar). A mensagem `janela` vem como no Windows: na hora, a cada mudança, e no `ready`.
+- **O `abrir` do chat:** o toque na notificação (`DesktopApp::OpenChat`). Antes do primeiro `ready`, um `abrir` só, o do
+  último toque (o da perdida ou o do chat).
+- **O `ready` do iPhone** manda, nesta ordem: o estado, a `agenda` (com a `vez` maior que 0), a `contatosEmpresa` (com
+  a `empresa.vez` maior que 0; ver "A lista da empresa no iPhone"), a `janela` e o `abrir` pedido antes dele.
+- **O `chatDownload`** ganha o campo opcional `acao`: `abrir` (o de fábrica: a pré-visualização do iPhone, com o
+  Compartilhar e o Salvar em Arquivos), `salvarNasFotos` (a foto grande) ou `compartilhar`. Ele vai ao gancho
+  `chatFile` (`arquivo`, `nome`, a chave guardada e a `acao`), e não ao `chatDownload`. Outra `acao` faz o comando ser
+  ignorado (`comando ignorado: chatDownload: acao invalida`). No Windows, só a `acao` `abrir` vale, pelo gancho de
+  sempre.
+- **O `chatClearNotices`** (só do iPhone):
+
+| Comando | Campos | O que faz |
+|---|---|---|
+| `chatClearNotices` | `conversa` (inteiro ≥ 0) | Tira as notificações do chat da conversa (o gancho `chatClearNotices`): a interface manda quando a conversa é lida no iPhone. Com `conversa` 0, tira todas as do chat (a troca de pessoa e o Sair). O diagnóstico ganha `chat: chatClearNotices`. |
+
+```json
+{"v":1,"cmd":"chatDownload","arquivo":"0123456789abcdef0123456789abcdef","nome":"Foto.jpg","acao":"salvarNasFotos"}
+{"v":1,"cmd":"chatClearNotices","conversa":7}
+```
+
+### A lista da empresa no iPhone
+
+Desde o iPhone 1.0, a lista da empresa do iPhone é a do servidor do chat (a planilha que a administração do chat
+guarda), e não a planilha do Windows (o `setCompanyList` e o `refreshCompanyList` continuam recusados no iPhone).
+
+- **De onde vem:** a interface baixa o `GET /api/v1/empresa/contatos` (`docs/chat-protocolo.md`, seção 14), com o
+  `If-None-Match` da `empresa.versao`, e manda a resposta 200 inteira no `companyList`. A 304 e uma falha de rede não
+  mandam nada: a lista fica como está. A 200 com a `versao` `""` (a empresa sem lista) manda o `companyList` com a
+  `versao` `""`, e a lista sai.
+- **A chave:** o `companyList` leva a chave do chat com que a interface baixou a lista. A lista baixada com a chave de
+  antes (o `chatUnlink` e o `chatLink` no meio do download) é ignorada (`comando ignorado: companyList: outra
+  ligacao`): ela é da empresa de antes.
+- **A dona:** o núcleo guarda a lista no `contatos-empresa.json` com a versão (`versaoDaLista`) e a dona (`dona`: o
+  SHA-256 da chave do chat em hexadecimal, `ChatKeyOwner`; a chave nunca vai ao arquivo). Na abertura, a lista de outra
+  dona (ou sem a ligação) sai sem mensagem; a que vale aparece com a `vez` 1. Sem a ligação ao chat, o `companyList` é
+  ignorado (`comando ignorado: companyList: sem a ligacao`).
+- **Quando a lista sai:** o `chatUnlink` (também o do 401 da chave), o `chatLink` com outra chave (outra empresa, ou a
+  mesma ligada de novo) e a `versao` `""`. A `contatosEmpresa` vazia vai à interface, com a `vez` seguinte, e o
+  diagnóstico ganha `lista da empresa: apagada (fora do chat)`, `(outra ligacao)` ou `(a empresa sem lista)`. A troca
+  de conta não tira a lista: ela é da empresa.
+- **A mensagem** é a `contatosEmpresa` de sempre (ver "A lista da empresa (rc.4)"), a cada lista nova e no `ready`
+  (depois da `agenda`). O `obs` do servidor vem na `observacao`.
+- **O estado:** o `empresa` do iPhone tem `situacao` `"ok"` com lista e `"nenhuma"` sem ela, `atualizadaEm` (o
+  `lidaEm` do servidor), `quantos`, `vez` e o campo a mais `versao` (`""` sem lista); `link` e `erro` são sempre `""`.
+- **Os nomes:** a agenda do iPhone primeiro, depois a lista da empresa, depois o nome que a central mandou: na
+  recebida (também com o app acordado só pela ligação, antes do `ready`), nos Recentes e no aviso da perdida.
+- **O diagnóstico** leva só a contagem (`lista da empresa: <n> contatos (chat)`), nunca um nome, um número, uma
+  observação ou a versão.
+
+| Comando | Campos | O que faz |
+|---|---|---|
+| `companyList` | `chave` (texto: a chave do chat com que a lista foi baixada), `versao` (texto: `""` ou 32 de `[0-9a-f]`), `lidaEm` (inteiro ≥ 0), `contatos` (lista de até 10.000 `{nome, numero, obs}`, com `nome` e `numero` em texto e o `obs` opcional, em texto) | Troca a lista guardada pela nova, com a dona da ligação de agora; a `versao` `""` tira a lista. Um campo fora da regra faz o comando ser ignorado inteiro (`comando ignorado: companyList: versao invalido`, `lidaEm invalido`, `contatos invalido` ou `chave invalido`); a `chave` que não é a da ligação de agora também (`comando ignorado: companyList: outra ligacao`). Os contatos sem nome ou sem número que valha ficam de fora, como na planilha. Só do iPhone. |
+
+```json
+{"v":1,"cmd":"companyList","chave":"<a chave do chat>","versao":"0123456789abcdef0123456789abcdef","lidaEm":1793790000000,
+ "contatos":[{"nome":"Helena Costa","numero":"11911112222","obs":"Financeiro"},{"nome":"Igor Mendes","numero":"11933334444"}]}
+```
+
+### A localização no iPhone
+
+Desde o iPhone 1.0, o iPhone manda a posição de quem dirige no expediente, com as regras do Android 0.2.1 (spec das telas
+novas do iPhone, 4.5). Quem decide tudo é o núcleo (o `LocationEngine`, em `starsonic/desktop/Localizacao.h`), testado
+no Linux; o hospedeiro só liga o GPS e a vigia, entrega as posições e o acesso, e faz os pedidos ao servidor do chat que o
+núcleo pede. Tudo vale também com o app fora da tela, sem a interface.
+
+**O campo `localizacao` do estado** (o de fábrica: tudo `false` e o `expediente` `""`):
+
+| Campo | Tipo | Sentido |
+|---|---|---|
+| `ligada` | booleano | A empresa ligou a localização (a última resposta do servidor). |
+| `manda` | booleano | A pessoa da conta em uso tem a marca "Manda a localização". |
+| `pausada` | booleano | O gerente pausou a pessoa. |
+| `expediente` | texto | O expediente da empresa, para ler ("de segunda a sexta, das 8:00 às 18:00"; os grupos juntos por "; "); `""` sem ele. |
+| `localizando` | booleano | O GPS está ligado agora (no expediente, com tudo junto). |
+| `faltaPrecisa` | booleano | Falta a localização precisa. |
+| `faltaSempre` | booleano | Falta a permissão "Sempre". |
+| `desligadaNoIphone` | booleano | A localização do iPhone (os serviços de localização) está desligada. |
+| `explicada` | booleano | A pessoa da conta em uso já viu a explicação nesta ligação ao chat (o Continuar dela). Outra conta, a saída do chat e uma ligação nova (também a de outra empresa) fazem a explicação aparecer de novo: ela diz quem vê a posição. |
+
+O `manda` e o `pausada` são da pessoa da conta em uso: o Editar para outro ramal os tira antes da entrada da nova
+pessoa (o `ligada` e o `expediente` são da empresa e ficam até a resposta seguinte). O Sair e a saída do chat zeram os
+quatro. As faltas ficam (são do iPhone).
+
+**Os comandos** (só do iPhone):
+
+| Comando | Campos | O que faz |
+|---|---|---|
+| `locationExplained` | — | O Continuar da explicação: grava a marca da ligação e do ramal da conta em uso no `config.json` (`localizacao_explicada`: `<dona>\|<ramal>`, com a dona da chave do chat, o `ChatKeyOwner`), e o `explicada` fica `true`; o hospedeiro pede a permissão em dois passos ("durante o uso", depois "Sempre"), pelo gancho `locationAsk`. O diagnóstico ganha `localizacao: locationExplained`. |
+| `locationSettings` | — | O "Abrir Ajustes" dos avisos: o hospedeiro abre os Ajustes do app (o gancho `openAppSettings`). O diagnóstico ganha `localizacao: locationSettings`. |
+
+```json
+{"v":1,"cmd":"locationExplained"}
+{"v":1,"cmd":"locationSettings"}
+```
+
+**As entradas do hospedeiro** (`DesktopApp`; cada uma só põe o trabalho na fila de comandos):
+
+- `SetLocationAccess(LocationAccess)`: a localização precisa, o "Sempre" e os serviços de localização ligados, na
+  abertura e a cada mudança (a pergunta do iPhone que troca o "Sempre" pelo "durante o uso" também);
+- `LocationFixArrived(LocationFix)`: cada posição do GPS (latitude, longitude, precisão em metros e idade em ms), com o
+  GPS ligado pelo `locationGps`;
+- `LocationWake()`: o iPhone acordou o app (uma mudança grande de lugar, uma ligação);
+- e o `SetWindowInFront(true)` de sempre, que também é o app que veio para a frente.
+
+**Os ganchos** (`DesktopHooks`; nenhum espera):
+
+- `chatRequest(pedido, resposta)`: um pedido ao servidor do chat, com o método, o endereço inteiro
+  (`https://chat.starcloud-starsonic.com.br:8443` e a rota), a chave do chat (o `Authorization: Bearer`) e o corpo em
+  JSON (`""` sem corpo). A resposta vem uma vez, de qualquer thread, com o status e o corpo; sem resposta em 30 s (a
+  rede, o tempo), com o status `0`. As rotas: `POST /api/v1/pessoas/eu` (`{"ramal","nome"}`), `GET /api/v1/localizacao`
+  e `PUT /api/v1/localizacao/posicao` (`{"lat","lon","precisao","idadeMs"}` ou `{"semLocalizacao":true}`), como no
+  `docs/chat-protocolo.md` (seções 3 e 13);
+- `locationGps(ligado)`: liga e desliga o GPS (só quando muda). A precisão pedida em cada caso fica com o hospedeiro;
+- `locationWatch(ligada)`: liga e desliga a vigia das mudanças grandes de lugar (só quando muda), o gatilho que acorda o
+  app;
+- `locationAsk()`: pede a permissão em dois passos;
+- `openAppSettings()`: abre os Ajustes do app.
+
+**As regras do iPhone** (as do Android, onde o iPhone deixa; spec, 4.5):
+
+- **Quando localiza:** com o iPhone ligado ao chat, uma conta em uso, a localização da empresa ligada, o expediente
+  agora (quem diz é o servidor: o `dentro` e o `muda` do `GET /api/v1/localizacao`), a marca, nenhuma pausa e o acesso
+  completo (a precisa, o "Sempre" e os serviços ligados). Então o GPS liga, e uma volta por minuto manda a posição mais
+  nova quando o iPhone andou 50 m, ou a cada 2 min parado; a primeira do ciclo vai na hora.
+- **As consultas:** na abertura, no `chatLink`, no `chatUnlink`, no Entrar que registra, a cada hora e 5 s depois do
+  `muda`. O app na frente e o `LocationWake` consultam se a última consulta começou há 1 min ou mais. Uma consulta sem
+  resposta volta a cada minuto, e o último estado respondido vale até o `muda`.
+- **O fim do expediente:** no `muda`, o GPS desliga na hora, mesmo sem resposta; com o app suspenso (o iPhone atrasa as
+  tarefas), no primeiro acontecimento depois de acordar (também a resposta de um pedido e o acesso que o hospedeiro
+  manda), e a posição que chega depois do `muda` não vai. Uma resposta com o estado de antes do `muda` (a consulta que
+  saiu antes dele, ou o relógio do servidor atrás do iPhone) não religa o GPS: a consulta seguinte vem num minuto.
+- **Sem internet:** fica só a posição mais nova, que vai depois com a idade certa (a da chegada mais o tempo de espera);
+  a que passaria de 10 min não vai.
+- **Sem o acesso completo,** o GPS fica desligado e o app não fica acordado: o `semLocalizacao` vai só na abertura, com o
+  app na frente e no `LocationWake`, no máximo a cada 2 min, e não a cada 2 min como no Android.
+- **A vigia** fica ligada com a ligação, a conta e a última resposta com `ligada` e `manda`, também fora do expediente
+  e com a pausa (é ela que acorda o app no começo do expediente e depois do Retomar).
+- **A pessoa:** antes da primeira consulta e de cada envio, o núcleo entra no chat como a conta em uso (uma vez por
+  ligação e conta, só na memória). O Editar para outro ramal tira as marcas antes de entrar, e o GPS fica desligado até
+  a entrada dar certo. O `409 pessoa` entra de novo. O `401 chave` faz o que o `chatUnlink` faz: o `chat.json` perde a
+  chave, a lista da empresa sai, e a localização para.
+- **O Sair** para tudo (o GPS, a vigia e as consultas); o Entrar depois dele recomeça.
+
+**O diagnóstico** leva só estas linhas, cada uma quando muda: `localizacao: ligada no expediente`,
+`localizacao: parada (<motivo>)` (com `desligada na empresa`, `sem a marca`, `pausada`, `fora do expediente`,
+`sem permissao`, `localizacao desligada no iPhone`, `fora do chat`, `iPhone tirado do chat` ou `sem conta`) e
+`localizacao: posicao mandada` (na primeira depois de o GPS ligar e, depois, no máximo a cada 10 min). Nunca a posição,
+a chave, a empresa, um nome ou o corpo de uma resposta.
 
 ### Os comandos de sempre no iPhone
 
@@ -1422,11 +1601,10 @@ Recusados inteiros: nada muda, nenhum gancho é chamado, e o diagnóstico ganha 
 - (0.5.0) as reuniões: `reuniaoNavegador`, `reuniaoPedido`, `reuniaoResposta`, `reuniaoMostrar` e `reuniaoLink`, e o
   `soVoz`. O estado do iPhone não tem o `reuniao`, e a aba Reuniões não existe nele; o `video.soVoz` dele é sempre
   `false`, e a `sessao` e o `abrir` da reunião nunca vão a ele;
-- (0.2.0) o chat: `chatKey`, `chatLink`, `chatUnlink`, `chatNotify`, `chatBadge` e `chatDownload`. O estado do iPhone
-  não tem o `chat`, e o `DesktopApp::SetWindowInFront` e o `DesktopApp::OpenChat` só deixam uma linha no diagnóstico
-  (`janela na frente: recusada no modo iPhone`, `abrir o chat: recusado no modo iPhone`): o `ready` do iPhone nunca leva
-  a `janela` nem o `abrir` do chat.
+O chat não está nesta lista desde o iPhone 1.0: ver "O chat no iPhone".
 
-**No Windows,** os comandos do iPhone (`contactsOpened`, `allowContacts`, `audioRoute`, `keyTone` e o `setSetting` com
-`bipeTecla`) são recusados do mesmo jeito, com a linha `comando recusado no modo Windows: <nome>`, e o `openExternal`
-continua recusando o `tel:`.
+**No Windows,** os comandos do iPhone (`contactsOpened`, `allowContacts`, `audioRoute`, `keyTone`, `chatClearNotices`,
+`companyList`, `locationExplained`, `locationSettings` e o `setSetting` com `bipeTecla`) são recusados do mesmo jeito,
+com a linha `comando recusado no modo Windows: <nome>`, e o `openExternal` continua recusando o `tel:`. As entradas da
+localização (`SetLocationAccess`, `LocationFixArrived` e `LocationWake`) só deixam a linha
+`localizacao: recusada no modo Windows`.

@@ -192,6 +192,13 @@ struct Harness {
         std::function<void(const CompanyFetch& result)> done;
     };
     std::vector<Fetch> fetches;
+    // A localizacao do iPhone: os pedidos ao servidor do chat (o gancho chatRequest), na ordem, com o callback de cada
+    // um: o teste responde quando quiser (o callback so poe na fila; Run a roda).
+    struct ChatCall {
+        ChatHttpRequest request;
+        std::function<void(const ChatHttpResponse& response)> answer;
+    };
+    std::vector<ChatCall> chatCalls;
     // Video (0.3.0): os ganchos que as Tasks 8 e 9 ligam no executavel. h264Ensures: quantas vezes o h264Ensure foi
     // chamado; viewCalls: as chamadas do videoViews (as vistas e se e a pagina do aviso); windowModes: as do
     // videoWindow; cameraBlockedValue: o que o cameraBlocked responde; cameraBlockedCalls: quantas vezes foi chamado.
@@ -222,7 +229,8 @@ struct Harness {
         config.paths = Paths();
         config.observedStartWithWindows = observedAutostart;
         config.version = "0.1.0-rc.1";
-        if (platform == Platform::Windows) config.computerName = "RECEPCAO-01";   // o chat.computador (0.2.0)
+        // O chat.computador (0.2.0): o nome do computador no Windows; no iPhone, o que o hospedeiro da ao aparelho.
+        config.computerName = platform == Platform::Windows ? "RECEPCAO-01" : "iPhone";
         config.decrypt = ToyDecrypt;
         config.profile.account.port = 5060;
         config.profile.account.serverPorts = {ServerPort{L"starcloud1-starsonic.com.br", 35060}};
@@ -265,6 +273,24 @@ struct Harness {
         hooks.chatDownload = [this](const std::string& arquivo, const std::string& nome, const std::string& chave) {
             host.push_back("chatDownload " + arquivo + " | " + nome + " | " + chave);
         };
+        // O chat no iPhone: tirar as notificacoes de uma conversa (0: todas) e o arquivo com a acao.
+        hooks.chatClearNotices = [this](int64_t conversa) {
+            host.push_back("chatClearNotices " + std::to_string(conversa));
+        };
+        hooks.chatFile = [this](const std::string& arquivo, const std::string& nome, const std::string& chave,
+                                const std::string& acao) {
+            host.push_back("chatFile " + arquivo + " | " + nome + " | " + chave + " | " + acao);
+        };
+        // A localizacao do iPhone: os pedidos ao servidor do chat (em chatCalls), o GPS, a vigia, o pedido da
+        // permissao e os Ajustes do app.
+        hooks.chatRequest = [this](const ChatHttpRequest& request,
+                                   std::function<void(const ChatHttpResponse&)> answer) {
+            chatCalls.push_back(ChatCall{request, std::move(answer)});
+        };
+        hooks.locationGps = [this](bool on) { host.push_back(on ? "locationGps on" : "locationGps off"); };
+        hooks.locationWatch = [this](bool on) { host.push_back(on ? "locationWatch on" : "locationWatch off"); };
+        hooks.locationAsk = [this] { host.push_back("locationAsk"); };
+        hooks.openAppSettings = [this] { host.push_back("openAppSettings"); };
         if (videoHooks) {
             hooks.videoViews = [this](const std::vector<std::string>& views, bool noticePage) {
                 viewCalls.emplace_back(views, noticePage);
@@ -303,6 +329,7 @@ struct Harness {
         importPicks.clear();
         exportPicks.clear();
         fetches.clear();
+        chatCalls.clear();
         Make();
         Start();
     }

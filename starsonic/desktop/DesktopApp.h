@@ -66,6 +66,7 @@
 #include "InternetState.h"
 #include "LegacyImport.h"
 #include "ListaEmpresa.h"
+#include "Localizacao.h"
 #include "LoginFlow.h"
 #include "Profile.h"
 #include "Protocol.h"
@@ -139,7 +140,8 @@ struct DesktopConfig {
     // A conferencia da senha do administrador (rc.3). Vazio: CheckAdminPassword (o resumo embutido). Os testes dao uma
     // senha deles (nunca a de verdade).
     std::function<bool(const std::string& typed)> checkAdminPassword;
-    std::string computerName;   // (0.2.0) o nome do computador no Windows, o chat.computador ("" no iPhone)
+    std::string computerName;   // (0.2.0) o chat.computador: o nome do computador no Windows; no iPhone, o nome que o
+                                // hospedeiro da ao aparelho ("iPhone", sem a permissao especial da Apple)
 };
 
 // O que o executavel faz pelo DesktopApp. Todos chamados na thread de comandos, menos o log (ver acima). Um vazio
@@ -184,15 +186,23 @@ struct DesktopHooks {
     // A perdida que a pessoa nao viu, com o texto do aviso de 2 s ("Ligacao perdida de <nome ou numero>"): o aviso do
     // iPhone (spec do iPhone, 7.9). A recusada pelo Nao perturbe nao tem aviso (7.8).
     std::function<void(const std::string& text)> missedCall;
-    // 0.2.0: o chat (docs/ponte-windows.md, "O chat (0.2.0)"), so no Windows. Os tres nunca esperam: so poem o trabalho
-    // na fila do executavel.
-    // O aviso do Windows de uma mensagem (chatNotify, sem o Nao perturbe). O clique nele volta pelo OpenChat(conversa).
+    // 0.2.0: o chat (docs/ponte-windows.md, "O chat (0.2.0)" e "O chat no iPhone"). Nenhum espera: so poem o trabalho
+    // na fila do executavel (do hospedeiro, no iPhone).
+    // O aviso de uma mensagem (chatNotify, sem o Nao perturbe): no Windows, o aviso do Windows; no iPhone, a
+    // notificacao no alto da tela. O clique (o toque) nele volta pelo OpenChat(conversa).
     std::function<void(int64_t conversa, const std::string& titulo, const std::string& texto)> chatNotice;
     // O numero no icone da barra de tarefas (chatBadge, so quando muda; 0: sem numero).
     std::function<void(int n)> chatBadge;
     // Baixa o arquivo do chat com a chave guardada (chatDownload), para a pasta Downloads, marca como vindo da internet
     // e abre. Um erro volta como toast pelo Notify: "Arquivo expirado" (o 410) ou "Nao foi possivel baixar o arquivo.".
     std::function<void(const std::string& arquivo, const std::string& nome, const std::string& chave)> chatDownload;
+    // iPhone: tira as notificacoes do chat da conversa (chatClearNotices; 0: todas as do chat).
+    std::function<void(int64_t conversa)> chatClearNotices;
+    // iPhone: o arquivo do chat com a chave guardada (o chatDownload do iPhone), com a acao: "abrir" (a
+    // pre-visualizacao, com o Compartilhar e o Salvar em Arquivos), "salvarNasFotos" ou "compartilhar".
+    std::function<void(const std::string& arquivo, const std::string& nome, const std::string& chave,
+                       const std::string& acao)>
+        chatFile;
     // As reunioes (so no Windows): abre a reuniao no navegador padrao (reuniaoNavegador). pass: "" sem o passe. Nunca
     // espera. Nada da reuniao (o codigo, o passe) vai ao diagnostico.
     std::function<void(const std::string& code, const std::string& pass)> openMeeting;
@@ -214,6 +224,18 @@ struct DesktopHooks {
     // A privacidade do Windows nega a camera aos apps da area de trabalho (so para escolher o aviso do OpenFailed).
     // Vazio: false.
     std::function<bool()> cameraBlocked;
+    // iPhone: a localizacao (docs/ponte-windows.md, "A localizacao no iPhone"). Nenhum espera.
+    // Um pedido ao servidor do chat (o endereco inteiro, a chave do Authorization e o corpo em JSON). A resposta vem
+    // uma vez, de qualquer thread (o status 0 sem resposta em 30 s), e o nucleo a poe na fila de comandos. Vazio: todo
+    // pedido fica sem resposta.
+    std::function<void(const ChatHttpRequest& request, std::function<void(const ChatHttpResponse& response)>)>
+        chatRequest;
+    std::function<void(bool on)> locationGps;     // liga e desliga o GPS da localizacao (so quando muda)
+    std::function<void(bool on)> locationWatch;   // a vigia das mudancas grandes de lugar (so quando muda)
+    // O Continuar da explicacao (locationExplained): o hospedeiro pede a permissao em dois passos, "durante o uso" e
+    // depois "Sempre".
+    std::function<void()> locationAsk;
+    std::function<void()> openAppSettings;        // o Abrir Ajustes (locationSettings): os Ajustes do app no iPhone
 };
 
 // O app de PC. Responsavel por:
@@ -285,8 +307,11 @@ struct DesktopHooks {
 //     o audioRoute, ao hooks.chooseAudioRoute, e a saida escolhida volta pelo SetAudioRoute (a rotaAudio); a perdida
 //     que a pessoa nao viu vai tambem ao hooks.missedCall, com o texto do aviso de 2 s. O OpenRecents (o toque no
 //     aviso) manda o abrir dos Recentes; o pedido antes do primeiro ready vai nele, depois do estado e da agenda.
-// - 0.2.0: o chat (docs/ponte-windows.md, "O chat (0.2.0)"), so no Windows. No iPhone, o estado nao tem o chat, os seis
-//   comandos sao recusados como os do PC, e o SetWindowInFront e o OpenChat so deixam uma linha no diagnostico.
+// - 0.2.0: o chat (docs/ponte-windows.md, "O chat (0.2.0)"). No iPhone (o iPhone 1.0, "O chat no iPhone"), o mesmo, com
+//   estas diferencas: o chat.computador e o nome que o hospedeiro da ao aparelho; o chatDownload vai ao hooks.chatFile,
+//   com a acao (abrir, salvarNasFotos ou compartilhar; o Windows so aceita o abrir); o chatClearNotices (so do iPhone)
+//   vai ao hooks.chatClearNotices; e o ready manda a janela depois da agenda, e o abrir pedido antes dele (um so, o do
+//   ultimo toque: o dos Recentes ou o do chat) por ultimo.
 //   - O chat.json (a ChatStore, pelo cifrador, lida na abertura): a chave do computador, a empresa dela e os ramais que
 //     ja se conectaram a central neste computador. O par servidor|ramal da conta do motor entra nele a cada registro
 //     (2xx), tambem o do Entrar; o estado diz se o da conta em uso esta la (chat.contaConectada). Um chat.json ilegivel
@@ -302,6 +327,18 @@ struct DesktopHooks {
 //   - O chatKey, o chatNotify e o chatBadge vem do chat, sem a pessoa: nao recomecam os 10 min do administrador.
 //   O diagnostico nunca leva a chave, a empresa, o titulo, o texto ou o nome do arquivo: so "chat: <comando>" (e o
 //   numero do chatBadge), e um comando recusado diz so o comando e o campo.
+// - iPhone 1.0: a localizacao (docs/ponte-windows.md, "A localizacao no iPhone"; o motor e o LocationEngine,
+//   Localizacao.h), so no iPhone. O motor roda na fila de comandos: as tarefas dele passam pelo agendador e voltam a
+//   fila, os pedidos vao ao hooks.chatRequest (com o kChatServer e a chave do chat.json) e a resposta volta a fila, e
+//   o GPS e a vigia vao aos hooks.locationGps e locationWatch. A conta dele e a em uso (o ramal e o ChatPersonName).
+//   - O Start na abertura e no Entrar que registra depois do Sair; o Stop no Sair (o removeAccount da conta em uso);
+//     o ConsultNow no chatLink, no chatUnlink e nos outros Entrar que registram (o Editar). O SetWindowInFront(true)
+//     e o Foreground do motor; o SetLocationAccess, o LocationFixArrived e o LocationWake sao as entradas do
+//     hospedeiro. O 401 "chave" do motor faz o que o chatUnlink faz (apaga a chave e a lista).
+//   - O estado leva o localizacao (a View do motor e a explicada); o locationExplained grava a marca da ligacao e do
+//     ramal da conta em uso no config.json (localizacao_explicada: "<dona da chave>|<ramal>") e chama o
+//     hooks.locationAsk; o locationSettings, o hooks.openAppSettings.
+//   - O diagnostico leva so as linhas do motor: nunca a posicao, a chave, a empresa ou um nome.
 // - 0.3.0: o video (docs/ponte-windows.md, "O video (0.3.0)"), so no Windows; as escolhas, nao as ligacoes (as da
 //   ligacao vem nas Tasks seguintes). No iPhone (o motor baresip nao tem video), video.ligado e sempre false, os cinco
 //   pedidos de video sao recusados como os do PC e o nucleo nunca chama o porto nem os ganchos do video.
@@ -402,14 +439,14 @@ public:
     // (uma linha no diagnostico). So poe na fila.
     void OpenRecents();
     // 0.2.0: a janela principal ficou na frente (visivel, sem minimizar e ativa, com a sessao do Windows desbloqueada e
-    // conectada) ou saiu dela: a mensagem janela, so quando muda (antes da primeira chamada, false). No iPhone, nada
-    // (uma linha no diagnostico). So poe na fila.
+    // conectada) ou saiu dela: a mensagem janela, so quando muda (antes da primeira chamada, false). No iPhone, o app
+    // na frente (a cena ativa). So poe na fila.
     void SetWindowInFront(bool inFront);
     // 0.2.0: a pessoa clicou no aviso do chat (o do hooks.chatNotice, com a conversa dele; 0: a aba Chat): a mensagem
     // abrir do chat. Antes do primeiro ready, o abrir fica para ele, depois do estado (dois cliques: o do ultimo). Esse
     // ready e o de qualquer pagina, tambem o do aviso.html: vale porque o executavel so abre o aviso depois da primeira
-    // mensagem da janela principal (MainWindow.cpp), e o primeiro ready e sempre o dela. No iPhone, nada (uma linha no
-    // diagnostico). So poe na fila.
+    // mensagem da janela principal (MainWindow.cpp), e o primeiro ready e sempre o dela. No iPhone, o toque na
+    // notificacao do chat (antes do primeiro ready, o ultimo toque vale, contra o do aviso da perdida). So poe na fila.
     void OpenChat(int64_t conversa);
     // Plano 3b: o link starsonic://reuniao/<codigo> (ja conferido pelo ParseMeetingLink): a mensagem abrir da reuniao,
     // so para a janela principal (o aviso nao a recebe). Antes do primeiro ready da janela PRINCIPAL (o do aviso nao
@@ -420,6 +457,13 @@ public:
     // so quando muda (false ate a primeira chamada) e o valor de agora em todo ready da janela principal, depois do
     // estado e antes dos abrir pedidos. Nada vai ao diagnostico. No iPhone, nada. So poe na fila.
     void SetSessionLocked(bool locked);
+    // iPhone: o acesso a localizacao de agora (a precisa, o "Sempre" e os servicos de localizacao), na abertura e a
+    // cada mudanca. No Windows, nada (uma linha no diagnostico). So poe na fila.
+    void SetLocationAccess(const LocationAccess& access);
+    // iPhone: uma posicao do GPS (com ele ligado pelo hooks.locationGps). No Windows, nada. So poe na fila.
+    void LocationFixArrived(const LocationFix& fix);
+    // iPhone: o iPhone acordou o app (uma mudanca grande de lugar, uma ligacao). No Windows, nada. So poe na fila.
+    void LocationWake();
     // 0.3.0: o modulo H.264 terminou de baixar e conferir (Installed) ou falhou (Failed), em qualquer thread: vai para a
     // fila. Com o H.264 desligado (no cartao ou pela pessoa), nada muda. No iPhone, nada. So poe na fila.
     void SetH264State(H264State state);
@@ -452,6 +496,7 @@ public:
 private:
     class Names;
     class Listener;
+    class LocationScheduler;
     struct LoginRequest {
         std::string accountId;   // "" = conta nova
         AccountInput input;
@@ -529,6 +574,11 @@ private:
     void ScheduleCompanyTimer();
     void CancelCompanyTimer();
     void PostCompanyContacts();
+    // iPhone: a lista da empresa do servidor do chat (docs/ponte-windows.md, "A lista da empresa no iPhone").
+    bool HasIPhoneCompanyList() const;
+    void StartIPhoneCompanyList();
+    void HandleIPhoneCompanyList(const CompanyListFields& list);
+    void ClearIPhoneCompanyList(const char* why);
     // iPhone
     void ApplyAgenda(AgendaPermission permission, std::vector<AgendaContact> contacts);
     void PostAgenda();
@@ -552,6 +602,15 @@ private:
     void HandleVideoRefused();
     // 0.2.0: o chat
     void AddConnectedRamal();
+    // iPhone 1.0: a localizacao
+    LocationDeps LocationDependencies();
+    std::optional<LocationAccount> LocationAccountInUse() const;
+    void LocationRemoved();
+    void StartLocation();
+    void StopLocation();
+    void ConsultLocation();
+    std::string LocationExplainedMark() const;
+    LocationStateView LocationViewNow() const;
 
     DesktopConfig config_;
     DesktopHooks hooks_;
@@ -652,9 +711,9 @@ private:
     bool interfaceReady_ = false;
     bool openRecentsPending_ = false;
 
-    // 0.2.0: o chat (so na thread de comandos; so no Windows). O chat.json; a janela principal na frente (false ate o
-    // primeiro SetWindowInFront); o ultimo numero repassado ao hooks.chatBadge (0 na abertura); e o abrir do chat
-    // pedido antes do primeiro ready (a conversa do ultimo clique).
+    // 0.2.0: o chat (so na thread de comandos; no Windows e no iPhone). O chat.json; a janela principal (no iPhone, o
+    // app) na frente (false ate o primeiro SetWindowInFront); o ultimo numero repassado ao hooks.chatBadge (0 na
+    // abertura); e o abrir do chat pedido antes do primeiro ready (a conversa do ultimo clique).
     ChatStore chat_;
     bool windowInFront_ = false;
     int chatBadge_ = 0;
@@ -679,6 +738,12 @@ private:
     bool videoWindowFixed_ = false;
     bool voiceOnly_ = false;
     std::optional<VideoSettings> videoSent_;
+
+    // iPhone 1.0: a localizacao (so no iPhone; so na thread de comandos). O agendador do motor (as tarefas dele voltam
+    // a fila de comandos) vem antes do motor: o motor sai primeiro e tira as tarefas dele do agendador.
+    std::unique_ptr<LocationScheduler> locationScheduler_;
+    std::unique_ptr<LocationEngine> location_;
+    bool locationRunning_ = false;   // entre o Start e o Stop do motor
 
     std::unique_ptr<Executor> executor_;   // por ultimo: parado primeiro (no destrutor)
 };

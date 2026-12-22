@@ -74,6 +74,10 @@ const Name kNames[] = {
     {CommandKind::ChatNotify, "chatNotify"},
     {CommandKind::ChatBadge, "chatBadge"},
     {CommandKind::ChatDownload, "chatDownload"},
+    {CommandKind::ChatClearNotices, "chatClearNotices"},
+    {CommandKind::CompanyList, "companyList"},
+    {CommandKind::LocationExplained, "locationExplained"},
+    {CommandKind::LocationSettings, "locationSettings"},
     {CommandKind::SetVideo, "setVideo"},
     {CommandKind::CameraTest, "cameraTest"},
     {CommandKind::VideoViews, "videoViews"},
@@ -703,12 +707,78 @@ std::optional<Command> ParseCommand(const std::string& text, std::string* error)
             command.chat.badge = static_cast<int>(n);
             break;
         }
-        case CommandKind::ChatDownload:
+        case CommandKind::ChatDownload: {
             f.Text("arquivo", &command.chat.fileId, true);
             f.Text("nome", &command.chat.fileName, true);
             if (f.ok() && !ValidFileId(command.chat.fileId)) f.Fail("arquivo invalido");
             if (f.ok() && !CharactersBetween(command.chat.fileName, 1, kMaxChatFileName)) f.Fail("nome invalido");
+            // A acao (o iPhone: a pre-visualizacao, salvar nas Fotos ou compartilhar); sem ela, abrir. O Windows so
+            // aceita o abrir (o DesktopApp confere, porque a leitura nao sabe a plataforma).
+            std::optional<std::string> action;
+            f.OptionalText("acao", &action);
+            if (f.ok() && action) {
+                if (*action == "abrir" || *action == "salvarNasFotos" || *action == "compartilhar") {
+                    command.chat.action = *action;
+                } else {
+                    f.Fail("acao invalida");
+                }
+            }
             break;
+        }
+        case CommandKind::ChatClearNotices:
+            f.Whole("conversa", INT64_MAX, &command.chat.conversation);
+            break;
+        // O companyList (iPhone): o campo fora da regra recusa o comando inteiro, com o nome do campo, nunca com o
+        // valor (os contatos sao da empresa: nada deles vai ao diagnostico).
+        case CommandKind::CompanyList: {
+            const auto version = message.find("versao");
+            if (version == message.end() || !version->is_string() ||
+                (!version->get<std::string>().empty() && !ValidFileId(version->get<std::string>()))) {
+                f.Fail("versao invalido");
+                break;
+            }
+            command.companyList.version = version->get<std::string>();
+            const auto readAt = message.find("lidaEm");
+            if (readAt == message.end() || !readAt->is_number_integer() ||
+                (!readAt->is_number_unsigned() && readAt->get<int64_t>() < 0) ||
+                (readAt->is_number_unsigned() && readAt->get<uint64_t>() > static_cast<uint64_t>(INT64_MAX))) {
+                f.Fail("lidaEm invalido");
+                break;
+            }
+            command.companyList.readAtMs = readAt->get<int64_t>();
+            const auto list = message.find("contatos");
+            if (list == message.end() || !list->is_array() || list->size() > kSheetMaxContacts) {
+                f.Fail("contatos invalido");
+                break;
+            }
+            command.companyList.contacts.reserve(list->size());
+            for (const Json& item : *list) {
+                const auto nome = item.is_object() ? item.find("nome") : item.end();
+                const auto numero = item.is_object() ? item.find("numero") : item.end();
+                const auto obs = item.is_object() ? item.find("obs") : item.end();
+                if (!item.is_object() || nome == item.end() || !nome->is_string() || numero == item.end() ||
+                    !numero->is_string() || (obs != item.end() && !obs->is_string())) {
+                    f.Fail("contatos invalido");
+                    break;
+                }
+                command.companyList.contacts.push_back(
+                    SheetContact{Utf8ToWide(nome->get<std::string>()), numero->get<std::string>(),
+                                 obs != item.end() ? Utf8ToWide(obs->get<std::string>()) : std::wstring()});
+            }
+            if (!f.ok()) {
+                command.companyList.contacts.clear();
+                break;
+            }
+            // A chave com que a lista foi baixada: a lista de outra ligacao nao vale (o DesktopApp compara).
+            const auto key = message.find("chave");
+            if (key == message.end() || !key->is_string() || !ValidChatKey(key->get<std::string>())) {
+                command.companyList.contacts.clear();
+                f.Fail("chave invalido");
+                break;
+            }
+            command.companyList.key = key->get<std::string>();
+            break;
+        }
         // As reunioes (so no Windows). Como no chat: o campo fora da regra e recusado com o nome dele, nunca com o
         // valor (o codigo, o passe, o id, o nome e o assunto nao vao ao diagnostico).
         case CommandKind::MeetingBrowser:
@@ -796,6 +866,8 @@ std::optional<Command> ParseCommand(const std::string& text, std::string* error)
         case CommandKind::RoomEnd:
         case CommandKind::RoomReturn:
         case CommandKind::MeetingShow:
+        case CommandKind::LocationExplained:
+        case CommandKind::LocationSettings:
             break;
     }
     if (!f.ok()) return Refuse(error, cmd + ": " + f.error());
@@ -867,6 +939,7 @@ std::string StateMessage(const BridgeState& state) {
                        {"atualizadaEm", state.company.updatedMs},
                        {"quantos", state.company.count},
                        {"vez", state.company.seq}};
+    if (state.company.version) s["empresa"]["versao"] = *state.company.version;   // so no iPhone
     // O video (0.3.0), depois da empresa e antes do chat.
     {
         Out cameras = Out::array();
@@ -882,7 +955,7 @@ std::string StateMessage(const BridgeState& state) {
                                       {"situacao", H264StateName(state.video.h264State)}}},
                          {"janela", state.video.window}};
     }
-    // O chat (0.2.0, so no Windows), depois da empresa.
+    // O chat (0.2.0; no iPhone tambem), depois do video.
     if (state.chat) {
         s["chat"] = Out{{"ligado", state.chat->linked},
                         {"empresa", state.chat->company},
@@ -903,6 +976,16 @@ std::string StateMessage(const BridgeState& state) {
                           {"vez", state.iphone->agendaSeq},
                           {"quantos", state.iphone->agendaCount}};
         s["rotaAudio"] = state.iphone->audioRoute;
+        const LocationStateView& location = state.iphone->location;
+        s["localizacao"] = Out{{"ligada", location.on},
+                               {"manda", location.sends},
+                               {"pausada", location.paused},
+                               {"expediente", location.hours},
+                               {"localizando", location.locating},
+                               {"faltaPrecisa", location.missingPrecise},
+                               {"faltaSempre", location.missingAlways},
+                               {"desligadaNoIphone", location.servicesOff},
+                               {"explicada", location.explained}};
     }
     return Dump(Out{{"v", kBridgeVersion}, {"type", "state"}, {"state", s}});
 }

@@ -39,6 +39,16 @@ bool ValidChatKey(const std::string& chave);
 bool ValidChatCompany(const std::string& empresa);
 // O id de um arquivo do chat: 32 caracteres de [0-9a-f] (sem as maiusculas).
 bool ValidFileId(const std::string& id);
+// A dona da lista da empresa no iPhone: o SHA-256 dos bytes da chave, em hexadecimal minusculo (64 caracteres). A lista
+// guardada vale so para a ligacao com essa chave; a chave em si nunca vai ao arquivo da lista.
+std::string ChatKeyOwner(const std::string& chave);
+
+// O servidor do chat (o mesmo do windows/ui/src/chat/endereco.ts e do kChatOrigin do app do Windows). O nucleo do
+// iPhone fala com ele pelas rotas da localizacao (Localizacao.h).
+constexpr const char* kChatServer = "https://chat.starcloud-starsonic.com.br:8443";
+// O nome da pessoa no chat: o nome da conta sem os brancos das pontas ou, vazio, o ramal, cortado em 80 pontos de
+// codigo (o MAX_NOME do windows/ui/src/chat/cliente.ts e o nomeNoChat do Android).
+std::string ChatPersonName(const std::string& accountName, const std::string& ramal);
 
 // O par de um ramal conectado ("servidor|ramal"): o servidor sem os espacos das pontas e em minusculas, "|", e o ramal
 // sem os espacos das pontas. O servidor nao tem "|" (a regra da tela Entrar), entao dois pares diferentes nunca dao o

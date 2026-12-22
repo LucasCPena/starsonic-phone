@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <utility>
 
+#include "Pbkdf2.h"
 #include "Text.h"
 #include "nlohmann/json.hpp"
 
@@ -72,6 +73,36 @@ bool ValidChatCompany(const std::string& empresa) {
         return code < 0x20 || (code >= 0x7F && code <= 0x9F);
     });
     return !control && CountCharacters(empresa) <= kMaxCompanyChars;
+}
+
+std::string ChatPersonName(const std::string& accountName, const std::string& ramal) {
+    constexpr size_t kMaxPersonChars = 80;
+    const char* const blanks = " \t\r\n\v\f";
+    const size_t first = accountName.find_first_not_of(blanks);
+    std::string name = ramal;
+    if (first != std::string::npos) {
+        const size_t last = accountName.find_last_not_of(blanks);
+        name = accountName.substr(first, last - first + 1);
+    }
+    // O corte no comeco do 81o ponto de codigo (o byte que nao e de continuacao).
+    size_t characters = 0;
+    for (size_t i = 0; i < name.size(); ++i) {
+        if ((static_cast<unsigned char>(name[i]) & 0xC0) == 0x80) continue;
+        if (++characters > kMaxPersonChars) return name.substr(0, i);
+    }
+    return name;
+}
+
+std::string ChatKeyOwner(const std::string& chave) {
+    static const char kHex[] = "0123456789abcdef";
+    const std::vector<uint8_t> digest = Sha256Digest(std::vector<uint8_t>(chave.begin(), chave.end()));
+    std::string out;
+    out.reserve(digest.size() * 2);
+    for (const uint8_t byte : digest) {
+        out.push_back(kHex[byte >> 4]);
+        out.push_back(kHex[byte & 0x0F]);
+    }
+    return out;
 }
 
 bool ValidFileId(const std::string& id) {

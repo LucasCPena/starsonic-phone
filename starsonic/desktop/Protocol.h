@@ -78,6 +78,10 @@ enum class CommandKind {
     ChatNotify,
     ChatBadge,
     ChatDownload,
+    ChatClearNotices,     // iPhone: tirar as notificacoes do chat de uma conversa (a conversa em Command::chat)
+    CompanyList,          // iPhone: a lista da empresa que a interface baixou do servidor do chat (Command::companyList)
+    LocationExplained,    // iPhone: o Continuar da explicacao da localizacao
+    LocationSettings,     // iPhone: o Abrir Ajustes dos avisos da localizacao
     SetVideo,        // 0.3.0: o video (so no Windows): a camera e a chave do H.264 da pessoa
     CameraTest,      // o teste da camera (a imagem vai na vista local)
     VideoViews,      // as vistas do video que a pagina mostra agora
@@ -122,8 +126,8 @@ struct AdminChanges {
     std::optional<std::vector<std::string>> doorphones;   // porteiros (a lista inteira; a loja confere as regras)
 };
 
-// Os campos dos comandos do chat (0.2.0), ja conferidos (docs/ponte-windows.md, "Os comandos do chat"). Os textos sao
-// UTF-8, e os limites contam os caracteres (pontos de codigo).
+// Os campos dos comandos do chat (0.2.0; no iPhone tambem o chatClearNotices), ja conferidos (docs/ponte-windows.md,
+// "Os comandos do chat"). Os textos sao UTF-8, e os limites contam os caracteres (pontos de codigo).
 struct ChatFields {
     std::string key;              // chatLink: chave (ValidChatKey)
     std::string company;          // chatLink: empresa (ValidChatCompany)
@@ -133,6 +137,17 @@ struct ChatFields {
     int badge = 0;                // chatBadge: n (0 ou mais)
     std::string fileId;           // chatDownload: arquivo (ValidFileId)
     std::string fileName;         // chatDownload: nome (1 a 255 caracteres)
+    std::string action = "abrir"; // chatDownload: acao ("abrir", "salvarNasFotos" ou "compartilhar"; as duas
+                                  // ultimas so no iPhone)
+};
+
+// O companyList do iPhone (docs/ponte-windows.md, "A lista da empresa no iPhone"), ja conferido: o corpo do
+// GET /api/v1/empresa/contatos do servidor do chat. Os nomes, os numeros e as observacoes nunca vao ao diagnostico.
+struct CompanyListFields {
+    std::string key;                    // chave: a chave do chat com que a interface baixou a lista (ValidChatKey)
+    std::string version;                // versao: "" (a empresa sem lista) ou 32 de [0-9a-f]
+    int64_t readAtMs = 0;               // lidaEm: a hora da leitura no servidor (ms desde 1970)
+    std::vector<SheetContact> contacts; // contatos: ate 10.000 (kSheetMaxContacts), com o obs na observacao
 };
 
 // Os campos dos comandos das reunioes, ja conferidos (docs/ponte-windows.md). O codigo, o passe, o id, o nome e o
@@ -199,6 +214,7 @@ struct Command {
     std::string link;
     // Os do chat (0.2.0).
     ChatFields chat;
+    CompanyListFields companyList;
     // As das reunioes.
     MeetingFields meeting;
     // 0.3.0: o video. video: o dial (tambem com contato) e o answer com video; ausente, false. camera: o on. setVideo:
@@ -328,6 +344,20 @@ struct CompanyView {                // empresa (rc.4): a lista da empresa (os co
     int64_t updatedMs = 0;          // atualizadaEm: a hora da ultima leitura boa (ms desde 1970; 0: nenhuma)
     int count = 0;                  // quantos: os contatos da lista de agora
     int seq = 0;                    // vez: sobe a cada lista nova
+    std::optional<std::string> version;   // versao (so no iPhone): a da lista do servidor do chat ("" sem lista)
+};
+
+// localizacao (iPhone 1.0; docs/ponte-windows.md, "A localizacao no iPhone"): o que as telas leem do motor.
+struct LocationStateView {
+    bool on = false;                // ligada: a localizacao da empresa ligada
+    bool sends = false;             // manda: a pessoa da vez tem a marca
+    bool paused = false;            // pausada: o gerente a pausou
+    std::string hours;              // expediente: o texto ("de segunda a sexta, das 8:00 as 18:00"; "" sem ele)
+    bool locating = false;          // localizando: o GPS ligado agora
+    bool missingPrecise = false;    // faltaPrecisa: sem a localizacao precisa
+    bool missingAlways = false;     // faltaSempre: sem o "Sempre"
+    bool servicesOff = false;       // desligadaNoIphone: os servicos de localizacao desligados
+    bool explained = false;         // explicada: a pessoa da conta em uso ja viu a explicacao (o Continuar)
 };
 
 // Os campos do modo iPhone (docs/ponte-windows.md, "O estado no iPhone"), com os valores de fabrica.
@@ -337,9 +367,10 @@ struct IPhoneView {
     int agendaCount = 0;            // agenda.quantos: os contatos com algum numero da ultima lista
     std::string audioRoute;         // rotaAudio: a saida de som com o nome que o iPhone da ("" sem saber)
     bool keyBeep = true;            // config.bipeTecla: o "Bipe ao digitar" (ligado de fabrica)
+    LocationStateView location;     // localizacao (iPhone 1.0)
 };
 
-struct ChatView {                   // chat (0.2.0, so no Windows). A chave nunca vem aqui (so na chatChave).
+struct ChatView {                   // chat (0.2.0; tambem no iPhone). A chave nunca vem aqui (so na chatChave).
     bool linked = false;            // ligado: ha uma chave guardada
     std::string company;            // empresa: a guardada com a chave ("" sem ela)
     std::string computer;           // computador: o nome do computador no Windows
@@ -390,11 +421,11 @@ struct BridgeState {
     AdminLoginView adminLogin;              // entrarAdmin (rc.3)
     bool endBeep = true;                    // config.bipeFim (rc.3)
     CompanyView company;                    // empresa (rc.4)
-    std::optional<ChatView> chat;           // chat (0.2.0): so no Windows; nada no iPhone
+    std::optional<ChatView> chat;           // chat (0.2.0; no iPhone, a partir da 1.0)
     VideoView video;                        // video (0.3.0)
     std::optional<MeetingRequestView> meeting;   // reuniao: so com um pedido guardado (Windows)
-    // O modo iPhone: plataforma "ios", agenda, rotaAudio e config.bipeTecla. Nada (o Windows): o estado de sempre,
-    // sem nenhum campo a mais.
+    // O modo iPhone: plataforma "ios", agenda, rotaAudio, localizacao e config.bipeTecla. Nada (o Windows): o estado
+    // de sempre, sem nenhum campo a mais.
     std::optional<IPhoneView> iphone;
 };
 
