@@ -66,6 +66,7 @@
 #include "InternetState.h"
 #include "LegacyImport.h"
 #include "ListaEmpresa.h"
+#include "Localizacao.h"
 #include "LoginFlow.h"
 #include "Profile.h"
 #include "Protocol.h"
@@ -223,6 +224,18 @@ struct DesktopHooks {
     // A privacidade do Windows nega a camera aos apps da area de trabalho (so para escolher o aviso do OpenFailed).
     // Vazio: false.
     std::function<bool()> cameraBlocked;
+    // iPhone: a localizacao (docs/ponte-windows.md, "A localizacao no iPhone"). Nenhum espera.
+    // Um pedido ao servidor do chat (o endereco inteiro, a chave do Authorization e o corpo em JSON). A resposta vem
+    // uma vez, de qualquer thread (o status 0 sem resposta em 30 s), e o nucleo a poe na fila de comandos. Vazio: todo
+    // pedido fica sem resposta.
+    std::function<void(const ChatHttpRequest& request, std::function<void(const ChatHttpResponse& response)>)>
+        chatRequest;
+    std::function<void(bool on)> locationGps;     // liga e desliga o GPS da localizacao (so quando muda)
+    std::function<void(bool on)> locationWatch;   // a vigia das mudancas grandes de lugar (so quando muda)
+    // O Continuar da explicacao (locationExplained): o hospedeiro pede a permissao em dois passos, "durante o uso" e
+    // depois "Sempre".
+    std::function<void()> locationAsk;
+    std::function<void()> openAppSettings;        // o Abrir Ajustes (locationSettings): os Ajustes do app no iPhone
 };
 
 // O app de PC. Responsavel por:
@@ -314,6 +327,17 @@ struct DesktopHooks {
 //   - O chatKey, o chatNotify e o chatBadge vem do chat, sem a pessoa: nao recomecam os 10 min do administrador.
 //   O diagnostico nunca leva a chave, a empresa, o titulo, o texto ou o nome do arquivo: so "chat: <comando>" (e o
 //   numero do chatBadge), e um comando recusado diz so o comando e o campo.
+// - iPhone 1.0: a localizacao (docs/ponte-windows.md, "A localizacao no iPhone"; o motor e o LocationEngine,
+//   Localizacao.h), so no iPhone. O motor roda na fila de comandos: as tarefas dele passam pelo agendador e voltam a
+//   fila, os pedidos vao ao hooks.chatRequest (com o kChatServer e a chave do chat.json) e a resposta volta a fila, e
+//   o GPS e a vigia vao aos hooks.locationGps e locationWatch. A conta dele e a em uso (o ramal e o ChatPersonName).
+//   - O Start na abertura e no Entrar que registra depois do Sair; o Stop no Sair (o removeAccount da conta em uso);
+//     o ConsultNow no chatLink, no chatUnlink e nos outros Entrar que registram (o Editar). O SetWindowInFront(true)
+//     e o Foreground do motor; o SetLocationAccess, o LocationFixArrived e o LocationWake sao as entradas do
+//     hospedeiro. O 401 "chave" do motor faz o que o chatUnlink faz (apaga a chave e a lista).
+//   - O estado leva o localizacao (a View do motor e a explicada); o locationExplained grava o ramal da conta em uso no
+//     config.json (localizacao_explicada) e chama o hooks.locationAsk; o locationSettings, o hooks.openAppSettings.
+//   - O diagnostico leva so as linhas do motor: nunca a posicao, a chave, a empresa ou um nome.
 // - 0.3.0: o video (docs/ponte-windows.md, "O video (0.3.0)"), so no Windows; as escolhas, nao as ligacoes (as da
 //   ligacao vem nas Tasks seguintes). No iPhone (o motor baresip nao tem video), video.ligado e sempre false, os cinco
 //   pedidos de video sao recusados como os do PC e o nucleo nunca chama o porto nem os ganchos do video.
@@ -432,6 +456,13 @@ public:
     // so quando muda (false ate a primeira chamada) e o valor de agora em todo ready da janela principal, depois do
     // estado e antes dos abrir pedidos. Nada vai ao diagnostico. No iPhone, nada. So poe na fila.
     void SetSessionLocked(bool locked);
+    // iPhone: o acesso a localizacao de agora (a precisa, o "Sempre" e os servicos de localizacao), na abertura e a
+    // cada mudanca. No Windows, nada (uma linha no diagnostico). So poe na fila.
+    void SetLocationAccess(const LocationAccess& access);
+    // iPhone: uma posicao do GPS (com ele ligado pelo hooks.locationGps). No Windows, nada. So poe na fila.
+    void LocationFixArrived(const LocationFix& fix);
+    // iPhone: o iPhone acordou o app (uma mudanca grande de lugar, uma ligacao). No Windows, nada. So poe na fila.
+    void LocationWake();
     // 0.3.0: o modulo H.264 terminou de baixar e conferir (Installed) ou falhou (Failed), em qualquer thread: vai para a
     // fila. Com o H.264 desligado (no cartao ou pela pessoa), nada muda. No iPhone, nada. So poe na fila.
     void SetH264State(H264State state);
@@ -464,6 +495,7 @@ public:
 private:
     class Names;
     class Listener;
+    class LocationScheduler;
     struct LoginRequest {
         std::string accountId;   // "" = conta nova
         AccountInput input;
@@ -569,6 +601,14 @@ private:
     void HandleVideoRefused();
     // 0.2.0: o chat
     void AddConnectedRamal();
+    // iPhone 1.0: a localizacao
+    LocationDeps LocationDependencies();
+    std::optional<LocationAccount> LocationAccountInUse() const;
+    void LocationRemoved();
+    void StartLocation();
+    void StopLocation();
+    void ConsultLocation();
+    LocationStateView LocationViewNow() const;
 
     DesktopConfig config_;
     DesktopHooks hooks_;
@@ -696,6 +736,12 @@ private:
     bool videoWindowFixed_ = false;
     bool voiceOnly_ = false;
     std::optional<VideoSettings> videoSent_;
+
+    // iPhone 1.0: a localizacao (so no iPhone; so na thread de comandos). O agendador do motor (as tarefas dele voltam
+    // a fila de comandos) vem antes do motor: o motor sai primeiro e tira as tarefas dele do agendador.
+    std::unique_ptr<LocationScheduler> locationScheduler_;
+    std::unique_ptr<LocationEngine> location_;
+    bool locationRunning_ = false;   // entre o Start e o Stop do motor
 
     std::unique_ptr<Executor> executor_;   // por ultimo: parado primeiro (no destrutor)
 };

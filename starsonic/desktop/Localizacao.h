@@ -190,6 +190,7 @@ struct LocationDeps {
 class LocationEngine {
 public:
     explicit LocationEngine(LocationDeps deps);
+    ~LocationEngine();   // tira as tarefas dele do agendador
     LocationEngine(const LocationEngine&) = delete;
     LocationEngine& operator=(const LocationEngine&) = delete;
 

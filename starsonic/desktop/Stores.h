@@ -212,6 +212,9 @@ struct Settings {
     // o H.264 (config.json: h264; ligada de fabrica).
     std::string cameraName;
     bool h264Person = true;
+    // iPhone 1.0: o ramal da conta que viu a explicacao da localizacao (o Continuar; config.json:
+    // localizacao_explicada; "" nenhum). Outra conta no iPhone ve a explicacao de novo.
+    std::string locationExplained;
 };
 
 class SettingsStore {

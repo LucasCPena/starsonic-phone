@@ -205,6 +205,12 @@ std::string ChatUrl(const char* route) { return std::string(kChatServer) + route
 
 LocationEngine::LocationEngine(LocationDeps deps) : deps_(std::move(deps)) {}
 
+LocationEngine::~LocationEngine() {
+    Disarm(consultTimer_);
+    Disarm(changeTimer_);
+    Disarm(turnTimer_);
+}
+
 void LocationEngine::Start() {
     if (running_) return;
     running_ = true;

@@ -166,11 +166,14 @@ TEST_CASE("the iPhone state carries the platform and the neutral PC fields") {
         CHECK(state.contains(key));
     }
     CHECK(state["chat"]["computador"] == "iPhone");   // o chat, tambem no iPhone (antes dos campos dele)
-    CHECK(h.State().size() == PcKeys().size() + 4);   // de uma copia nova: no state acima, ler uma chave que falta a cria
+    // De uma copia nova: no state acima, ler uma chave que falta a cria.
+    CHECK(h.State().size() == PcKeys().size() + 5);
     const std::string text = LastStateText(h);
     CHECK(text.find(R"("config":{"bipeFim":true,"bipeTecla":true},"empresa":)") != std::string::npos);
     const std::string end =
-        R"(,"plataforma":"ios","agenda":{"permissao":"pendente","vez":0,"quantos":0},"rotaAudio":""}})";
+        R"(,"plataforma":"ios","agenda":{"permissao":"pendente","vez":0,"quantos":0},"rotaAudio":"",)"
+        R"("localizacao":{"ligada":false,"manda":false,"pausada":false,"expediente":"","localizando":false,)"
+        R"("faltaPrecisa":false,"faltaSempre":false,"desligadaNoIphone":false,"explicada":false}}})";
     REQUIRE(text.size() > end.size());
     CHECK(text.substr(text.size() - end.size()) == end);
 
@@ -188,11 +191,20 @@ TEST_CASE("the iPhone fields serialize with the names and values of the contract
     iphone.agendaCount = 312;
     iphone.audioRoute = "Viva-voz";
     iphone.keyBeep = false;
+    iphone.location.on = true;
+    iphone.location.sends = true;
+    iphone.location.hours = "de segunda a sexta, das 8:00 \xc3\xa0s 18:00";
+    iphone.location.locating = true;
+    iphone.location.missingAlways = true;
+    iphone.location.explained = true;
     state.iphone = iphone;
     const std::string text = StateMessage(state);
     CHECK(text.find(R"("config":{"bipeFim":true,"bipeTecla":false},"empresa":)") != std::string::npos);
     const std::string end =
-        R"(,"plataforma":"ios","agenda":{"permissao":"concedida","vez":2,"quantos":312},"rotaAudio":"Viva-voz"}})";
+        R"(,"plataforma":"ios","agenda":{"permissao":"concedida","vez":2,"quantos":312},"rotaAudio":"Viva-voz",)"
+        R"("localizacao":{"ligada":true,"manda":true,"pausada":false,)"
+        "\"expediente\":\"de segunda a sexta, das 8:00 \xc3\xa0s 18:00\","
+        R"("localizando":true,"faltaPrecisa":false,"faltaSempre":true,"desligadaNoIphone":false,"explicada":true}}})";
     REQUIRE(text.size() > end.size());
     CHECK(text.substr(text.size() - end.size()) == end);
     state.iphone->permission = AgendaPermission::Denied;
@@ -1982,4 +1994,299 @@ TEST_CASE("the list stays with another account") {
     CHECK(h.Messages("contatosEmpresa").size() == lists);
     CHECK(h.State()["empresa"] == ListSummary(2, 1));
     CHECK(MissedFrom(h, 4, "3001", "Central") == "Recep\xc3\xa7\xc3\xa3o");
+}
+
+// A localizacao no iPhone (docs/ponte-windows.md, "A localizacao no iPhone"): o motor no nucleo, os pedidos ao servidor
+// do chat pelo gancho chatRequest e o GPS e a vigia pelos ganchos do hospedeiro.
+namespace {
+
+const char* const kChatServerUrl = "https://chat.starcloud-starsonic.com.br:8443";
+const char* const kPersonAnswer = R"({"pessoa":{"id":12,"ramal":"2001","nome":"Bruno Lima"}})";
+
+// O GET /api/v1/localizacao no expediente de segunda a sexta, das 08:00 as 18:00, com o muda daqui a 10 h.
+std::string InsideBody(Harness& h) {
+    json dias = json::array();
+    for (int dia = 0; dia < 7; ++dia) {
+        if (dia == 0 || dia == 6) {
+            dias.push_back(nullptr);
+        } else {
+            dias.push_back({{"inicio", "08:00"}, {"fim", "18:00"}});
+        }
+    }
+    return json({{"ligada", true},
+                 {"expediente", {{"fuso", "America/Sao_Paulo"}, {"dias", dias}}},
+                 {"dentro", true},
+                 {"muda", h.time.NowMs() + 10 * 3600000LL},
+                 {"manda", true},
+                 {"pausada", false},
+                 {"mostraMapa", false},
+                 {"creditoMapa", ""}})
+        .dump();
+}
+
+// A ligacao ao chat gravada no chat.json antes da abertura.
+void SeedChatLink(Harness& h) {
+    ChatStore store(h.files, h.cipher, Paths().chat);
+    store.Load();
+    REQUIRE(store.SetLink(ChatLink{kChatKey, kChatCompany}));
+}
+
+// A abertura ligada ao chat, com a conta 2001 ("Bruno Lima") registrada. Devolve o id da conta.
+std::string StartLinked(Harness& h) {
+    const std::string id = h.SeedAccount(L"pbx.example.com", L"2001", L"segredo", true, L"Bruno Lima");
+    SeedChatLink(h);
+    h.Start();
+    h.app->OnRegistration(200, true, h.port.LastId());
+    h.Run();
+    return id;
+}
+
+// Responde o pedido i ao servidor do chat.
+void AnswerChat(Harness& h, size_t i, int status, const std::string& body) {
+    REQUIRE(i < h.chatCalls.size());
+    h.chatCalls[i].answer(ChatHttpResponse{status, body});
+    h.Run();
+}
+
+// A abertura ligada ao chat e localizando: a entrada e a consulta respondidas, com o GPS ligado.
+std::string LocatingIPhone(Harness& h) {
+    const std::string id = StartLinked(h);
+    AnswerChat(h, 0, 200, kPersonAnswer);
+    AnswerChat(h, 1, 200, InsideBody(h));
+    REQUIRE(Calls(h, "locationGps on") == 1);
+    return id;
+}
+
+// Anda ms no relogio, e roda o que as tarefas puseram na fila.
+void Pass(Harness& h, int64_t ms) {
+    h.time.Advance(ms);
+    h.Run();
+}
+
+}  // namespace
+
+TEST_CASE("the iPhone state carries localizacao") {
+    Harness h(Platform::IPhone);
+    h.Start();
+    const json neutral = {{"ligada", false},     {"manda", false},          {"pausada", false},
+                          {"expediente", ""},    {"localizando", false},    {"faltaPrecisa", false},
+                          {"faltaSempre", false}, {"desligadaNoIphone", false}, {"explicada", false}};
+    CHECK(h.State()["localizacao"] == neutral);
+    // As faltas do acesso que o hospedeiro manda.
+    h.app->SetLocationAccess(LocationAccess{false, false, false});
+    h.Run();
+    const json location = h.State()["localizacao"];
+    CHECK(location["faltaPrecisa"] == true);
+    CHECK(location["faltaSempre"] == true);
+    CHECK(location["desligadaNoIphone"] == true);
+    // No fim do estado, depois da rotaAudio.
+    const std::string text = LastStateText(h);
+    CHECK(text.find("\"rotaAudio\"") < text.find("\"localizacao\""));
+
+    Harness w;
+    w.Start();
+    CHECK_FALSE(w.State().contains("localizacao"));
+}
+
+TEST_CASE("the core enters, consults and turns the gps on through the host") {
+    Harness h(Platform::IPhone);
+    StartLinked(h);
+    REQUIRE(h.chatCalls.size() == 1);
+    const ChatHttpRequest enter = h.chatCalls[0].request;
+    CHECK(enter.method == "POST");
+    CHECK(enter.url == std::string(kChatServerUrl) + "/api/v1/pessoas/eu");
+    CHECK(enter.key == kChatKey);
+    CHECK(json::parse(enter.body) == json{{"ramal", "2001"}, {"nome", "Bruno Lima"}});
+    AnswerChat(h, 0, 200, kPersonAnswer);
+    REQUIRE(h.chatCalls.size() == 2);
+    const ChatHttpRequest consult = h.chatCalls[1].request;
+    CHECK(consult.method == "GET");
+    CHECK(consult.url == std::string(kChatServerUrl) + "/api/v1/localizacao");
+    CHECK(consult.key == kChatKey);
+    CHECK(consult.body.empty());
+    AnswerChat(h, 1, 200, InsideBody(h));
+    CHECK(Calls(h, "locationGps on") == 1);
+    CHECK(Calls(h, "locationWatch on") == 1);
+    const json location = h.State()["localizacao"];
+    CHECK(location["ligada"] == true);
+    CHECK(location["manda"] == true);
+    CHECK(location["pausada"] == false);
+    CHECK(location["localizando"] == true);
+    CHECK(location["expediente"] == "de segunda a sexta, das 8:00 \xc3\xa0s 18:00");
+    // A posicao que o hospedeiro entrega vai ao servidor.
+    h.time.Advance(1000);
+    h.app->LocationFixArrived(LocationFix{-23.5505, -46.6333, 8.0, 0});
+    h.Run();
+    REQUIRE(h.chatCalls.size() == 3);
+    const ChatHttpRequest sent = h.chatCalls[2].request;
+    CHECK(sent.method == "PUT");
+    CHECK(sent.url == std::string(kChatServerUrl) + "/api/v1/localizacao/posicao");
+    CHECK(sent.key == kChatKey);
+    const json body = json::parse(sent.body);
+    CHECK(body["lat"] == -23.5505);
+    CHECK(body["lon"] == -46.6333);
+    CHECK(body["precisao"] == 8.0);
+    CHECK(body["idadeMs"] == 0);
+}
+
+TEST_CASE("the window in front and the wake reach the engine") {
+    Harness h(Platform::IPhone);
+    LocatingIPhone(h);
+    Pass(h, 2 * 60000);
+    const size_t before = h.chatCalls.size();
+    h.app->SetWindowInFront(true);
+    h.Run();
+    REQUIRE(h.chatCalls.size() == before + 1);
+    CHECK(h.chatCalls.back().request.method == "GET");
+    AnswerChat(h, before, 200, InsideBody(h));
+    Pass(h, 2 * 60000);
+    h.app->LocationWake();
+    h.Run();
+    REQUIRE(h.chatCalls.size() == before + 2);
+    CHECK(h.chatCalls.back().request.method == "GET");
+}
+
+TEST_CASE("locationExplained marks the ramal and asks the host") {
+    Harness h(Platform::IPhone);
+    StartLinked(h);
+    CHECK(h.State()["localizacao"]["explicada"] == false);
+    h.Send(R"({"v":1,"cmd":"locationExplained"})");
+    CHECK(h.File(Paths().settings)["localizacao_explicada"] == "2001");
+    CHECK(LastHost(h) == "locationAsk");
+    CHECK(h.State()["localizacao"]["explicada"] == true);
+    // A marca e do ramal: o Entrar como o 2003 nao a tem, e a volta ao 2001 a tem de novo.
+    h.Send(Login("pbx.example.com", "2003", "segredo"));
+    h.app->OnRegistration(200, true, h.port.LastId());
+    h.Run();
+    REQUIRE(h.State()["conta"]["ramal"] == "2003");
+    CHECK(h.State()["localizacao"]["explicada"] == false);
+    h.Send(Login("pbx.example.com", "2001", "segredo"));
+    h.app->OnRegistration(200, true, h.port.LastId());
+    h.Run();
+    REQUIRE(h.State()["conta"]["ramal"] == "2001");
+    CHECK(h.State()["localizacao"]["explicada"] == true);
+}
+
+TEST_CASE("locationSettings opens the app settings") {
+    Harness h(Platform::IPhone);
+    h.Start();
+    h.Send(R"({"v":1,"cmd":"locationSettings"})");
+    CHECK(LastHost(h) == "openAppSettings");
+}
+
+TEST_CASE("the location 401 forgets the link and the list") {
+    Harness h(Platform::IPhone);
+    LocatingIPhone(h);
+    h.Send(ListCommand(kListVersion, SampleList()));
+    REQUIRE(LastList(h)["contatos"].size() == 2);
+    Pass(h, 2 * 60000);
+    h.app->LocationWake();   // uma consulta
+    h.Run();
+    AnswerChat(h, h.chatCalls.size() - 1, 401, R"({"erro":"chave"})");
+    CHECK(h.State()["chat"]["ligado"] == false);
+    ChatStore store(h.files, h.cipher, Paths().chat);
+    REQUIRE(store.Load());
+    CHECK_FALSE(store.Link().has_value());
+    CHECK(LastList(h)["contatos"].empty());
+    CHECK(h.State()["empresa"]["situacao"] == "nenhuma");
+    CHECK(Calls(h, "locationGps off") == 1);
+    CHECK(Calls(h, "locationWatch off") == 1);
+    CHECK(h.State()["localizacao"]["localizando"] == false);
+    CHECK(h.Logged("localizacao: parada (iPhone tirado do chat)"));
+}
+
+TEST_CASE("chatUnlink and Sair stop the location") {
+    // O chatUnlink, com uma consulta a caminho que responde depois.
+    Harness h(Platform::IPhone);
+    LocatingIPhone(h);
+    Pass(h, 2 * 60000);
+    h.app->LocationWake();
+    h.Run();
+    const size_t late = h.chatCalls.size() - 1;
+    h.Send(R"({"v":1,"cmd":"chatUnlink"})");
+    CHECK(Calls(h, "locationGps off") == 1);
+    CHECK(Calls(h, "locationWatch off") == 1);
+    AnswerChat(h, late, 200, InsideBody(h));
+    CHECK(Calls(h, "locationGps on") == 1);
+    CHECK(h.State()["localizacao"]["localizando"] == false);
+    const size_t calls = h.chatCalls.size();
+    Pass(h, 2 * 3600000LL);
+    CHECK(h.chatCalls.size() == calls);
+
+    // O Sair (o removeAccount da conta em uso), com um envio a caminho.
+    Harness s(Platform::IPhone);
+    const std::string id = LocatingIPhone(s);
+    s.time.Advance(1000);
+    s.app->LocationFixArrived(LocationFix{-23.5505, -46.6333, 8.0, 0});
+    s.Run();
+    const size_t sending = s.chatCalls.size() - 1;
+    REQUIRE(s.chatCalls[sending].request.method == "PUT");
+    s.Send(R"({"v":1,"cmd":"removeAccount","contaId":")" + id + R"("})");
+    CHECK(Calls(s, "locationGps off") == 1);
+    CHECK(Calls(s, "locationWatch off") == 1);
+    AnswerChat(s, sending, 409, R"({"erro":"pausada"})");
+    CHECK(s.State()["localizacao"]["pausada"] == false);
+    CHECK(s.State()["localizacao"]["ligada"] == false);
+    const size_t sent = s.chatCalls.size();
+    Pass(s, 2 * 3600000LL);
+    CHECK(s.chatCalls.size() == sent);
+    CHECK(s.time.Pending() == 0);
+    // O Entrar depois do Sair recomeca.
+    s.Send(Login("pbx.example.com", "2001", "segredo"));
+    s.app->OnRegistration(200, true, s.port.LastId());
+    s.Run();
+    CHECK(s.chatCalls.size() > sent);
+}
+
+TEST_CASE("the location commands are refused on Windows") {
+    Harness h;
+    h.Start();
+    h.logs.clear();
+    h.Send(R"({"v":1,"cmd":"locationExplained"})");
+    h.Send(R"({"v":1,"cmd":"locationSettings"})");
+    CHECK(h.logs == std::vector<std::string>{"comando recusado no modo Windows: locationExplained",
+                                             "comando recusado no modo Windows: locationSettings"});
+    CHECK(h.host.empty());
+    // As entradas do hospedeiro tambem nao fazem nada no Windows.
+    h.logs.clear();
+    h.app->SetLocationAccess(LocationAccess{});
+    h.app->LocationFixArrived(LocationFix{-23.5505, -46.6333, 8.0, 0});
+    h.app->LocationWake();
+    h.Run();
+    CHECK(h.logs == std::vector<std::string>(3, "localizacao: recusada no modo Windows"));
+    CHECK(h.chatCalls.empty());
+    CHECK(h.host.empty());
+}
+
+TEST_CASE("the app diagnostics never carry the key or the position") {
+    Harness h(Platform::IPhone);
+    LocatingIPhone(h);
+    for (int i = 1; i <= 30; ++i) {
+        h.time.Advance(60000);
+        h.Run();
+        h.app->LocationFixArrived(LocationFix{-23.5505 - 0.001 * i, -46.6333, 7.5, 1200});
+        h.Run();
+        if (h.chatCalls.back().request.method == "PUT") AnswerChat(h, h.chatCalls.size() - 1, 204, "");
+    }
+    REQUIRE(h.chatCalls.size() > 20);
+    for (const std::string& line : h.logs) {
+        INFO(line);
+        CHECK(line.find("23.5") == std::string::npos);
+        CHECK(line.find("46.63") == std::string::npos);
+        CHECK(line.find("7.5") == std::string::npos);
+        CHECK(line.find(kChatKey) == std::string::npos);
+        CHECK(line.find("ACME") == std::string::npos);
+        CHECK(line.find("Bruno") == std::string::npos);
+    }
+    CHECK(h.Logged("localizacao: ligada no expediente"));
+    CHECK(h.Logged("localizacao: posicao mandada"));
+}
+
+TEST_CASE("closing the app leaves no location task in the scheduler") {
+    Harness h(Platform::IPhone);
+    LocatingIPhone(h);   // a consulta da hora, o muda e a volta marcados
+    REQUIRE(h.time.Pending() > 0);
+    h.app->Shutdown();
+    h.app.reset();
+    CHECK(h.time.Pending() == 0);
 }

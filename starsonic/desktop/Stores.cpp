@@ -714,6 +714,7 @@ bool SettingsStore::Load() {
     settings_.bipeTecla = GetBool(root, "bipe_tecla", defaults.bipeTecla);   // um de antes do iPhone: ligado
     settings_.cameraName = GetString(root, "camera");   // um de antes do video: a primeira camera
     settings_.h264Person = GetBool(root, "h264", defaults.h264Person);
+    settings_.locationExplained = GetString(root, "localizacao_explicada");   // um de antes da 1.0: nenhum
     Clamp(settings_);
     return true;
 }
@@ -747,6 +748,8 @@ bool SettingsStore::Save(Settings settings) {
     root["bipe_tecla"] = settings.bipeTecla;
     root["camera"] = settings.cameraName;
     root["h264"] = settings.h264Person;
+    // So o iPhone a grava: o config.json do Windows fica como era.
+    if (!settings.locationExplained.empty()) root["localizacao_explicada"] = settings.locationExplained;
     if (!WriteRoot(files_, path_, root)) return false;
     settings_ = settings;
     return true;

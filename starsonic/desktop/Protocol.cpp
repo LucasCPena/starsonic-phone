@@ -76,6 +76,8 @@ const Name kNames[] = {
     {CommandKind::ChatDownload, "chatDownload"},
     {CommandKind::ChatClearNotices, "chatClearNotices"},
     {CommandKind::CompanyList, "companyList"},
+    {CommandKind::LocationExplained, "locationExplained"},
+    {CommandKind::LocationSettings, "locationSettings"},
     {CommandKind::SetVideo, "setVideo"},
     {CommandKind::CameraTest, "cameraTest"},
     {CommandKind::VideoViews, "videoViews"},
@@ -853,6 +855,8 @@ std::optional<Command> ParseCommand(const std::string& text, std::string* error)
         case CommandKind::RoomEnd:
         case CommandKind::RoomReturn:
         case CommandKind::MeetingShow:
+        case CommandKind::LocationExplained:
+        case CommandKind::LocationSettings:
             break;
     }
     if (!f.ok()) return Refuse(error, cmd + ": " + f.error());
@@ -961,6 +965,16 @@ std::string StateMessage(const BridgeState& state) {
                           {"vez", state.iphone->agendaSeq},
                           {"quantos", state.iphone->agendaCount}};
         s["rotaAudio"] = state.iphone->audioRoute;
+        const LocationStateView& location = state.iphone->location;
+        s["localizacao"] = Out{{"ligada", location.on},
+                               {"manda", location.sends},
+                               {"pausada", location.paused},
+                               {"expediente", location.hours},
+                               {"localizando", location.locating},
+                               {"faltaPrecisa", location.missingPrecise},
+                               {"faltaSempre", location.missingAlways},
+                               {"desligadaNoIphone", location.servicesOff},
+                               {"explicada", location.explained}};
     }
     return Dump(Out{{"v", kBridgeVersion}, {"type", "state"}, {"state", s}});
 }

@@ -133,6 +133,8 @@ CommandPlatform PlatformOf(const Command& command) {
         case CommandKind::KeyTone:
         case CommandKind::ChatClearNotices:   // o chat do iPhone: as notificacoes da conversa lida
         case CommandKind::CompanyList:        // a lista da empresa do iPhone (a do servidor do chat)
+        case CommandKind::LocationExplained:  // a localizacao do iPhone (1.0)
+        case CommandKind::LocationSettings:
             return CommandPlatform::IPhone;
         case CommandKind::SetSetting:
             // A chave decide: o Iniciar com o Windows e do PC, o Bipe ao digitar e do iPhone; o bipeFim vale nos dois.
@@ -434,6 +436,22 @@ private:
     DesktopApp& app_;
 };
 
+// iPhone 1.0: o agendador do motor da localizacao. Cada tarefa vai a fila de comandos quando vence (o padrao do
+// ScheduleCompanyTimer); a que ja saiu do agendador pode rodar depois do Cancel, e o motor a reconhece pela geracao.
+class DesktopApp::LocationScheduler : public Scheduler {
+public:
+    explicit LocationScheduler(DesktopApp& app) : app_(app) {}
+
+    int Schedule(int64_t delayMs, std::function<void()> task) override {
+        DesktopApp* const app = &app_;
+        return app_.scheduler_.Schedule(delayMs, [app, task] { app->Post(task); });
+    }
+    void Cancel(int id) override { app_.scheduler_.Cancel(id); }
+
+private:
+    DesktopApp& app_;
+};
+
 DesktopApp::DesktopApp(DesktopConfig config, DesktopHooks hooks, CallEngine& engine, RegistrationPort& port,
                        FileSystem& files, SecretCipher& cipher, Clock& clock, Scheduler& scheduler,
                        std::unique_ptr<Executor> executor)
@@ -458,6 +476,10 @@ DesktopApp::DesktopApp(DesktopConfig config, DesktopHooks hooks, CallEngine& eng
         [this](std::string number) { return DialRule(number); },
         [this] { return registered_.load(); }));
     executor_ = executor ? std::move(executor) : std::unique_ptr<Executor>(new SerialExecutor());
+    if (IPhone()) {
+        locationScheduler_.reset(new LocationScheduler(*this));
+        location_.reset(new LocationEngine(LocationDependencies()));
+    }
     ResetLogin();
 }
 
@@ -590,6 +612,8 @@ void DesktopApp::SetWindowInFront(bool inFront) {
         if (inFront == windowInFront_) return;
         windowInFront_ = inFront;
         if (hooks_.post) hooks_.post(WindowMessage(inFront));
+        // iPhone: o app que veio para a frente e um acontecimento da localizacao (a consulta e o semLocalizacao).
+        if (inFront && location_) location_->Foreground();
     });
 }
 
@@ -614,6 +638,36 @@ void DesktopApp::SetSessionLocked(bool locked) {
         if (locked == sessionLocked_) return;
         sessionLocked_ = locked;
         if (hooks_.post) hooks_.post(SessionMessage(locked));
+    });
+}
+
+void DesktopApp::SetLocationAccess(const LocationAccess& access) {
+    Post([this, access] {
+        if (!location_) {
+            Log("localizacao: recusada no modo Windows");
+            return;
+        }
+        location_->SetAccess(access);
+    });
+}
+
+void DesktopApp::LocationFixArrived(const LocationFix& fix) {
+    Post([this, fix] {
+        if (!location_) {
+            Log("localizacao: recusada no modo Windows");
+            return;
+        }
+        location_->OnFix(fix);
+    });
+}
+
+void DesktopApp::LocationWake() {
+    Post([this] {
+        if (!location_) {
+            Log("localizacao: recusada no modo Windows");
+            return;
+        }
+        location_->Wake();
     });
 }
 
@@ -1022,11 +1076,13 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
             if (IPhone() && HasIPhoneCompanyList() && company_.Owner() != ChatKeyOwner(command.chat.key)) {
                 ClearIPhoneCompanyList("outra ligacao");
             }
+            ConsultLocation();   // iPhone: a localizacao da ligacao nova
             break;
         case CommandKind::ChatUnlink:
             Log("chat: chatUnlink");
             if (!chat_.ClearLink()) Log("chat.json: a chave do chat nao foi apagada");
             if (IPhone()) ClearIPhoneCompanyList("fora do chat");   // a lista e da ligacao
+            ConsultLocation();   // iPhone: fora do chat, a localizacao para
             break;
         case CommandKind::CompanyList:
             HandleIPhoneCompanyList(command.companyList);
@@ -1072,6 +1128,24 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
             // dela.
             Log("chat: chatClearNotices");
             if (hooks_.chatClearNotices) hooks_.chatClearNotices(command.chat.conversation);
+            break;
+        // iPhone 1.0 (PlatformOf): a localizacao. O diagnostico leva so o nome do comando.
+        case CommandKind::LocationExplained: {
+            // O Continuar da explicacao: a marca e do ramal da conta em uso (outra conta ve a explicacao de novo), e o
+            // hospedeiro pede a permissao.
+            Log("localizacao: locationExplained");
+            const std::optional<LocationAccount> account = LocationAccountInUse();
+            Settings settings = settings_.Get();
+            if (account && settings.locationExplained != account->ramal) {
+                settings.locationExplained = account->ramal;
+                SaveSettings(settings);
+            }
+            if (hooks_.locationAsk) hooks_.locationAsk();
+            break;
+        }
+        case CommandKind::LocationSettings:
+            Log("localizacao: locationSettings");
+            if (hooks_.openAppSettings) hooks_.openAppSettings();
             break;
         // 0.3.0: o video (so no Windows: PlatformOf). O diagnostico leva so o nome do comando: nunca o nome da camera.
         case CommandKind::SetVideo:
@@ -1198,6 +1272,7 @@ void DesktopApp::Initialize() {
 
     const std::optional<SavedAccount> active = accounts_.Active();
     if (active) ActivateStored(*active);
+    StartLocation();   // iPhone: a localizacao, com ou sem a conta e a ligacao
 }
 
 // As partes do PC na abertura (so no Windows, na ordem de sempre): os atalhos, a area do administrador, (0.2.0) o chat,
@@ -1343,6 +1418,13 @@ void DesktopApp::ApplyLogin(const LoginOutcome& outcome) {
         passwordSwitch_.clear();
         if (reRegister_) ScheduleReRegister();   // a lista do administrador mudou enquanto o Entrar esperava
         ResetLogin();
+        // iPhone: o Entrar depois do Sair recomeca a localizacao; os outros (o primeiro, o Editar) consultam com a
+        // conta de agora.
+        if (locationRunning_) {
+            ConsultLocation();
+        } else {
+            StartLocation();
+        }
         return;
     }
     // Falhou: a mensagem fica na tela Entrar (com o que foi digitado), e a conta de antes volta.
@@ -1426,6 +1508,7 @@ void DesktopApp::RemoveAccount(const std::string& id) {
     }
     if (!wasActive) return;
     DropEngineAccount();
+    StopLocation();   // iPhone: o Sair para a localizacao
     const std::vector<SavedAccount> rest = accounts_.All();
     // No iPhone, o Sair volta sempre ao Entrar: uma conta que ficou no contas.json nunca registra no lugar da que saiu.
     if (rest.empty() || IPhone()) {
@@ -1822,6 +1905,7 @@ BridgeState DesktopApp::BuildState() const {
         iphone.agendaCount = agenda_.Count();
         iphone.audioRoute = audioRoute_;
         iphone.keyBeep = settings.bipeTecla;
+        iphone.location = LocationViewNow();
         state.iphone = iphone;
     }
     return state;
@@ -2532,6 +2616,87 @@ void DesktopApp::CancelCompanyTimer() {
     if (companyTimer_ != 0) scheduler_.Cancel(companyTimer_);
     companyTimer_ = 0;
     ++companyTimerToken_;   // uma tarefa que ja saiu do agendador (e esta na fila) nao vale mais
+}
+
+// ---------------------------------------------------------------- iPhone 1.0: a localizacao
+
+// O motor da localizacao com as pecas do DesktopApp: o relogio, o agendador que volta a fila de comandos, a ligacao
+// do chat.json, a conta em uso, os pedidos pelo hooks.chatRequest (a resposta volta a fila) e os ganchos do GPS e da
+// vigia. O estado sai depois de cada tarefa (Post): o changed do motor nao precisa de mais nada.
+LocationDeps DesktopApp::LocationDependencies() {
+    return LocationDeps{
+        clock_,
+        *locationScheduler_,
+        [this]() -> std::optional<ChatLink> { return chat_.Link(); },
+        [this] { return LocationAccountInUse(); },
+        [this](const ChatHttpRequest& request, std::function<void(const ChatHttpResponse&)> answer) {
+            if (!hooks_.chatRequest) {
+                Post([answer] { answer(ChatHttpResponse{}); });   // sem o hospedeiro: sem resposta, depois
+                return;
+            }
+            hooks_.chatRequest(request, [this, answer](const ChatHttpResponse& response) {
+                Post([answer, response] { answer(response); });
+            });
+        },
+        [this](bool on) {
+            if (hooks_.locationGps) hooks_.locationGps(on);
+        },
+        [this](bool on) {
+            if (hooks_.locationWatch) hooks_.locationWatch(on);
+        },
+        [this] { LocationRemoved(); },
+        nullptr,
+        [this](const std::string& line) { Log(line); },
+    };
+}
+
+// A conta em uso como ela entra no chat: o ramal e o nome (o ChatPersonName). Nenhuma sem conta.
+std::optional<LocationAccount> DesktopApp::LocationAccountInUse() const {
+    const std::optional<SavedAccount> active = accounts_.Active();
+    if (!active) return std::nullopt;
+    const std::string ramal = U8(active->ramal);
+    return LocationAccount{ramal, ChatPersonName(U8(active->name), ramal)};
+}
+
+// O 401 "chave" da localizacao: o iPhone saiu do chat. Faz o que o chatUnlink faz: apaga a chave e a lista.
+void DesktopApp::LocationRemoved() {
+    if (!chat_.ClearLink()) Log("chat.json: a chave do chat nao foi apagada");
+    ClearIPhoneCompanyList("fora do chat");
+}
+
+void DesktopApp::StartLocation() {
+    if (!location_ || locationRunning_) return;
+    locationRunning_ = true;
+    location_->Start();
+}
+
+void DesktopApp::StopLocation() {
+    if (!location_ || !locationRunning_) return;
+    locationRunning_ = false;
+    location_->Stop();
+}
+
+void DesktopApp::ConsultLocation() {
+    if (location_ && locationRunning_) location_->ConsultNow();
+}
+
+// O localizacao do estado: a View do motor e a explicada (o ramal gravado e o da conta em uso).
+LocationStateView DesktopApp::LocationViewNow() const {
+    LocationStateView out;
+    if (!location_) return out;
+    const LocationView& view = location_->View();
+    out.on = view.on;
+    out.sends = view.sends;
+    out.paused = view.paused;
+    out.hours = view.hours;
+    out.locating = view.locating;
+    out.missingPrecise = view.missingPrecise;
+    out.missingAlways = view.missingAlways;
+    out.servicesOff = view.servicesOff;
+    const std::optional<LocationAccount> account = LocationAccountInUse();
+    const std::string explained = settings_.Get().locationExplained;
+    out.explained = account && !explained.empty() && explained == account->ramal;
+    return out;
 }
 
 // ---------------------------------------------------------------- iPhone: a agenda

@@ -1297,6 +1297,9 @@ Os campos novos:
 | `agenda.quantos` | inteiro | A contagem da última lista (os contatos com algum número). |
 | `rotaAudio` | texto | A saída de som de agora, com o nome que o iPhone dá: `iPhone` (o alto-falante do ouvido), `Viva-voz` ou o nome do fone; `""` sem saber. O botão Áudio da ligação a mostra. |
 | `config.bipeTecla` | booleano | "Bipe ao digitar" (Configurações → Ligações; `setSetting` com `bipeTecla`; ligado de fábrica, gravado no `config.json`). |
+| `chat` | objeto | O chat, como no Windows, com o `computador` `iPhone` (ver "O chat no iPhone"). |
+| `empresa.versao` | texto | A versão da lista da empresa do servidor do chat (`""` sem lista; ver "A lista da empresa no iPhone"). |
+| `localizacao` | objeto | A localização no expediente (iPhone 1.0): `{ligada, manda, pausada, expediente, localizando, faltaPrecisa, faltaSempre, desligadaNoIphone, explicada}` (ver "A localização no iPhone"). |
 
 Os campos do PC continuam todos no estado (todas as chaves sempre presentes), com o valor neutro:
 
@@ -1349,7 +1352,10 @@ contato").
   "chat":{"ligado":true,"empresa":"ACME Comércio Ltda","computador":"iPhone","contaConectada":true},
   "plataforma":"ios",
   "agenda":{"permissao":"concedida","vez":2,"quantos":312},
-  "rotaAudio":"iPhone"
+  "rotaAudio":"iPhone",
+  "localizacao":{"ligada":true,"manda":true,"pausada":false,"expediente":"de segunda a sexta, das 8:00 às 18:00",
+                 "localizando":true,"faltaPrecisa":false,"faltaSempre":false,"desligadaNoIphone":false,
+                 "explicada":true}
 }}
 ```
 
@@ -1468,6 +1474,94 @@ guarda), e não a planilha do Windows (o `setCompanyList` e o `refreshCompanyLis
  "contatos":[{"nome":"Helena Costa","numero":"11911112222","obs":"Financeiro"},{"nome":"Igor Mendes","numero":"11933334444"}]}
 ```
 
+### A localização no iPhone
+
+Desde o iPhone 1.0, o iPhone manda a posição de quem dirige no expediente, com as regras do Android 0.2.1 (spec das telas
+novas do iPhone, 4.5). Quem decide tudo é o núcleo (o `LocationEngine`, em `starsonic/desktop/Localizacao.h`), testado
+no Linux; o hospedeiro só liga o GPS e a vigia, entrega as posições e o acesso, e faz os pedidos ao servidor do chat que o
+núcleo pede. Tudo vale também com o app fora da tela, sem a interface.
+
+**O campo `localizacao` do estado** (o de fábrica: tudo `false` e o `expediente` `""`):
+
+| Campo | Tipo | Sentido |
+|---|---|---|
+| `ligada` | booleano | A empresa ligou a localização (a última resposta do servidor). |
+| `manda` | booleano | A pessoa da conta em uso tem a marca "Manda a localização". |
+| `pausada` | booleano | O gerente pausou a pessoa. |
+| `expediente` | texto | O expediente da empresa, para ler ("de segunda a sexta, das 8:00 às 18:00"; os grupos juntos por "; "); `""` sem ele. |
+| `localizando` | booleano | O GPS está ligado agora (no expediente, com tudo junto). |
+| `faltaPrecisa` | booleano | Falta a localização precisa. |
+| `faltaSempre` | booleano | Falta a permissão "Sempre". |
+| `desligadaNoIphone` | booleano | A localização do iPhone (os serviços de localização) está desligada. |
+| `explicada` | booleano | A pessoa da conta em uso já viu a explicação (o Continuar dela). Outra conta no iPhone vê de novo. |
+
+As marcas (`ligada`, `manda` e `pausada`) e o `expediente` são da pessoa da conta em uso: o Editar para outro ramal os
+tira antes da entrada da nova pessoa, e o Sair e a saída do chat os zeram. As faltas ficam (são do iPhone).
+
+**Os comandos** (só do iPhone):
+
+| Comando | Campos | O que faz |
+|---|---|---|
+| `locationExplained` | — | O Continuar da explicação: grava o ramal da conta em uso no `config.json` (`localizacao_explicada`), e o `explicada` fica `true`; o hospedeiro pede a permissão em dois passos ("durante o uso", depois "Sempre"), pelo gancho `locationAsk`. O diagnóstico ganha `localizacao: locationExplained`. |
+| `locationSettings` | — | O "Abrir Ajustes" dos avisos: o hospedeiro abre os Ajustes do app (o gancho `openAppSettings`). O diagnóstico ganha `localizacao: locationSettings`. |
+
+```json
+{"v":1,"cmd":"locationExplained"}
+{"v":1,"cmd":"locationSettings"}
+```
+
+**As entradas do hospedeiro** (`DesktopApp`; cada uma só põe o trabalho na fila de comandos):
+
+- `SetLocationAccess(LocationAccess)`: a localização precisa, o "Sempre" e os serviços de localização ligados, na
+  abertura e a cada mudança (a pergunta do iPhone que troca o "Sempre" pelo "durante o uso" também);
+- `LocationFixArrived(LocationFix)`: cada posição do GPS (latitude, longitude, precisão em metros e idade em ms), com o
+  GPS ligado pelo `locationGps`;
+- `LocationWake()`: o iPhone acordou o app (uma mudança grande de lugar, uma ligação);
+- e o `SetWindowInFront(true)` de sempre, que também é o app que veio para a frente.
+
+**Os ganchos** (`DesktopHooks`; nenhum espera):
+
+- `chatRequest(pedido, resposta)`: um pedido ao servidor do chat, com o método, o endereço inteiro
+  (`https://chat.starcloud-starsonic.com.br:8443` e a rota), a chave do chat (o `Authorization: Bearer`) e o corpo em
+  JSON (`""` sem corpo). A resposta vem uma vez, de qualquer thread, com o status e o corpo; sem resposta em 30 s (a
+  rede, o tempo), com o status `0`. As rotas: `POST /api/v1/pessoas/eu` (`{"ramal","nome"}`), `GET /api/v1/localizacao`
+  e `PUT /api/v1/localizacao/posicao` (`{"lat","lon","precisao","idadeMs"}` ou `{"semLocalizacao":true}`), como no
+  `docs/chat-protocolo.md` (seções 3 e 13);
+- `locationGps(ligado)`: liga e desliga o GPS (só quando muda). A precisão pedida em cada caso fica com o hospedeiro;
+- `locationWatch(ligada)`: liga e desliga a vigia das mudanças grandes de lugar (só quando muda), o gatilho que acorda o
+  app;
+- `locationAsk()`: pede a permissão em dois passos;
+- `openAppSettings()`: abre os Ajustes do app.
+
+**As regras do iPhone** (as do Android, onde o iPhone deixa; spec, 4.5):
+
+- **Quando localiza:** com o iPhone ligado ao chat, uma conta em uso, a localização da empresa ligada, o expediente
+  agora (quem diz é o servidor: o `dentro` e o `muda` do `GET /api/v1/localizacao`), a marca, nenhuma pausa e o acesso
+  completo (a precisa, o "Sempre" e os serviços ligados). Então o GPS liga, e uma volta por minuto manda a posição mais
+  nova quando o iPhone andou 50 m, ou a cada 2 min parado; a primeira do ciclo vai na hora.
+- **As consultas:** na abertura, no `chatLink`, no `chatUnlink`, no Entrar que registra, a cada hora e 5 s depois do
+  `muda`. O app na frente e o `LocationWake` consultam se a última consulta começou há 1 min ou mais. Uma consulta sem
+  resposta volta a cada minuto, e o último estado respondido vale até o `muda`.
+- **O fim do expediente:** no `muda`, o GPS desliga na hora, mesmo sem resposta; com o app suspenso (o iPhone atrasa as
+  tarefas), no primeiro acontecimento depois de acordar, e a posição que chega depois do `muda` não vai.
+- **Sem internet:** fica só a posição mais nova, que vai depois com a idade certa (a da chegada mais o tempo de espera);
+  a que passaria de 10 min não vai.
+- **Sem o acesso completo,** o GPS fica desligado e o app não fica acordado: o `semLocalizacao` vai só na abertura, com o
+  app na frente e no `LocationWake`, no máximo a cada 2 min, e não a cada 2 min como no Android.
+- **A vigia** fica ligada com a ligação, a conta e a última resposta com `ligada` e `manda`, também fora do expediente
+  e com a pausa (é ela que acorda o app no começo do expediente e depois do Retomar).
+- **A pessoa:** antes da primeira consulta e de cada envio, o núcleo entra no chat como a conta em uso (uma vez por
+  ligação e conta, só na memória). O Editar para outro ramal tira as marcas antes de entrar, e o GPS fica desligado até
+  a entrada dar certo. O `409 pessoa` entra de novo. O `401 chave` faz o que o `chatUnlink` faz: o `chat.json` perde a
+  chave, a lista da empresa sai, e a localização para.
+- **O Sair** para tudo (o GPS, a vigia e as consultas); o Entrar depois dele recomeça.
+
+**O diagnóstico** leva só estas linhas, cada uma quando muda: `localizacao: ligada no expediente`,
+`localizacao: parada (<motivo>)` (com `desligada na empresa`, `sem a marca`, `pausada`, `fora do expediente`,
+`sem permissao`, `localizacao desligada no iPhone`, `fora do chat`, `iPhone tirado do chat` ou `sem conta`) e
+`localizacao: posicao mandada` (na primeira depois de o GPS ligar e, depois, no máximo a cada 10 min). Nunca a posição,
+a chave, a empresa, um nome ou o corpo de uma resposta.
+
 ### Os comandos de sempre no iPhone
 
 - **O Sair** (no Menu, depois da confirmação "Sair da conta?") é o `removeAccount` da conta em uso, como hoje: recusado
@@ -1504,5 +1598,7 @@ Recusados inteiros: nada muda, nenhum gancho é chamado, e o diagnóstico ganha 
 O chat não está nesta lista desde o iPhone 1.0: ver "O chat no iPhone".
 
 **No Windows,** os comandos do iPhone (`contactsOpened`, `allowContacts`, `audioRoute`, `keyTone`, `chatClearNotices`,
-`companyList` e o `setSetting` com `bipeTecla`) são recusados do mesmo jeito, com a linha `comando recusado no modo Windows: <nome>`, e o `openExternal`
-continua recusando o `tel:`.
+`companyList`, `locationExplained`, `locationSettings` e o `setSetting` com `bipeTecla`) são recusados do mesmo jeito,
+com a linha `comando recusado no modo Windows: <nome>`, e o `openExternal` continua recusando o `tel:`. As entradas da
+localização (`SetLocationAccess`, `LocationFixArrived` e `LocationWake`) só deixam a linha
+`localizacao: recusada no modo Windows`.
