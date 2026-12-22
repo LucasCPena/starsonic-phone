@@ -237,6 +237,9 @@ function App() {
   const sugestoesDaAgenda = useMemo(() => agendaSuggestions(daAgenda.contatos), [daAgenda.contatos]);
   // O diálogo da área do administrador (o Ctrl + P).
   const [adminLogin, setAdminLogin] = useState(false);
+  // (iPhone 1.0) A pessoa (a chave da conta) que tocou no Continuar da explicação da localização e esperou 5 s sem o
+  // estado com a `explicada` (o núcleo não gravou a marca): para ela, a explicação sai até o app abrir de novo.
+  const [passouDaExplicacao, setPassouDaExplicacao] = useState<string | null>(null);
   const [numero, setNumero] = useState('');
   const tecladoVez = useRef(0);
   // As saídas de som de agora (o `ring` vem logo depois do estado): o Toque e o alto-falante da ligação.
@@ -1200,15 +1203,18 @@ function App() {
   // (a chave da conta: a de outra pessoa começa de novo, com o Continuar ligado); depois dela, o aviso do que falta.
   const localizacao = ios ? state.localizacao : undefined;
   const mandaAqui = localizacao !== undefined && mandaAPosicao(state);
-  if (localizacao && mandaAqui && !localizacao.explicada && view.kind === 'tab' && !state.ligacao) {
+  const pessoaDaExplicacao = `${conta?.id ?? ''}|${conta?.ramal ?? ''}`;
+  const explicacaoDevida = localizacao !== undefined && mandaAqui && !localizacao.explicada && passouDaExplicacao !== pessoaDaExplicacao;
+  if (localizacao && explicacaoDevida && view.kind === 'tab' && !state.ligacao) {
     return comVista(
       <div class="win" data-layout={layout} data-plataforma={plataforma}>
         {barra()}
         <Explicacao
-          key={`${conta?.id ?? ''}|${conta?.ramal ?? ''}`}
+          key={pessoaDaExplicacao}
           empresa={state.chat?.empresa ?? ''}
           expediente={localizacao.expediente}
           send={send}
+          onPassou={() => setPassouDaExplicacao(pessoaDaExplicacao)}
         />
         {avisos}
       </div>

@@ -2,8 +2,9 @@
 // iPhone, ligada ao chat com a chave de um celular do servidor de teste (uma chave inventada não serve: o cliente do chat a
 // usaria, o servidor responderia 401, e o iPhone sairia do chat). A `localizacao` do estado vem pelo mudarEstado, como o
 // núcleo a manda: a segunda linha do Chat da empresa (o expediente, ou a pausa), a explicação que toma a tela principal uma
-// vez por pessoa (e nunca cobre as Configurações, uma tela do chat ou a ligação; Review Focus 2), o aviso do alto da tela
-// com o primeiro que falta, e a seção "Para a localização", com as fotos, o axe e a área segura nos tamanhos e nos temas.
+// vez por pessoa (e nunca cobre as Configurações, uma tela do chat ou a ligação; Review Focus 2; sem a confirmação do
+// núcleo, ela sai 5 s depois do Continuar), o aviso do alto da tela com o primeiro que falta, e a seção "Para a
+// localização", com as fotos, o axe e a área segura nos tamanhos e nos temas.
 import { expect, test, type Page } from '@playwright/test';
 import { baseDoChat, ligarCelular, novaEmpresa } from './chat/servidor';
 import { comandos, depoisDoQueChegou, esperarComando, mudarEstado } from './helpers';
@@ -136,6 +137,27 @@ test.describe('a localização no iPhone', () => {
     expect(await vezes(page, 'locationExplained')).toBe(1);
     await page.evaluate(() => (window as unknown as { __fake: { soltar(): void } }).__fake.soltar());
     await expect(explicacao(page)).toHaveCount(0);
+  });
+
+  test('the explanation lets the person through when the core does not confirm the Continuar', async ({ page }) => {
+    await page.clock.install();
+    await ligadoAoChat(page);
+    await comALocalizacao(page, MANDA);
+    // O núcleo que não grava a marca (o iPhone sem espaço): o estado com a `explicada` não vem.
+    await page.evaluate(() => (window as unknown as { __fake: { segurar(): void } }).__fake.segurar());
+    const continuar = page.getByRole('button', { name: 'Continuar', exact: true });
+    await continuar.click();
+    await expect(continuar).toBeDisabled();
+    // Depois de 5 s sem a `explicada`, a explicação sai mesmo assim, e o Teclado volta.
+    await page.clock.fastForward(5_100);
+    await expect(explicacao(page)).toHaveCount(0);
+    await expect(page.getByRole('main', { name: 'Teclado' })).toBeVisible();
+    await expect(nav(page)).toBeVisible();
+    // Um estado de depois, ainda sem a `explicada`, não a traz de volta para a mesma pessoa.
+    await comALocalizacao(page, { ...MANDA, faltaSempre: true });
+    await expect(page.getByRole('main', { name: 'Teclado' })).toBeVisible();
+    await expect(explicacao(page)).toHaveCount(0);
+    expect(await vezes(page, 'locationExplained')).toBe(1);
   });
 
   test('the explanation without the working hours', async ({ page }) => {

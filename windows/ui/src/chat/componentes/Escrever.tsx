@@ -4,9 +4,10 @@
 // não sai. O foco vai ao campo quando a conversa abre e volta a ele depois do Enviar. (Task 7) O clipe (o seletor de
 // arquivos do Windows, com vários de uma vez) e, em cima do campo, os anexos, cada um com o "×", até o Enviar; com
 // algum anexo, o Enviar vale também sem texto. Os anexos e o arrastar e o colar são da conversa (Conversa.tsx).
-// (iPhone 1.0) No iPhone, o campo não ganha o foco quando a conversa abre (o teclado do iPhone não sobe sozinho), o
-// toque no Enviar não tira o foco do campo (o pointerdown dele sem o padrão: o teclado fica aberto), e o foco só volta
-// ao campo, depois do Enviar e do "×" de um anexo, se o campo o tinha no começo do toque.
+// (iPhone 1.0) No iPhone, o return do teclado pula linha e só o Enviar envia (como no Android: o teclado do celular não
+// tem o Shift+Enter), o campo não ganha o foco quando a conversa abre (o teclado do iPhone não sobe sozinho), o toque no
+// Enviar não tira o foco do campo (o pointerdown dele sem o padrão: o teclado fica aberto), e o foco só volta ao campo,
+// depois do Enviar e do "×" de um anexo, se o campo o tinha no começo do toque.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { limitCharacters } from '../../format';
 import { IconArrowRight, IconClipe } from '../../icons';
@@ -115,7 +116,8 @@ export function Escrever({ rotulo, placeholder, anexos, onAnexar, onTirar, onEnv
               setTexto(cabe);
             }}
             onKeyDown={(e) => {
-              if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+              // (iPhone 1.0) No iPhone, o return pula linha (o padrão do campo), e só o Enviar envia.
+              if (noIphone || e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
               e.preventDefault();
               enviar();
             }}

@@ -2,8 +2,8 @@
 // falsa no modo iPhone, com a Ana num PC e a Recepção (2001) num iPhone ligado como celular: a lista e a conversa na área
 // segura (o gradiente do alto da conversa por baixo da barra de status), com o axe e as fotos; o campo de escrever logo
 // acima do teclado do iPhone (Review Focus 4: o visualViewport trocado por um de mentira, que o teste muda); a conversa
-// que abre sem o foco no campo, o Enviar que não tira o foco dele e o "×" de um anexo, que só o devolve ao campo que o
-// tinha; a foto grande com o Salvar e o Compartilhar (o chatDownload com a `acao`); o toque num arquivo, pelo núcleo; e o
+// que abre sem o foco no campo, o return do teclado que pula linha (só o Enviar envia), o Enviar que não tira o foco do
+// campo e o "×" de um anexo, que só o devolve ao campo que o tinha; a foto grande com o Salvar e o Compartilhar (o chatDownload com a `acao`); o toque num arquivo, pelo núcleo; e o
 // clipe, com a escolha do iPhone. As áreas do toque das telas do chat ficam no ios-toque.spec.ts; o foco do Windows ao
 // abrir a conversa, no conversa.spec.ts.
 import { expect, test, type Page } from '@playwright/test';
@@ -167,6 +167,23 @@ test.describe('o chat no iPhone 390×844', () => {
     await enviar(page).tap();
     await expect.poll(async () => (await ana.api.mensagens(dupla)).filter((m) => m.arquivo).length).toBe(1);
     await expect(campo(page)).not.toBeFocused();
+  });
+
+  test('the return key on the iPhone breaks the line and does not send', async ({ page }) => {
+    const { ana, dupla } = await noChatDoIphone(page, TAMANHOS_IPHONE[1]);
+    await abrirAConversa(page);
+    await campo(page).tap();
+    await page.keyboard.type('Linha 1');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Linha 2');
+    // O teclado do iPhone pula linha (como o do Android): nada sai.
+    await expect(campo(page)).toHaveValue('Linha 1\nLinha 2');
+    await expect(conversa(page).locator('.balao-meu')).toHaveCount(0);
+    // Só o Enviar envia, com a linha quebrada.
+    await enviar(page).tap();
+    await expect(conversa(page).locator('.balao-meu')).toHaveCount(1);
+    await expect.poll(async () => (await ana.api.mensagens(dupla)).map((m) => m.texto)).toContain('Linha 1\nLinha 2');
+    await expect(campo(page)).toHaveValue('');
   });
 
   test('the × of an attachment on the iPhone gives the focus back only when the field had it', async ({ page }) => {

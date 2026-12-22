@@ -1453,10 +1453,13 @@ registro da conta põe nele o par `servidor|ramal` (o `chat.contaConectada`). As
   depois de uma queda dos eventos: o que chegou com o app fora da tela, ou durante a queda, quem avisa é a Apple;
 - o `chatClearNotices` sai, com o app na frente, para cada conversa lida (as não lidas em 0) com uma última mensagem
   mais nova que a da última vez: a conversa lida aqui ou em outro aparelho e, na primeira lista, cada conversa já lida,
-  uma vez. Fora da frente, fica para a próxima `janela` na frente. A troca de pessoa, o Sair e a saída do chat mandam a
-  `conversa` 0; a abertura do app, não;
+  uma vez. Fora da frente, fica para a próxima `janela` na frente. A pessoa que sai (a troca de pessoa, o Sair, a saída
+  do chat) manda a `conversa` 0, e outra pessoa que entra (depois da troca ou de um Sair) manda de novo: no meio, o
+  servidor ainda mandava a este iPhone as mensagens da pessoa de antes. A abertura do app e a mesma pessoa que entra de
+  novo não mandam;
 - o toque num arquivo manda o `chatDownload` sem a `acao` (o `abrir` de fábrica: a pré-visualização do iPhone), e a foto
   grande tem o Compartilhar e o Salvar no lugar do Baixar (a `acao` `compartilhar` e a `salvarNasFotos`);
+- o return do teclado pula linha, e só o Enviar envia (como no Android);
 - a conversa abre sem o foco no campo (o teclado não sobe sozinho), o toque no Enviar não tira o foco dele, e o foco
   só volta ao campo (depois do Enviar e do "×" de um anexo) se ele o tinha;
 - a janela fica na área visível do iPhone (o `window.visualViewport`, a cada `resize` e `scroll` dele): com o teclado
@@ -1598,7 +1601,8 @@ quatro. As faltas ficam (são do iPhone).
 - **A explicação** toma a tela principal (sem o cabeçalho e sem as abas) quando a pessoa manda a posição (o chat
   ligado, `ligada` e `manda`) e ainda não a viu (`explicada` `false`), só numa aba e sem ligação: nunca por cima das
   Configurações, de uma tela do chat ou da ligação, e volta quando a pessoa volta a uma aba. O Continuar manda o
-  `locationExplained` uma vez. Outra pessoa (o `explicada` que volta a `false`) a vê de novo.
+  `locationExplained` uma vez. Sem o estado com a `explicada` em 5 s (o núcleo não gravou a marca), ela sai mesmo
+  assim para essa pessoa, até o app abrir de novo. Outra pessoa (o `explicada` que volta a `false`) a vê de novo.
 - **O aviso** fica embaixo do cabeçalho das abas, depois da explicação, com o primeiro que falta, nesta ordem: a
   localização do iPhone desligada, a precisa e o "Sempre". O "Abrir Ajustes" manda o `locationSettings`.
 - **A seção "Para a localização"** vem no fim da tela Chat da empresa, depois da explicação: a "Localização precisa" e a

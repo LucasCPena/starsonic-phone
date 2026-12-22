@@ -344,7 +344,7 @@ const TELAS: Array<[nome: string, abrir: AbrirTela]> = [
       await abrirAConversa(page, 'Comercial');
       const campo = page.getByRole('textbox', { name: 'Mensagem para o grupo Comercial' });
       await campo.fill('Confirmei com o cliente agora.');
-      await campo.press('Enter');
+      await botao(page, 'Enviar').click();
       await expect(page.getByRole('button', { name: 'Tentar de novo' })).toBeVisible();
       return page.locator('body');
     },

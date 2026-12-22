@@ -7,7 +7,7 @@
 // eventos: cada teste espera o WebSocket aberto antes da mensagem. No Windows, os avisos continuam como no aviso.spec.ts
 // e no sem-conexao.spec.ts.
 import { expect, test, type Page } from '@playwright/test';
-import { comandos, depoisDoQueChegou, empurrar, esperarComando, mudarEstado } from '../helpers';
+import { comandos, depoisDoQueChegou, empurrar, esperarComando, estado, mudarEstado } from '../helpers';
 import { noIphone, TAMANHOS_IPHONE } from '../ios-helpers';
 import { abrirNoChat, chatDentro, esperarOsEventos, eventosNoAr, eventosPelaRota, semSorteio } from './abrir';
 import { ApiDeTeste, empresaComPessoas, ligarCelular, ligarComputador } from './servidor';
@@ -207,13 +207,29 @@ test('another person on the iPhone clears all chat notifications', async ({ page
   await depoisDoQueChegou(page);
   expect(await todas()).toEqual([]);
 
-  // O Editar para o ramal 2002: o 0, e a conversa da pessoa de antes sai para a aba Chat.
+  // O Editar para o ramal 2002: o 0 quando a Recepção sai e de novo quando a Caixa 2 entra (o que chegou à Recepção no
+  // meio também sai), e a conversa da pessoa de antes sai para a aba Chat.
   await mudarEstado(page, (s) => ({ ...s, conta: { ...s.conta, ramal: '2002', nome: 'Caixa 2' } }));
-  await expect.poll(todas).toEqual([0]);
+  await expect.poll(todas).toEqual([0, 0]);
   await expect(conversa).toHaveCount(0);
   await expect(page.getByRole('main', { name: 'Chat' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Nenhuma conversa ainda' })).toBeVisible();
   // O Sair (a tela `entrar`, sem conta): o 0 de novo.
+  const { conta, contas } = await estado(page);
   await mudarEstado(page, (s) => ({ ...s, tela: 'entrar', conta: null, contas: [], chat: { ...s.chat, contaConectada: false } }));
-  await expect.poll(todas).toEqual([0, 0]);
+  await expect.poll(todas).toEqual([0, 0, 0]);
+  // Outra pessoa entra depois do Sair (o ramal 2004): o 0 de novo. Entre os dois, o servidor ainda mandava a este iPhone as
+  // mensagens da pessoa de antes, e as notificações delas não ficam para a nova.
+  await mudarEstado(page, (s) => ({
+    ...s,
+    tela: 'principal',
+    conta: { ...conta, ramal: '2004', nome: 'Caixa 4' },
+    contas,
+    chat: { ...s.chat, contaConectada: true },
+  }));
+  await expect.poll(todas).toEqual([0, 0, 0, 0]);
+  await expect(page.getByRole('heading', { name: 'Nenhuma conversa ainda' })).toBeVisible();
+  // Nada mais sai depois de a Caixa 4 entrar.
+  await depoisDoQueChegou(page);
+  expect(await todas()).toEqual([0, 0, 0, 0]);
 });

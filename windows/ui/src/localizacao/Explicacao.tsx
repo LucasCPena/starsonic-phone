@@ -4,8 +4,9 @@
 // itens com os ícones (o relógio, o mapa, o X, o cadeado e a saída), a frase do pedido (o texto rola quando não cabe) e,
 // fixo no fim da tela, o Continuar: ele manda o `locationExplained` (o núcleo grava a marca e o hospedeiro pede a
 // permissão em dois passos) e fica desligado depois do primeiro toque, até o estado com o `explicada` tirar a explicação
-// da tela.
-import { useState } from 'preact/hooks';
+// da tela. Sem esse estado em 5 s (o núcleo não gravou a marca: o iPhone sem espaço), ela sai mesmo assim (o
+// `onPassou`): a tela principal nunca fica presa atrás de um botão desligado.
+import { useEffect, useState } from 'preact/hooks';
 import { IconClock, IconClose, IconExit, IconLock, IconMapa } from '../icons';
 import type { Send } from '../types';
 import { A_SUA_EMPRESA_LIGOU, CONTINUAR, itensDaExplicacao, PEDIDO_DAS_PERMISSOES } from './textos';
@@ -13,9 +14,24 @@ import { A_SUA_EMPRESA_LIGOU, CONTINUAR, itensDaExplicacao, PEDIDO_DAS_PERMISSOE
 /** Os ícones dos cinco itens, na ordem deles. */
 const ICONES = [IconClock, IconMapa, IconClose, IconLock, IconExit];
 const ID_DO_TITULO = 'explicacao-titulo';
+/** Sem o estado com a `explicada` nesse tempo depois do Continuar (o núcleo não gravou a marca), a explicação sai. */
+const ESPERA_DA_MARCA_MS = 5000;
 
-export function Explicacao({ empresa, expediente, send }: { empresa: string; expediente: string; send: Send }) {
+interface Props {
+  empresa: string;
+  expediente: string;
+  send: Send;
+  /** O Continuar sem o estado com a `explicada` em 5 s: a explicação sai para a pessoa, até o app abrir de novo. */
+  onPassou(): void;
+}
+
+export function Explicacao({ empresa, expediente, send, onPassou }: Props) {
   const [continuou, setContinuou] = useState(false);
+  useEffect(() => {
+    if (!continuou) return;
+    const espera = setTimeout(onPassou, ESPERA_DA_MARCA_MS);
+    return () => clearTimeout(espera);
+  }, [continuou]);
   return (
     <main class="explicacao" aria-labelledby={ID_DO_TITULO}>
       {/* O texto rola pelo teclado também (o tabIndex), quando não cabe em cima do Continuar. */}
