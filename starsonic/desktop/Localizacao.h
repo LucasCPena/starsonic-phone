@@ -179,8 +179,14 @@ struct LocationDeps {
 //   entrada dar certo; num envio, a entrada que da certo consulta antes de mandar. O 409 "pessoa" entra de novo, e a
 //   posicao vai na volta seguinte. O 401 "chave" (so o da chave de agora) chama o removed e para tudo; sem a ligacao
 //   ou sem a conta, tambem para tudo. A resposta a um pedido feito com outra chave nao vale.
-// - O diagnostico recebe so as linhas fixas (cada uma quando muda): nunca a posicao, a chave ou o corpo de uma
-//   resposta.
+// - O iPhone (spec, 4.5): sem o acesso completo, o GPS fica desligado e nao ha voltas (o iPhone nao deixa o app
+//   acordado); o semLocalizacao vai so no Start, no Foreground e no Wake, com o Locates e no maximo a cada 2 min. A
+//   falta que aparece no meio do ciclo desliga o GPS na hora, e o acesso que volta o liga. O Foreground e o Wake
+//   consultam se a ultima consulta comecou ha um minuto ou mais. A vigia das mudancas grandes de lugar fica ligada com
+//   a ligacao, a conta e a ultima resposta com as marcas ligada e manda (tambem fora do expediente e com a pausa): e
+//   ela que acorda o app.
+// - O diagnostico recebe so as linhas fixas (cada situacao quando muda, e a da posicao mandada na primeira depois de o
+//   GPS ligar e no maximo a cada 10 min): nunca a posicao, a chave ou o corpo de uma resposta.
 class LocationEngine {
 public:
     explicit LocationEngine(LocationDeps deps);
@@ -211,9 +217,9 @@ private:
         int id = 0;
         uint64_t generation = 0;
     };
-    // O pedido a caminho: de que ele e parte (a consulta, com a entrada dela, ou o envio, com a entrada dele) e a
-    // geracao dele (a resposta de outra geracao sai sem fazer nada).
-    enum class Part { None, Consult, Send };
+    // O pedido a caminho: de que ele e parte (a consulta, com a entrada dela; o envio de uma posicao, com a entrada
+    // dele; ou o semLocalizacao) e a geracao dele (a resposta de outra geracao sai sem fazer nada).
+    enum class Part { None, Consult, Send, NoLocation };
     struct Asking {
         Part part = Part::None;
         uint64_t generation = 0;
@@ -238,6 +244,7 @@ private:
     void OutOfChat(const char* why);
     void Removed();
 
+    void OnEvent();
     void Consult();
     void AskState(const std::string& key, std::function<void()> after = nullptr);
     void Answered(const LocationState& state);
@@ -252,7 +259,13 @@ private:
     void Send(const Kept& position, int64_t turnMs);
     void PutPosition(const std::string& key, const Kept& position, int64_t turnMs);
     void Sent(const ChatHttpResponse& response, const Kept& position, int64_t turnMs);
+    void Refused(int status, const std::string& error);
     void Keep(const Kept& position);
+    void MaybeSendNoLocation();
+    void SendNoLocation(int64_t nowMs);
+    void PutNoLocation(const std::string& key);
+    void UpdateWatch();
+    void NoteSent();
     bool FullAccess() const;
     const char* WhyStopped() const;
     void SetGps(bool on);
@@ -275,6 +288,13 @@ private:
     Asking asking_;
     uint64_t askGeneration_ = 0;
     bool consultPending_ = false;   // uma consulta esperando o pedido a caminho
+    std::optional<int64_t> lastConsultMs_;   // a hora (da parede) em que a ultima consulta comecou
+    bool watchOn_ = false;
+
+    // O semLocalizacao (sem o acesso completo): so num acontecimento (o Start, o Foreground e o Wake), com o Locates e
+    // no maximo a cada 2 min.
+    bool noLocationDue_ = false;
+    std::optional<int64_t> lastNoLocationMs_;
 
     // O ciclo das posicoes: ligado, a hora (da parede) em que comecou, se uma posicao ja foi tentada nele, a mais nova
     // que chegou desde a volta anterior, a guardada e o ultimo envio aceito.
@@ -288,6 +308,7 @@ private:
     std::optional<SentPosition> last_;
 
     std::string situation_;   // a ultima linha de situacao no diagnostico
+    std::optional<int64_t> sentNotedMs_;   // a ultima linha da posicao mandada (desde que o GPS ligou)
 };
 
 }  // namespace starsonic

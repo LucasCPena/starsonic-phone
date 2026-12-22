@@ -993,3 +993,313 @@ TEST_CASE("engine: a position of a stopped cycle does not go with the new person
     CHECK(r.gps == std::vector<bool>{true, false, true});
     CHECK(r.server.calls.back() == "localizacao");   // a posicao do ciclo que parou nao vai
 }
+
+namespace {
+
+LocationAccess Missing(bool precise, bool always, bool servicesOn) {
+    LocationAccess access;
+    access.precise = precise;
+    access.always = always;
+    access.servicesOn = servicesOn;
+    return access;
+}
+
+}  // namespace
+
+TEST_CASE("engine: without permission it sends no location only on events") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Still();
+    r.engine.SetAccess(Missing(false, true, true));
+    CHECK(r.engine.View().missingPrecise);
+    CHECK_FALSE(r.engine.View().missingAlways);
+    CHECK_FALSE(r.engine.View().servicesOff);
+    r.Start();   // o Start manda um, e o GPS nao liga
+    CHECK(r.Count("semLocalizacao") == 1);
+    CHECK(r.gps.empty());
+    CHECK(json::parse(r.server.requests.back().body) == json{{"semLocalizacao", true}});
+    r.time.Advance(10 * kMinute);   // sem voltas: nenhum a mais
+    CHECK(r.Count("semLocalizacao") == 1);
+    CHECK(r.Count("localizacao") == 1);
+    r.engine.Foreground();   // 10 min depois do ultimo: manda
+    r.time.Advance(0);
+    CHECK(r.Count("semLocalizacao") == 2);
+    r.time.Advance(kMinute);
+    r.engine.Foreground();   // 1 min depois do ultimo: nao manda
+    r.time.Advance(0);
+    CHECK(r.Count("semLocalizacao") == 2);
+    r.time.Advance(2 * kMinute);
+    r.engine.Foreground();   // 3 min depois do ultimo: manda
+    r.time.Advance(0);
+    CHECK(r.Count("semLocalizacao") == 3);
+    r.time.Advance(3 * kMinute);
+    r.engine.Wake();   // 3 min depois desse: manda outro
+    r.time.Advance(0);
+    CHECK(r.Count("semLocalizacao") == 4);
+    CHECK(r.gps.empty());
+    CHECK(r.Positions().empty());
+    CHECK(r.HasLog("localizacao: parada (sem permissao)"));
+
+    // Sem o Locates (fora do expediente), nem no Start.
+    LocationRig out;
+    out.Link();
+    ServerState state;
+    state.dentro = false;
+    out.server.estado.body = state.Body();
+    out.engine.SetAccess(Missing(true, false, true));
+    out.Start();
+    out.engine.Foreground();
+    out.time.Advance(3 * kMinute);
+    out.engine.Wake();
+    out.time.Advance(0);
+    CHECK(out.Count("semLocalizacao") == 0);
+}
+
+TEST_CASE("engine: a permission that goes away turns the gps off at once") {
+    LocationRig r;
+    Locating(r);
+    r.engine.SetAccess(Missing(true, false, true));
+    CHECK(r.gps == std::vector<bool>{true, false});
+    CHECK_FALSE(r.engine.View().locating);
+    CHECK(r.engine.View().missingAlways);
+    CHECK(r.HasLog("localizacao: parada (sem permissao)"));
+    const size_t sent = r.Positions().size();
+    r.Minutes(10);
+    CHECK(r.Positions().size() == sent);
+    CHECK(r.Count("semLocalizacao") == 0);   // a falta no meio do ciclo nao e um acontecimento
+}
+
+TEST_CASE("engine: a permission that comes back turns the gps on") {
+    LocationRig r;
+    Locating(r);
+    r.engine.SetAccess(Missing(false, true, true));
+    REQUIRE(r.gps == std::vector<bool>{true, false});
+    r.Minutes(1);   // parado no mesmo lugar e sem o GPS
+    const size_t sent = r.Positions().size();
+    r.engine.SetAccess(LocationAccess{});
+    CHECK(r.gps == std::vector<bool>{true, false, true});
+    CHECK(r.engine.View().locating);
+    CHECK_FALSE(r.engine.View().missingPrecise);
+    r.time.Advance(kSecond);
+    r.Deliver();   // a primeira vai logo
+    CHECK(r.Positions().size() == sent + 1);
+    CHECK(r.HasLog("localizacao: ligada no expediente"));
+}
+
+TEST_CASE("engine: location services off") {
+    LocationRig r;
+    r.Link();
+    r.engine.SetAccess(Missing(true, true, false));
+    r.Start();
+    CHECK(r.gps.empty());
+    CHECK(r.engine.View().servicesOff);
+    CHECK(r.HasLog("localizacao: parada (localizacao desligada no iPhone)"));
+    CHECK(r.Count("semLocalizacao") == 1);
+    // Sem a permissao e com os servicos desligados: a permissao vem antes.
+    LocationRig both;
+    both.Link();
+    both.engine.SetAccess(Missing(true, false, false));
+    both.Start();
+    CHECK(both.HasLog("localizacao: parada (sem permissao)"));
+    CHECK_FALSE(both.HasLog("localizacao: parada (localizacao desligada no iPhone)"));
+}
+
+TEST_CASE("engine: foreground consults at most once a minute") {
+    LocationRig r;
+    r.Link();
+    r.Start();
+    CHECK(r.Count("localizacao") == 1);
+    r.time.Advance(2 * kMinute);
+    r.engine.Foreground();
+    r.time.Advance(0);
+    CHECK(r.Count("localizacao") == 2);
+    r.time.Advance(30 * kSecond);
+    r.engine.Foreground();   // 30 s depois: nao consulta
+    r.time.Advance(0);
+    CHECK(r.Count("localizacao") == 2);
+    r.time.Advance(30 * kSecond);
+    r.engine.Foreground();   // 60 s depois da primeira: consulta
+    r.time.Advance(0);
+    CHECK(r.Count("localizacao") == 3);
+}
+
+TEST_CASE("engine: wake consults") {
+    LocationRig r;
+    r.Link();
+    r.Start();
+    r.time.Advance(2 * kMinute);
+    r.engine.Wake();
+    r.time.Advance(0);
+    CHECK(r.Count("localizacao") == 2);
+    // Acordado depois do muda, com as tarefas atrasadas: o GPS desliga no primeiro acontecimento, e a consulta vai.
+    LocationRig s;
+    s.Link();
+    s.next = s.Walking();
+    s.server.estado.body = Inside(kStart + 10 * kMinute + 30 * kSecond);
+    s.Start();
+    s.Minutes(5);
+    s.time.Sleep(kHour);
+    ServerState out;
+    out.dentro = false;
+    out.muda = kStart + 24 * kHour;
+    s.server.estado.body = out.Body();
+    const size_t sent = s.Positions().size();
+    s.engine.Wake();
+    CHECK(s.gps == std::vector<bool>{true, false});
+    s.time.Advance(0);
+    CHECK(s.Positions().size() == sent);
+    CHECK_FALSE(s.engine.View().locating);
+}
+
+TEST_CASE("engine: the watch follows the marks") {
+    LocationRig r;
+    r.Link();
+    r.Start();
+    CHECK(r.watch == std::vector<bool>{true});
+    const auto consultWith = [&r](const ServerState& state) {
+        r.server.estado.body = state.Body();
+        r.engine.ConsultNow();
+        r.time.Advance(0);
+    };
+    ServerState out;
+    out.dentro = false;
+    consultWith(out);   // fora do expediente: fica ligada (e ela que acorda o app no comeco)
+    ServerState paused;
+    paused.pausada = true;
+    consultWith(paused);   // com a pausa: fica ligada (acorda depois do Retomar)
+    CHECK(r.watch == std::vector<bool>{true});
+    ServerState noMark;
+    noMark.manda = false;
+    consultWith(noMark);
+    CHECK(r.watch == std::vector<bool>{true, false});
+    consultWith(ServerState{});
+    ServerState off;
+    off.ligada = false;
+    consultWith(off);
+    CHECK(r.watch == std::vector<bool>{true, false, true, false});
+    consultWith(ServerState{});
+    r.link.reset();
+    r.engine.ConsultNow();   // sem a ligacao
+    r.time.Advance(0);
+    CHECK(r.watch == std::vector<bool>{true, false, true, false, true, false});
+    r.Link();
+    consultWith(ServerState{});
+    r.engine.Stop();
+    CHECK(r.watch == std::vector<bool>{true, false, true, false, true, false, true, false});
+}
+
+TEST_CASE("engine: the diagnostics never carry the position or the key") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.Start();
+    r.Minutes(12 * 60);   // um dia de posicoes (e o fim do expediente no meio)
+    REQUIRE(r.Positions().size() > 100);
+    for (const std::string& line : r.logs) {
+        INFO(line);
+        CHECK(line.find_first_of("0123456789") == std::string::npos);
+        CHECK(line.find(kKey) == std::string::npos);
+        CHECK(line.find(kCompany) == std::string::npos);
+        CHECK(line.find("Bruno") == std::string::npos);
+    }
+}
+
+TEST_CASE("engine: the diagnostics say why it stopped") {
+    LocationRig r;
+    r.Link();
+    r.Start();
+    const auto consultWith = [&r](const ServerState& state) {
+        r.server.estado.body = state.Body();
+        r.engine.ConsultNow();
+        r.time.Advance(0);
+    };
+    ServerState off;
+    off.ligada = false;
+    consultWith(off);
+    consultWith(off);   // a mesma situacao duas vezes: uma linha
+    ServerState noMark;
+    noMark.manda = false;
+    consultWith(noMark);
+    ServerState paused;
+    paused.pausada = true;
+    consultWith(paused);
+    ServerState out;
+    out.dentro = false;
+    consultWith(out);
+    consultWith(ServerState{});
+    r.engine.SetAccess(Missing(false, true, true));
+    r.engine.SetAccess(Missing(true, false, true));   // ainda sem permissao: nada novo
+    r.engine.SetAccess(Missing(true, true, false));
+    r.engine.SetAccess(LocationAccess{});
+    r.link.reset();
+    r.engine.ConsultNow();
+    r.time.Advance(0);
+    r.Link();
+    consultWith(ServerState{});
+    r.account.reset();
+    r.engine.ConsultNow();
+    r.time.Advance(0);
+    r.account = LocationAccount{"2001", "Bruno Lima"};
+    consultWith(ServerState{});
+    r.server.estado = ChatHttpResponse{401, kKeyRefused};
+    r.engine.ConsultNow();
+    r.time.Advance(0);
+    CHECK(r.logs == std::vector<std::string>{
+                        "localizacao: ligada no expediente",
+                        "localizacao: parada (desligada na empresa)",
+                        "localizacao: parada (sem a marca)",
+                        "localizacao: parada (pausada)",
+                        "localizacao: parada (fora do expediente)",
+                        "localizacao: ligada no expediente",
+                        "localizacao: parada (sem permissao)",
+                        "localizacao: parada (localizacao desligada no iPhone)",
+                        "localizacao: ligada no expediente",
+                        "localizacao: parada (fora do chat)",
+                        "localizacao: ligada no expediente",
+                        "localizacao: parada (sem conta)",
+                        "localizacao: ligada no expediente",
+                        "localizacao: parada (iPhone tirado do chat)",
+                    });
+}
+
+TEST_CASE("engine: the sent position line at most every ten minutes") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    const auto lines = [&r] {
+        return std::count(r.logs.begin(), r.logs.end(), std::string("localizacao: posicao mandada"));
+    };
+    r.Start();
+    CHECK(lines() == 1);   // 0 min
+    r.Minutes(9);
+    CHECK(lines() == 1);
+    r.Minutes(1);
+    CHECK(lines() == 2);   // 10 min
+    r.Minutes(10);
+    CHECK(lines() == 3);   // 20 min
+    r.Minutes(10);
+    CHECK(lines() == 4);   // 30 min
+    // O GPS desliga e liga de novo: a primeira posicao deixa a linha de novo.
+    r.engine.SetAccess(Missing(true, false, true));
+    r.engine.SetAccess(LocationAccess{});
+    r.time.Advance(kSecond);
+    r.Deliver();
+    CHECK(lines() == 5);
+}
+
+TEST_CASE("engine: stop clears the view except what is missing") {
+    LocationRig r;
+    Locating(r);
+    r.engine.SetAccess(Missing(false, false, false));
+    r.engine.SetAccess(Missing(false, true, true));
+    r.engine.Stop();
+    const LocationView& view = r.engine.View();
+    CHECK_FALSE(view.on);
+    CHECK_FALSE(view.sends);
+    CHECK_FALSE(view.paused);
+    CHECK(view.hours.empty());
+    CHECK_FALSE(view.locating);
+    CHECK(view.missingPrecise);
+    CHECK_FALSE(view.missingAlways);
+    CHECK_FALSE(view.servicesOff);
+}
