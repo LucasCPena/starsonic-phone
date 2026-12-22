@@ -1,6 +1,7 @@
 // Os cenários da ponte falsa (?fake=<nome>): o estado que o "C++ de mentira" manda no `ready`.
 // Os dados imitam as telas do canvas. As datas são relativas ao momento em que a página abre (Hoje, Ontem).
-// (iPhone) Com `&plataforma=ios`, o mesmo cenário no modo iPhone (estadoDoIphone), com a agenda de exemplo.
+// (iPhone) Com `&plataforma=ios`, o mesmo cenário no modo iPhone (estadoDoIphone), com a agenda de exemplo e (iPhone 1.0) o
+// chat, com o `computador` "iPhone".
 // (0.2.0) Os cenários do chat (chat, chat-desligado, chat-sem-conta e chat-duas-contas) abrem na aba Chat; as conversas
 // vêm do servidor do chat (o de teste, pelo `chat=` da URL: fake.ts). O `mapa` é o `chat` aberto na aba Mapa.
 // (0.3.0) O vídeo: o `principal` vem com o vídeo ligado, como o app de fábrica (o H.264 e o VP8), e os cenários `video`,
@@ -114,10 +115,12 @@ export function entrarVazio(): AppState['entrar'] {
  */
 export function estadoDoIphone(state: AppState, permissao: AgendaPermission): AppState {
   const concedida = permissao === 'concedida';
-  // O estado do iPhone não tem o chat.
-  const { chat: _semChat, reuniao: _semReuniao, ...doPC } = state;
+  // O estado do iPhone não tem as reuniões. (iPhone 1.0) O chat vem sempre, como no núcleo, com o nome que o hospedeiro dá
+  // ao aparelho (o `computador` "iPhone"); fora dos cenários do chat, desligado e com a conta já conectada.
+  const { chat, reuniao: _semReuniao, ...doPC } = state;
   return {
     ...doPC,
+    chat: { ...(chat ?? { ligado: false, empresa: '', contaConectada: true }), computador: 'iPhone' },
     plataforma: 'ios',
     agenda: { permissao, vez: concedida ? 1 : 0, quantos: concedida ? AGENDA_DE_EXEMPLO.length : 0 },
     rotaAudio: 'iPhone',

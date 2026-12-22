@@ -45,8 +45,10 @@ const char kSheetOffline[] = "Sem conex\xc3\xa3o com a planilha. Fica a \xc3\xba
 const char kFileNotFound[] =
     "N\xc3\xa3o achei o arquivo. Confira o caminho e se este computador tem acesso \xc3\xa0 pasta.";
 const char kInvalidLink[] = "Use um link https:// ou o caminho de um arquivo.";
-// 0.2.0: o chatLink que o disco (ou o cifrador) recusou.
+// 0.2.0: o chatLink que o disco (ou o cifrador) recusou. (iPhone 1.0) No iPhone, o texto do Android (spec das telas novas
+// do iPhone, 16): o "computador" nao vale nele.
 const char kChatLinkFailed[] = "N\xc3\xa3o foi poss\xc3\xadvel ligar este computador ao chat.";
+const char kChatLinkFailedIPhone[] = "N\xc3\xa3o deu para ligar ao chat. Tente de novo.";
 
 std::string U8(const std::wstring& text) { return WideToUtf8(text); }
 std::wstring Wide(const std::string& text) { return Utf8ToWide(text); }
@@ -1069,7 +1071,7 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
             Log("chat: chatLink");
             if (!chat_.SetLink(ChatLink{command.chat.key, command.chat.company})) {
                 Log("chat.json: a chave do chat nao foi gravada");
-                Toast(kChatLinkFailed);
+                Toast(IPhone() ? kChatLinkFailedIPhone : kChatLinkFailed);
                 break;
             }
             // iPhone: a lista guardada e da ligacao de antes (outra chave): sai antes de qualquer nome vir dela.

@@ -251,6 +251,8 @@ export class ChatCliente {
   private avisoDaVolta: Map<number, number> | null = null;
   /** O estado do ramal contado ao chat (ramal.ts): ele sabe da conta em uso e de cada abertura e queda do canal. */
   private readonly avisoDoRamal: AvisoDoRamal;
+  /** (iPhone 1.0) O modo iPhone (o modoIphone), de mão única: as diferenças do celular (spec das telas novas, 6.2). */
+  private iphone = false;
 
   constructor(o: { bridge: Bridge; base: string }) {
     this.bridge = o.bridge;
@@ -281,9 +283,21 @@ export class ChatCliente {
     this.reavaliar();
   }
 
-  /** O cartão do administrador: o POST /api/v1/computadores com o código e, se o servidor ligou, o chatLink. */
+  /**
+   * (iPhone 1.0) O modo iPhone, de mão única: o main.tsx o liga no primeiro estado com `plataforma: "ios"`, antes do
+   * primeiro atualizar. Com ele, o aparelho se liga como celular.
+   */
+  modoIphone(): void {
+    this.iphone = true;
+  }
+
+  /**
+   * O cartão do administrador (e, no iPhone, a tela Chat da empresa): o POST /api/v1/computadores com o código e, se o
+   * servidor ligou, o chatLink. No iPhone, com o `tipo` `celular`.
+   */
   async ligarComputador(codigo: string): Promise<{ empresa: string }> {
-    const { chave, empresa } = await ligarComputador(this.base, codigo.trim(), this.resumo?.computador ?? '');
+    const tipo = this.iphone ? 'celular' : undefined;
+    const { chave, empresa } = await ligarComputador(this.base, codigo.trim(), this.resumo?.computador ?? '', tipo);
     this.bridge.send({ cmd: 'chatLink', chave, empresa });
     // A chave nova volta pela chatChave, como sempre. Ligado de novo depois de sair do chat (o estado continua com o
     // `ligado`), o cliente entra já com ela; senão, quando o estado chegar ligado.

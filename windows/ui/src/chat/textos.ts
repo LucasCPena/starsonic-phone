@@ -248,3 +248,24 @@ export function muitasTentativas(esperarSegundos: number): string {
     ? 'Muitas tentativas. Tente de novo daqui a 1 minuto.'
     : `Muitas tentativas. Tente de novo daqui a ${minutos} minutos.`;
 }
+
+// (iPhone 1.0) A ligação ao chat no iPhone: os textos do Android (settings/CompanyChatScreen.kt, chat/ChatLinker.kt,
+// SettingsFormat.kt e chat/telas/ChatTab.kt), com "este iPhone" no lugar de "este celular" (spec das telas novas, 16).
+export const LIGUE_ESTE_IPHONE = 'Ligue este iPhone ao chat da empresa para conversar com os colegas.';
+export const CHAT_DA_EMPRESA = 'Chat da empresa';
+export const LIGUE_ESTE_IPHONE_COM_O_CODIGO = 'Ligue este iPhone ao chat da sua empresa com o código que a Starsonic passou.';
+export const CODIGO_NAO_FICA_NO_IPHONE = 'O código não fica guardado no iPhone. Para tirar o iPhone do chat, fale com a Starsonic.';
+export const PARA_TIRAR_O_IPHONE = 'Para tirar o iPhone do chat, fale com a Starsonic.';
+export const ESTE_IPHONE_NAO_ESTA_LIGADO = 'Este iPhone não está ligado ao chat.';
+export const CODIGO_ERRADO = 'Esse código não existe. Confira o código que a Starsonic passou.';
+export const TENTATIVAS_ERRADAS = 'Muitas tentativas erradas. Espere uma hora e tente de novo.';
+export const SEM_INTERNET_TENTE = 'Sem internet. Confira a conexão e tente de novo.';
+export const NAO_DEU_PARA_LIGAR = 'Não deu para ligar ao chat. Tente de novo.';
+/** O placeholder do campo do código (o formato que a Starsonic passa). */
+export const FORMATO_DO_CODIGO = 'STAR-XXXX-XXXX';
+
+/** "Ligado ao chat da <empresa>.", com um ponto só no fim (uma empresa que já acaba em ponto não ganha outro). */
+export function ligadoAoChatDa(empresa: string): string {
+  const linha = `Ligado ao chat da ${empresa}`;
+  return linha.endsWith('.') ? linha : `${linha}.`;
+}

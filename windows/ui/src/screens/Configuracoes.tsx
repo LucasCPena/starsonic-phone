@@ -5,7 +5,8 @@
 // (iPhone) Só as Ligações: o bipe do fim da ligação, o "Bipe ao digitar" (o setSetting com o bipeTecla: cada tecla do
 // Teclado e do teclado da ligação faz o bipe de telefone dela) e o Atender automaticamente com o tempo. Sem as Contas (uma
 // conta só: o Editar conta e o Sair ficam no Menu), o Áudio (quem escolhe a saída é o iPhone), o Iniciar com o Windows e
-// os Contatos (a planilha da empresa).
+// os Contatos (a planilha da empresa). (iPhone 1.0) Antes das Ligações, o item "Chat da empresa" (o do Android): as linhas
+// do linhasDoChat e a seta; ele abre a tela Chat da empresa (ChatDaEmpresa.tsx).
 // (0.3.0) O vídeo (video/ConfigDoVideo.tsx) fica no cartão do Áudio, depois do Toque: o campo Câmera, o Testar a câmera e
 // a chave do H.264 da Cisco. O título do cartão é "Áudio e vídeo" com o vídeo ligado ou a chave do H.264 à vista, e
 // "Áudio" sem os dois.
@@ -13,13 +14,15 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { BackBar } from '../components/BackBar';
 import { Select, type Opcao } from '../components/Select';
 import { accountDot, accountTitle, autoAnswerLine, contactCount, readTime } from '../format';
-import { IconAlert, IconPencil, IconPlus } from '../icons';
+import { CHAT_DA_EMPRESA } from '../chat/textos';
+import { IconAlert, IconArrowRight, IconMessage, IconPencil, IconPlus } from '../icons';
 import { isIos } from '../plataforma';
 import type { AppState, AudioDevice, CompanyList } from '../state';
 import type { Send } from '../types';
 import { ConfigDoVideo } from '../video/ConfigDoVideo';
 import { videoDoApp } from '../video/estado';
 import { AUDIO_E_VIDEO } from '../video/textos';
+import { linhasDoChat } from './ChatDaEmpresa';
 
 interface Props {
   state: AppState;
@@ -27,6 +30,8 @@ interface Props {
   onBack(): void;
   onEditAccount(contaId: string): void;
   onAddAccount(): void;
+  /** (iPhone 1.0) O item "Chat da empresa": abre a tela dele. */
+  onChatDaEmpresa?(): void;
 }
 
 const PADRAO = 'Padrão do Windows';
@@ -151,7 +156,7 @@ function PlanilhaDaEmpresa({ empresa, send }: { empresa: CompanyList; send: Send
   );
 }
 
-export function Configuracoes({ state, send, onBack, onEditAccount, onAddAccount }: Props) {
+export function Configuracoes({ state, send, onBack, onEditAccount, onAddAccount, onChatDaEmpresa }: Props) {
   const { audio, atenderAutomatico: auto } = state;
   const ios = isIos(state);
   const saidas = useOutputDevices(!ios);
@@ -236,7 +241,27 @@ export function Configuracoes({ state, send, onBack, onEditAccount, onAddAccount
           </>
         )}
 
-        <h2 class="eyebrow" style={ios ? undefined : { marginTop: '4px' }}>
+        {ios && onChatDaEmpresa && (
+          <div class="card">
+            {/* A linha inteira abre a tela, como uma linha dos Ajustes do iPhone (a dos "Avisos de licença" do Sobre). */}
+            <button type="button" class="set-row set-abre" onClick={onChatDaEmpresa}>
+              <span class="tile" aria-hidden="true">
+                <IconMessage size="sm" />
+              </span>
+              <span class="row-main">
+                <span class="row-title set-title">{CHAT_DA_EMPRESA}</span>
+                {linhasDoChat(state).map((linha) => (
+                  <span key={linha} class="row-sub wrap">
+                    {linha}
+                  </span>
+                ))}
+              </span>
+              <IconArrowRight size="sm" class="muted" />
+            </button>
+          </div>
+        )}
+
+        <h2 class="eyebrow" style={ios && !onChatDaEmpresa ? undefined : { marginTop: '4px' }}>
           Ligações
         </h2>
         <div class="card">

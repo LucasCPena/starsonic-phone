@@ -281,9 +281,18 @@ async function pedirBytes(
   }
 }
 
-/** Liga o computador à empresa do código (o POST /api/v1/computadores, sem chave). A chave aparece só aqui. */
-export async function ligarComputador(base: string, codigo: string, computador: string): Promise<{ chave: string; empresa: string }> {
-  const r = (await pedir(base, null, 'POST', '/computadores', { codigo, computador })) as { chave?: unknown; empresa?: { nome?: unknown } } | null;
+/**
+ * Liga o computador à empresa do código (o POST /api/v1/computadores, sem chave). A chave aparece só aqui. (iPhone 1.0)
+ * O `tipo` `celular` liga o aparelho como celular (docs/chat-protocolo.md, seção 13); sem ele, o corpo é o de sempre.
+ */
+export async function ligarComputador(
+  base: string,
+  codigo: string,
+  computador: string,
+  tipo?: 'celular',
+): Promise<{ chave: string; empresa: string }> {
+  const corpo = tipo ? { codigo, computador, tipo } : { codigo, computador };
+  const r = (await pedir(base, null, 'POST', '/computadores', corpo)) as { chave?: unknown; empresa?: { nome?: unknown } } | null;
   const chave = r?.chave;
   const empresa = r?.empresa?.nome;
   if (typeof chave !== 'string' || typeof empresa !== 'string') throw new ErroChat(500, 'servidor');

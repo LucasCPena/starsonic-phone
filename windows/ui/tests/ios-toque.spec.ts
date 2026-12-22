@@ -4,7 +4,11 @@
 // Um alvo fora dos 44 px só passa com o motivo escrito na lista SEM_44, abaixo: um alvo novo esquecido falha. As áreas
 // também não se cobrem (cada toque cai no alvo que a pessoa vê). Num tema só: o tema não muda as medidas.
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { baseDoChat, ligarCelular, novaEmpresa } from './chat/servidor';
 import { abrirIos, alvosDeToque, areasQueSeCobrem, medirAreas, menoresQue44, noIphone, TAMANHOS_IPHONE, type TamanhoIphone } from './ios-helpers';
+
+// (iPhone 1.0) As telas do chat falam com o servidor do chat de teste (127.0.0.1:4180), que o CSP da página não deixa.
+test.use({ bypassCSP: true });
 
 /**
  * Os alvos que ficam fora dos 44 px, cada um com a tela, o nome do alvo (o das mensagens: o aria-label, o texto ou o
@@ -28,6 +32,13 @@ async function abrirMenu(page: Page, tamanho: TamanhoIphone): Promise<void> {
 async function abrirContatos(page: Page): Promise<void> {
   await page.getByRole('navigation', { name: 'Seções' }).getByRole('button', { name: 'Contatos', exact: true }).click();
   await expect(page.getByRole('main', { name: 'Contatos' })).toBeVisible();
+}
+
+/** (iPhone 1.0) O iPhone ligado ao chat de uma empresa nova do servidor de teste, como a Recepção (2001). */
+async function ligadoAoChat(page: Page, tamanho: TamanhoIphone): Promise<void> {
+  const { codigo } = await novaEmpresa('ACME Comércio Ltda');
+  const { chave } = await ligarCelular(codigo, 'iPhone');
+  await abrirIos(page, 'chat', tamanho, { parametros: { chat: baseDoChat(), chave, ramal: '2001', nome: 'Recepção' } });
 }
 
 async function naLigacao(page: Page, tamanho: TamanhoIphone, cenario: string, abrirPainel?: string): Promise<Locator> {
@@ -149,6 +160,34 @@ const TELAS: Array<[nome: string, abrir: AbrirTela]> = [
   ['duas ligações', (page, t) => naLigacao(page, t, 'duas-ligacoes')],
   ['a consulta', (page, t) => naLigacao(page, t, 'consulta')],
   ['a conferência', (page, t) => naLigacao(page, t, 'conferencia')],
+  [
+    'Chat (convite)',
+    async (page, t) => {
+      await abrirIos(page, 'chat-desligado', t);
+      await expect(page.getByRole('main', { name: 'Chat' }).getByRole('button', { name: 'Ligar ao chat', exact: true })).toBeVisible();
+      return page.locator('body');
+    },
+  ],
+  [
+    'Chat da empresa',
+    async (page, t) => {
+      await abrirIos(page, 'chat-desligado', t);
+      await page.getByRole('main', { name: 'Chat' }).getByRole('button', { name: 'Ligar ao chat', exact: true }).click();
+      await expect(page.getByLabel('Código da empresa', { exact: true })).toBeVisible();
+      return page.locator('body');
+    },
+  ],
+  [
+    'Chat da empresa (ligado)',
+    async (page, t) => {
+      await ligadoAoChat(page, t);
+      await botao(page, 'Menu').click();
+      await page.getByRole('menuitem', { name: 'Configurações' }).click();
+      await page.getByRole('button', { name: /^Chat da empresa/ }).click();
+      await expect(page.getByText('Para tirar o iPhone do chat, fale com a Starsonic.', { exact: true })).toBeVisible();
+      return page.locator('body');
+    },
+  ],
 ];
 
 for (const tamanho of TAMANHOS_IPHONE) {

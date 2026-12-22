@@ -699,7 +699,8 @@ download dos arquivos.
 
 - `Arquivo expirado`: o download respondeu 410 (o executável manda pelo `DesktopApp::Notify`).
 - `Não foi possível baixar o arquivo.`: qualquer outro erro do download (também pelo `Notify`).
-- `Não foi possível ligar este computador ao chat.`: o `chatLink` não gravou.
+- `Não foi possível ligar este computador ao chat.`: o `chatLink` não gravou. No iPhone, o texto do Android: `Não deu
+  para ligar ao chat. Tente de novo.`.
 
 ## A sala de vídeo (0.4.0)
 

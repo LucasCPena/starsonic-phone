@@ -46,12 +46,17 @@
 // `salaEmCima`, só no Windows) toma o lugar da tela da ligação na janela normal (sala/TelaDaSala.tsx). Com você fora dela
 // (a ligação de fora atendida, ou a sala de volta ainda em espera: o `foraDaSala`), a faixa "Você está fora da sala"
 // (sala/FaixaForaDaSala.tsx) fica entre a barra da ligação e a tela; com a sala embaixo, a tela é a de uma ligação, sem o Chat.
+// (iPhone 1.0) O chat no iPhone (spec das telas novas do iPhone, 6.2): o primeiro estado do iPhone liga o modo iPhone do
+// cliente do chat (o modoIphone, antes do primeiro atualizar). A aba Chat é a quarta, também fora do chat: aí ela mostra
+// o convite (chat/telas/Convite.tsx), cujo "Ligar ao chat" abre Configurações → Chat da empresa (a vista chatEmpresa,
+// screens/ChatDaEmpresa.tsx), como o item dela nas Configurações.
 import { render, type JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { createBridge } from './bridge';
 import { ChatCliente } from './chat/cliente';
 import { enderecoDoChat } from './chat/endereco';
 import { Conversa } from './chat/telas/Conversa';
+import { Convite } from './chat/telas/Convite';
 import { Lista } from './chat/telas/Lista';
 import { Membros } from './chat/telas/Membros';
 import { NovaConversa } from './chat/telas/NovaConversa';
@@ -83,6 +88,7 @@ import { Admin } from './screens/Admin';
 import { Agenda } from './screens/Agenda';
 import { AtalhoForm } from './screens/AtalhoForm';
 import { Atalhos, FOCO_TITULO } from './screens/Atalhos';
+import { ChatDaEmpresa } from './screens/ChatDaEmpresa';
 import { Configuracoes } from './screens/Configuracoes';
 import { ContatoForm } from './screens/ContatoForm';
 import { Contatos } from './screens/Contatos';
@@ -235,7 +241,10 @@ function App() {
         const iphone = isIos(msg.state);
         // (iPhone) No primeiro estado do modo iPhone, antes de a primeira tela dele ser desenhada, a página vai até as
         // bordas da tela e fica sem o zoom.
-        if (iphone && !noIphone.current) applyIphoneViewport();
+        if (iphone && !noIphone.current) {
+          applyIphoneViewport();
+          chatCliente.modoIphone();
+        }
         noIphone.current = iphone;
         saidas.current = { toque: msg.state.audio.toque, altoFalante: msg.state.audio.altoFalante };
         setState(msg.state);
@@ -1007,9 +1016,15 @@ function App() {
           onBack={voltarAoTeclado}
           onEditAccount={(contaId) => setView({ kind: 'conta', contaId, back: view })}
           onAddAccount={() => setView({ kind: 'conta', back: view })}
+          onChatDaEmpresa={ios ? () => setView({ kind: 'chatEmpresa', back: view }) : undefined}
         />
       );
       break;
+    case 'chatEmpresa': {
+      const daVista = view;
+      conteudo = <ChatDaEmpresa state={state} cliente={chatCliente} onBack={() => setView(daVista.back)} />;
+      break;
+    }
     case 'sobre':
       conteudo = <Sobre versao={state.versao} send={send} onBack={voltarAoTeclado} ios={ios} onLicencas={() => setView({ kind: 'licencas', back: view })} />;
       break;
@@ -1200,16 +1215,20 @@ function App() {
           ))}
         {/* (0.2.0) A busca e o menu da lista são da pessoa: com outra pessoa (a troca de conta), a lista começa de
         novo; a chave não muda quando o chat acaba de entrar (de nenhuma pessoa para a primeira). */}
-        {tab === 'chat' && (
-          <Lista
-            key={chaveDaLista}
-            vista={vistaChat}
-            onNovaConversa={() => setView({ kind: 'chatNova', back: view })}
-            onNovoGrupo={() => setView({ kind: 'chatNovoGrupo', back: view })}
-            onAbrir={abrirConversa}
-            onFecharAviso={() => chatCliente.dispensarComputadorNovo()}
-          />
-        )}
+        {/* (iPhone 1.0) Fora do chat (também tirado dele, o `fora`), o convite no lugar da lista. */}
+        {tab === 'chat' &&
+          (ios && (state.chat?.ligado !== true || vistaChat.situacao === 'fora') ? (
+            <Convite onLigar={() => setView({ kind: 'chatEmpresa', back: { kind: 'tab', tab: 'chat' } })} />
+          ) : (
+            <Lista
+              key={chaveDaLista}
+              vista={vistaChat}
+              onNovaConversa={() => setView({ kind: 'chatNova', back: view })}
+              onNovoGrupo={() => setView({ kind: 'chatNovoGrupo', back: view })}
+              onAbrir={abrirConversa}
+              onFecharAviso={() => chatCliente.dispensarComputadorNovo()}
+            />
+          ))}
         {tab === 'reunioes' && (
           <AbaReunioes
             vista={vistaReunioes}

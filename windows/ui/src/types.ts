@@ -30,4 +30,6 @@ export type View =
   | { kind: 'chatMembros'; conversa: number; back: View }
   | { kind: 'chatPor'; conversa: number; back: View }
   /** (Reuniões) A Nova reunião, no lugar das abas. */
-  | { kind: 'reuniaoNova'; back: View };
+  | { kind: 'reuniaoNova'; back: View }
+  /** (iPhone 1.0) Configurações → Chat da empresa (também pelo convite da aba Chat). */
+  | { kind: 'chatEmpresa'; back: View };

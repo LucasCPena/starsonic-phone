@@ -43,13 +43,15 @@ export function noIphone(tamanho: TamanhoIphone) {
 /**
  * Abre o cenário da ponte falsa no modo iPhone, no viewport do tamanho com o toque e o modo móvel, e põe a área segura
  * do tamanho nas variáveis --safe-* do style do :root. `agenda`: a permissão dos contatos (sem ela, concedida);
- * `abrir`: um `abrir` pedido antes do `ready` (o app aberto pelo aviso da perdida), que vem no `ready`.
+ * `abrir`: um `abrir` pedido antes do `ready` (o app aberto pelo aviso da perdida), que vem no `ready`. (iPhone 1.0)
+ * `parametros`: mais parâmetros da URL, os da ponte falsa (a `chave`, o `ramal`, o `nome`) e o `chat` do endereço do
+ * servidor do chat de teste.
  */
 export async function abrirIos(
   page: Page,
   cenario: string,
   tamanho: TamanhoIphone,
-  opcoes: { agenda?: AgendaPermission; abrir?: 'recentes' } = {},
+  opcoes: { agenda?: AgendaPermission; abrir?: 'recentes'; parametros?: Record<string, string> } = {},
 ): Promise<void> {
   expect(page.viewportSize(), 'o viewport do tamanho: o describe usa o test.use(noIphone(tamanho))').toEqual({
     width: tamanho.largura,
@@ -57,7 +59,8 @@ export async function abrirIos(
   });
   const agenda = opcoes.agenda ? `&agenda=${opcoes.agenda}` : '';
   const abrir = opcoes.abrir ? `&abrir=${opcoes.abrir}` : '';
-  await page.goto(`/index.html?fake=${cenario}&plataforma=ios${agenda}${abrir}`);
+  const mais = opcoes.parametros ? `&${new URLSearchParams(opcoes.parametros)}` : '';
+  await page.goto(`/index.html?fake=${cenario}&plataforma=ios${agenda}${abrir}${mais}`);
   await expect(page.locator('body[data-pronto]')).toHaveCount(1);
   expect(await page.evaluate(() => navigator.maxTouchPoints), 'o toque: o describe usa o test.use(noIphone(tamanho))').toBeGreaterThan(0);
   await page.evaluate(({ topo, base }) => {

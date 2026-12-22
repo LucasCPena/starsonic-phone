@@ -14,7 +14,8 @@
 // ele, RECEPCAO-01), e `&ramal=` e `&nome=` a conta em uso. O `chat=` (o endereço do chat de teste) é da interface
 // (chat/endereco.ts). O chatKey responde com a chatChave, o chatLink guarda a chave e liga, o chatUnlink desliga; a
 // conta que registra (a escolhida nas contas, a do Entrar) fica conectada aqui. Depois de cada `ready`, a `janela` vem
-// com `frente: true`. (iPhone) Sem o chat, e os comandos dele são recusados.
+// com `frente: true`. (iPhone 1.0) O chat vale também no iPhone, com o `computador` "iPhone": os comandos dele, e a `janela`
+// no `ready`, depois da agenda e antes do `abrir`.
 // (0.3.0) O vídeo: o `video` do estado e o `video` de cada cartão seguem os comandos como o núcleo (docs/ponte-windows.md,
 // "Vídeo (0.3.0)" e "O vídeo na ligação"): as escolhas do vídeo, o H.264 que baixa (1 s) e instala, o teste da câmera, o
 // modo da janela, a câmera na ligação e o cartão Vídeo do administrador. O `noticeHeight` só fica no `__comandos`. O
@@ -529,11 +530,12 @@ export function createFakeWebview(name: string): { webview: WebviewLike; view: F
     if (handleCall(command)) return;
     switch (command.cmd) {
       case 'ready':
-        // (iPhone) O estado, a agenda (com uma lista desde a abertura: `vez` > 0) e o `abrir` pedido antes, nesta ordem;
-        // nada de toque nem da lista da empresa.
+        // (iPhone) O estado, a agenda (com uma lista desde a abertura: `vez` > 0), (iPhone 1.0) a janela na frente e o
+        // `abrir` pedido antes, nesta ordem; nada de toque.
         if (ios) {
           publish();
           if (state.agenda && state.agenda.vez > 0) mandarAgenda(state.agenda.vez, agendaAtual.contatos);
+          deliver({ v: 1, type: 'janela', frente: true } satisfies IncomingMessage);
           if (abrirNoReady) {
             abrirNoReady = false;
             deliver({ v: 1, type: 'abrir', tela: 'recentes' } satisfies IncomingMessage);
@@ -553,18 +555,18 @@ export function createFakeWebview(name: string): { webview: WebviewLike; view: F
         break;
       case 'chatKey':
         // (0.2.0) A chave guardada, só na resposta ("" e "" fora do chat).
-        if (ios || !state.chat) break;
+        if (!state.chat) break;
         deliver({ v: 1, type: 'chatChave', chave: chaveDoChat, empresa: chaveDoChat ? state.chat.empresa : '' } satisfies IncomingMessage);
         break;
       case 'chatLink':
         // Como o C++: a chave de 43 caracteres de [A-Za-z0-9_-] e a empresa de 1 a 80, no lugar das de antes.
-        if (ios || !state.chat || !CHAVE_DO_CHAT.test(String(command.chave)) || typeof command.empresa !== 'string') break;
+        if (!state.chat || !CHAVE_DO_CHAT.test(String(command.chave)) || typeof command.empresa !== 'string') break;
         if ([...command.empresa].length < 1 || [...command.empresa].length > 80) break;
         chaveDoChat = String(command.chave);
         change({ chat: { ...state.chat, ligado: true, empresa: command.empresa } });
         break;
       case 'chatUnlink':
-        if (ios || !state.chat) break;
+        if (!state.chat) break;
         chaveDoChat = '';
         change({ chat: { ...state.chat, ligado: false, empresa: '' } });
         break;

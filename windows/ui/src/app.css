@@ -1630,8 +1630,16 @@ html.aviso-doc, .aviso-doc body { width: 100%; height: 100%; margin: 0; overflow
 /* O Sobre: a linha "Avisos de licença" inteira é o botão, com a seta, como uma linha dos Ajustes do iPhone. Na linha do
    telefone, o Ligar e o WhatsApp ficam na linha do número, e o horário embaixo dela, na largura toda (ao lado dos dois
    botões, ele quebrava em três linhas). */
-.about-avisos { width: 100%; border: 0; border-radius: 10px; background: transparent; font: inherit; color: inherit;
+.about-avisos, .set-abre { width: 100%; border: 0; border-radius: 10px; background: transparent; font: inherit; color: inherit;
   text-align: left; }
+/* (iPhone 1.0) Configurações → Chat da empresa (ChatDaEmpresa.tsx), a tela do Android: o texto forte de 14,5 px, a ajuda
+   de 13 px e, fora do chat, o Ligar ao chat no fim da tela (sem espaço, logo depois dos campos, e a tela rola). */
+.chat-empresa { gap: 14px; }
+.chat-empresa-form { flex: 1 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.chat-empresa-linhas { display: flex; flex-direction: column; gap: 4px; }
+.chat-empresa-linha { margin: 0; font-size: 14.5px; line-height: 1.4; color: var(--text-strong); }
+.chat-empresa-ajuda { margin: 0; font-size: 13px; line-height: 1.4; color: var(--text-muted); }
+.chat-empresa-ligar { margin-top: auto; height: 48px; font-size: 15px; }
 .win[data-plataforma="ios"] .about-telefone { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; row-gap: 2px; }
 .win[data-plataforma="ios"] .about-telefone .row-main { display: contents; }
 .win[data-plataforma="ios"] .about-telefone .tile { grid-column: 1; grid-row: 1 / span 2; }

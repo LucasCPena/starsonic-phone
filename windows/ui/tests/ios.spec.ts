@@ -30,22 +30,23 @@ for (const tamanho of TAMANHOS_IPHONE) {
         await expect(page.locator('.titlebar')).toHaveCount(0);
         await expect(page.locator('.resize-zone')).toHaveCount(0);
         await expect(page.getByRole('button', { name: 'Atalhos' })).toHaveCount(0);
-        await expect(page.locator('.nav button')).toHaveCount(3);
+        await expect(page.locator('.nav button')).toHaveCount(4);
         await expect(page.locator('.win')).toHaveAttribute('data-plataforma', 'ios');
-        // Teclado, Recentes e Contatos, sem as teclas do PC, em três colunas de ponta a ponta (e sem o desenho do canto
-        // de redimensionar).
+        // Teclado, Recentes, Contatos e (iPhone 1.0) Chat, sem as teclas do PC, em quatro colunas de ponta a ponta (e sem o
+        // desenho do canto de redimensionar).
         const nav = page.getByRole('navigation', { name: 'Seções' });
         const abas = await nav.locator('button.tab').evaluateAll((bs) => bs.map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-keyshortcuts')]));
         expect(abas).toEqual([
           ['Teclado', null],
           ['Recentes', null],
           ['Contatos', null],
+          ['Chat', null],
         ]);
         const colunas = await nav.evaluate((n) => {
           const s = getComputedStyle(n);
           const r = n.getBoundingClientRect();
           const bs = Array.from(n.querySelectorAll('button.tab'), (b) => b.getBoundingClientRect());
-          return { inicio: r.left + parseFloat(s.paddingLeft), fim: r.right - parseFloat(s.paddingRight), primeira: bs[0].left, ultima: bs[2].right };
+          return { inicio: r.left + parseFloat(s.paddingLeft), fim: r.right - parseFloat(s.paddingRight), primeira: bs[0].left, ultima: bs[3].right };
         });
         expect(colunas.primeira).toBeCloseTo(colunas.inicio, 0);
         expect(colunas.ultima).toBeCloseTo(colunas.fim, 0);
@@ -253,10 +254,15 @@ for (const tamanho of TAMANHOS_IPHONE) {
         }
       });
 
-      test('Configurações shows only Ligações, with Bipe ao digitar', async ({ page }) => {
+      test('Configurações shows Chat da empresa and Ligações, with Bipe ao digitar', async ({ page }) => {
         await abrirIos(page, 'configuracoes', tamanho);
         await expect(page.getByRole('heading', { name: 'Configurações', level: 1 })).toBeVisible();
-        // Só a parte Ligações: o bipe do fim, o Bipe ao digitar (com a ajuda) e o Atender automaticamente com o tempo.
+        // (iPhone 1.0) O item Chat da empresa, antes das Ligações, com a linha de fora do chat.
+        const itemDoChat = page.getByRole('button', { name: /^Chat da empresa/ });
+        await expect(itemDoChat.locator('.row-sub')).toHaveText(['Este iPhone não está ligado ao chat.']);
+        const ordem = await page.locator('.body').evaluate((b) => Array.from(b.querySelectorAll('.card, h2.eyebrow'), (e) => e.textContent?.trim().slice(0, 15)));
+        expect(ordem.slice(0, 2)).toEqual(['Chat da empresa', 'Ligações']);
+        // A parte Ligações: o bipe do fim, o Bipe ao digitar (com a ajuda) e o Atender automaticamente com o tempo.
         await expect(page.locator('h2.eyebrow')).toHaveText(['Ligações']);
         const bipeFim = page.getByRole('switch', { name: 'Bipe quando a ligação cai ou termina' });
         const bipeTecla = page.getByRole('switch', { name: 'Bipe ao digitar' });
@@ -296,6 +302,21 @@ for (const tamanho of TAMANHOS_IPHONE) {
         await esperarComando(page, { cmd: 'setAutoAnswer', on: true, segundos: 5 });
         await verTextos(page, ['Depois de 5 segundos tocando']);
         expect((await comandos(page)).filter((c) => c.cmd === 'setAudio' || c.chave === 'iniciarComWindows')).toEqual([]);
+      });
+
+      test('the Chat invite and Chat da empresa keep the safe area and pass axe', async ({ page }) => {
+        // (iPhone 1.0) A aba Chat fora do chat: o convite e o Ligar ao chat, que abre a tela Chat da empresa.
+        await abrirIos(page, 'chat-desligado', tamanho);
+        const aba = page.getByRole('main', { name: 'Chat' });
+        await expect(aba.getByText('Ligue este iPhone ao chat da empresa para conversar com os colegas.', { exact: true })).toBeVisible();
+        await dentroDaAreaSegura(page, ['.brand', '.chat-vazio', '.nav']);
+        await semViolacoesSerias(page);
+        await capturarIos(page, 'chat-convite', tamanho, tema);
+        await aba.getByRole('button', { name: 'Ligar ao chat', exact: true }).click();
+        await expect(page.getByRole('heading', { name: 'Chat da empresa', level: 1 })).toBeVisible();
+        await dentroDaAreaSegura(page, ['.bar', '.chat-empresa']);
+        await semViolacoesSerias(page);
+        await capturarIos(page, 'chat-da-empresa', tamanho, tema);
       });
 
       test('Sobre shows the iPhone licenses, calls the support and opens the notices', async ({ page }) => {
@@ -405,7 +426,7 @@ for (const tamanho of TAMANHOS_IPHONE) {
           ['Apagar', page.getByRole('button', { name: 'Apagar' })],
           ...TECLAS.map((t): [string, Locator] => [`tecla ${t}`, page.locator('.keys').getByRole('button', { name: t, exact: true })]),
           ['a sugestão da Ana Souza', page.locator('.suggest')],
-          ...['Teclado', 'Recentes', 'Contatos'].map((n): [string, Locator] => [`a aba ${n}`, nav.getByRole('button', { name: n, exact: true })]),
+          ...['Teclado', 'Recentes', 'Contatos', 'Chat'].map((n): [string, Locator] => [`a aba ${n}`, nav.getByRole('button', { name: n, exact: true })]),
         ]);
         // O Apagar com o desenho de sempre: redondo, de 32 px no Compacto e de 40 no Normal.
         expect(tamanhoDe(teclado[0].desenho)).toEqual(compacto ? [32, 32] : [40, 40]);
