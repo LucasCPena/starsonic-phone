@@ -36,7 +36,10 @@
 //   da Task 5.
 // - (iPhone 1.0) O modo iPhone (o modoIphone, de mão única): o aparelho se liga como celular; o 401 (e o `fora`) manda
 //   também o chatUnlink, uma vez por saída, e o estado desligado leva ao `desligado` (o convite da aba Chat); e o estado
-//   do ramal não é contado ao chat (o avisoDoRamal não sabe da conta nem do canal).
+//   do ramal não é contado ao chat (o avisoDoRamal não sabe da conta nem do canal). Os avisos: o chatNotify só sai com o
+//   app na frente e a conversa fechada (o do computador novo, só com o app na frente), e nunca o da volta de uma queda
+//   (com o app fora da tela, quem avisa é a Apple); o chatClearNotices é do AvisosDoIphone (avisosDoIphone.ts), a cada
+//   vista nova e a cada `janela`.
 // - (Reuniões) O `pedir` e o `assinarSessao` abrem a sessão ao cliente das reuniões (reunioes/cliente.ts): um pedido
 //   como a pessoa da vez, e os eventos das reuniões, cada conexão dos eventos e cada parada. Os eventos das reuniões
 //   não entram na lista de conversas.
@@ -47,6 +50,7 @@ import { Aberta, type Miniatura } from './aberta';
 import { criarApi, ehChave, ErroChat, ligarComputador, type ApiChat } from './api';
 import { Envios, SEM_PENDENTES, type Pendente } from './envios';
 import { conectarEventos, esperaDaVez, esperaDoLimite } from './eventos';
+import { AvisosDoIphone } from './avisosDoIphone';
 import { criarAvisoDoRamal, type AvisoDoRamal } from './ramal';
 import { textoDoAviso, tituloDoAviso } from './formato';
 import { CHAT, computadorNovo } from './textos';
@@ -256,6 +260,8 @@ export class ChatCliente {
   private readonly avisoDoRamal: AvisoDoRamal;
   /** (iPhone 1.0) O modo iPhone (o modoIphone), de mão única: as diferenças do celular (spec das telas novas, 6.2). */
   private iphone = false;
+  /** (iPhone 1.0) As notificações que o iPhone tira (o chatClearNotices); null fora do modo iPhone. */
+  private avisosDoIphone: AvisosDoIphone | null = null;
 
   constructor(o: { bridge: Bridge; base: string }) {
     this.bridge = o.bridge;
@@ -290,10 +296,12 @@ export class ChatCliente {
   /**
    * (iPhone 1.0) O modo iPhone, de mão única: o main.tsx o liga no primeiro estado com `plataforma: "ios"`, antes do
    * primeiro atualizar. Com ele, o aparelho se liga como celular, a chave que não vale mais é esquecida (o chatUnlink do
-   * sairDoChat) e o estado do ramal não é contado ao chat.
+   * sairDoChat), o estado do ramal não é contado ao chat e os avisos seguem as regras do iPhone.
    */
   modoIphone(): void {
+    if (this.iphone) return;
     this.iphone = true;
+    this.avisosDoIphone = new AvisosDoIphone((conversa) => this.bridge.send({ cmd: 'chatClearNotices', conversa }));
   }
 
   /**
@@ -585,8 +593,8 @@ export class ChatCliente {
       },
       conectou: desta(() => {
         // Depois de uma queda (de qualquer tamanho: o app pode tê-la visto só agora), a releitura avisa o que chegou
-        // durante ela e ainda é recente.
-        if (this.queda) this.avisoDaVolta = this.queda;
+        // durante ela e ainda é recente. (iPhone 1.0) No iPhone, não: o que chegou na queda, quem avisa é a Apple.
+        if (this.queda && !this.iphone) this.avisoDaVolta = this.queda;
         this.queda = null;
         this.eventosNoAr = true;
         this.semEventos = false;
@@ -699,7 +707,10 @@ export class ChatCliente {
     }
     if (e.tipo === 'computadorNovo') {
       this.mudar({ computadorNovo: e.computador });
-      this.bridge.send({ cmd: 'chatNotify', conversa: 0, titulo: CHAT, texto: computadorNovo(e.computador) });
+      // (iPhone 1.0) No iPhone, o aviso só com o app na frente.
+      if (!this.iphone || this.frente) {
+        this.bridge.send({ cmd: 'chatNotify', conversa: 0, titulo: CHAT, texto: computadorNovo(e.computador) });
+      }
       return;
     }
     const entrou = this.aplicarNaLista(e, api);
@@ -821,16 +832,22 @@ export class ChatCliente {
    */
   private avisar(m: Mensagem): void {
     if (m.tipo === 'aviso' || m.autor?.id === this.v.eu?.id || this.lidaNaHora(m.conversa)) return;
+    // (iPhone 1.0) No iPhone, só com o app na frente e a conversa fechada: com o app fora da tela, quem avisa é a Apple.
+    if (this.iphone && (!this.frente || this.aberta?.id === m.conversa)) return;
     // A conversa nova chega antes da primeira mensagem dela (o evento `conversa`).
     const c = this.v.conversas.find((x) => x.id === m.conversa);
     if (c) this.bridge.send({ cmd: 'chatNotify', conversa: m.conversa, titulo: tituloDoAviso(c, m), texto: textoDoAviso(m) });
   }
 
-  /** A janela foi para a frente ou saiu dela. Na frente, a aberta passa a ser lida (as não lidas dela saem no mudar). */
+  /**
+   * A janela foi para a frente ou saiu dela. Na frente, a aberta passa a ser lida (as não lidas dela saem no mudar).
+   * (iPhone 1.0) O AvisosDoIphone ouve também a janela sem vista nova: o que ficou para a frente sai agora.
+   */
   private mudouAJanela(frente: boolean): void {
     if (frente === this.frente) return;
     this.frente = frente;
     this.mudar({});
+    this.avisosDoIphone?.vista(this.v.eu?.id ?? null, this.v.conversas, this.frente);
     this.aberta?.ler();
   }
 
@@ -945,6 +962,8 @@ export class ChatCliente {
       this.numero = v.naoLidas;
       this.bridge.send({ cmd: 'chatBadge', n: v.naoLidas });
     }
+    // (iPhone 1.0) As notificações das conversas lidas, e o 0 da troca de pessoa.
+    this.avisosDoIphone?.vista(v.eu?.id ?? null, v.conversas, this.frente);
     for (const f of [...this.ouvintes]) f();
   }
 }

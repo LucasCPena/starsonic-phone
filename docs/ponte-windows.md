@@ -1448,7 +1448,13 @@ registro da conta põe nele o par `servidor|ramal` (o `chat.contaConectada`). As
   a chave, e o estado desligado mostra o convite da aba Chat;
 - o iPhone não diz o estado do ramal (o `PUT /api/v1/computadores/eu/ramal`), e as reuniões e o mapa não sobem nele:
   nenhum pedido deles sai do iPhone;
-- o `abrir` do chat leva à conversa, ou à aba Chat com a `conversa` 0 ou uma que a lista não tem, como no Windows.
+- o `abrir` do chat leva à conversa, ou à aba Chat com a `conversa` 0 ou uma que a lista não tem, como no Windows;
+- o `chatNotify` só sai com o app na frente e a conversa fechada (o do computador novo, só com o app na frente), e nunca
+  depois de uma queda dos eventos: o que chegou com o app fora da tela, ou durante a queda, quem avisa é a Apple;
+- o `chatClearNotices` sai, com o app na frente, para cada conversa lida (as não lidas em 0) com uma última mensagem
+  mais nova que a da última vez: a conversa lida aqui ou em outro aparelho e, na primeira lista, cada conversa já lida,
+  uma vez. Fora da frente, fica para a próxima `janela` na frente. A troca de pessoa, o Sair e a saída do chat mandam a
+  `conversa` 0; a abertura do app, não.
 
 ### A lista da empresa no iPhone
 

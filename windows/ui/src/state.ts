@@ -491,15 +491,17 @@ export type Command =
   | { cmd: 'allowContacts' }
   | { cmd: 'audioRoute' }
   | { cmd: 'keyTone'; tecla: string }
-  /** (0.2.0; o iPhone recusa) O chat: pedir a chave (a resposta vem na `chatChave`), ligar e desligar o computador, o
-   *  aviso do Windows (`conversa` 0: o clique abre a aba Chat), o número no ícone da barra de tarefas e o download de
-   *  um arquivo com a chave guardada. Os limites são do docs/ponte-windows.md ("Os comandos do chat"). */
+  /** (0.2.0; desde o iPhone 1.0, também no iPhone) O chat: pedir a chave (a resposta vem na `chatChave`), ligar e
+   *  desligar o computador, o aviso do Windows (`conversa` 0: o clique abre a aba Chat), o número no ícone da barra de
+   *  tarefas e o download de um arquivo com a chave guardada. Os limites são do docs/ponte-windows.md ("Os comandos do
+   *  chat"). (iPhone 1.0; só do iPhone) Tirar as notificações do chat de uma conversa (`conversa` 0: todas). */
   | { cmd: 'chatKey' }
   | { cmd: 'chatLink'; chave: string; empresa: string }
   | { cmd: 'chatUnlink' }
   | { cmd: 'chatNotify'; conversa: number; titulo: string; texto: string }
   | { cmd: 'chatBadge'; n: number }
   | { cmd: 'chatDownload'; arquivo: string; nome: string }
+  | { cmd: 'chatClearNotices'; conversa: number }
   /** (reuniões; o iPhone recusa) Abrir a reunião no navegador (o passe é opcional), o pedido que o aviso mostra
    *  (sem o `pedido`, nenhum), a resposta da página do aviso e o clique fora dos botões do aviso. */
   | { cmd: 'reuniaoNavegador'; codigo: string; passe?: string }

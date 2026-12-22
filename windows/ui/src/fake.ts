@@ -15,7 +15,7 @@
 // (chat/endereco.ts). O chatKey responde com a chatChave, o chatLink guarda a chave e liga, o chatUnlink desliga; a
 // conta que registra (a escolhida nas contas, a do Entrar) fica conectada aqui. Depois de cada `ready`, a `janela` vem
 // com `frente: true`. (iPhone 1.0) O chat vale também no iPhone, com o `computador` "iPhone": os comandos dele, e a `janela`
-// no `ready`, depois da agenda e antes do `abrir`.
+// no `ready`, depois da agenda e antes do `abrir`. O `chatClearNotices` só fica no `__comandos`.
 // (0.3.0) O vídeo: o `video` do estado e o `video` de cada cartão seguem os comandos como o núcleo (docs/ponte-windows.md,
 // "Vídeo (0.3.0)" e "O vídeo na ligação"): as escolhas do vídeo, o H.264 que baixa (1 s) e instala, o teste da câmera, o
 // modo da janela, a câmera na ligação e o cartão Vídeo do administrador. O `noticeHeight` só fica no `__comandos`. O
@@ -665,7 +665,9 @@ export function createFakeWebview(name: string): { webview: WebviewLike; view: F
       case 'chatNotify':
       case 'chatBadge':
       case 'chatDownload':
-        // O aviso do Windows, o número no ícone e o download são do executável: as specs só olham o comando.
+      case 'chatClearNotices':
+        // O aviso do Windows, o número no ícone, o download e (iPhone 1.0) o tirar das notificações são do executável: as
+        // specs só olham o comando.
         break;
       case 'importContacts':
       case 'exportContacts':
