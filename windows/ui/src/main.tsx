@@ -57,6 +57,7 @@
 // empresa mostra a hora da última leitura boa.
 import { render, type JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { prepararAListaDaEmpresa } from './agenda-com-a-empresa';
 import { createBridge } from './bridge';
 import { ChatCliente } from './chat/cliente';
 import { enderecoDoChat } from './chat/endereco';
@@ -174,6 +175,8 @@ function mesmaAgenda(a: AgendaContact[], b: AgendaContact[]): boolean {
 
 /** (iPhone) Um estado do iPhone sem o `agenda` (fora do contrato): a aba fica como sem a permissão. */
 const SEM_AGENDA: AgendaSummary = { permissao: 'pendente', vez: 0, quantos: 0 };
+/** (iPhone 1.0) A lista da empresa da tela da ligação do iPhone: nenhuma. */
+const SEM_LISTA_DA_EMPRESA: CompanyContact[] = [];
 
 function initialView(): View {
   const v = bridge.initialView;
@@ -272,6 +275,9 @@ function App() {
         setDaEmpresa((atual) =>
           msg.vez > atual.vez ? { vez: msg.vez, contatos: mesmaLista(atual.contatos, msg.contatos) ? atual.contatos : msg.contatos } : atual,
         );
+        // (iPhone 1.0) A lista fica pronta para a aba Contatos (a ordem de até 10.000 contatos) quando chega, e não quando a
+        // aba abre.
+        if (noIphone.current) prepararAListaDaEmpresa(msg.contatos);
       } else if (msg.type === 'agenda') {
         // (iPhone) Uma lista mais velha que chega atrasada não vale.
         setDaAgenda((atual) =>
@@ -848,6 +854,9 @@ function App() {
 
   // As sugestões do número (o Teclado, o Transferir e a Nova ligação): no iPhone, as da agenda, no lugar dos `contatos`.
   const sugestoes = ios ? sugestoesDaAgenda : state.contatos;
+  // (iPhone 1.0) A tela da ligação do iPhone fica sem a lista da empresa (as sugestões só da agenda, como o Teclado e o
+  // Android).
+  const daEmpresaDaLigacao = ios ? SEM_LISTA_DA_EMPRESA : daEmpresa.contatos;
   const toastEl = <Toast texto={reuniaoCobre ? null : (toast?.texto ?? null)} vez={toast?.vez ?? 0} />;
   // A pergunta da atualização e o diálogo do administrador nunca cobrem a tela da ligação.
   const avisos = (
@@ -932,7 +941,7 @@ function App() {
             send={send}
             chat={chat}
             contatos={sugestoes}
-            daEmpresa={daEmpresa.contatos}
+            daEmpresa={daEmpresaDaLigacao}
           />
           {toastEl}
         </div>
@@ -969,7 +978,7 @@ function App() {
           {barraDaLigacao}
           {faixaDeFora}
           <AvisoOuvindo ouvindo={vistaReunioes.ouvindoNoNavegador} fora />
-          <TelaDaSala key={sala.id} state={state} ligacao={l} sala={sala} contatos={sugestoes} daEmpresa={daEmpresa.contatos} send={send} />
+          <TelaDaSala key={sala.id} state={state} ligacao={l} sala={sala} contatos={sugestoes} daEmpresa={daEmpresaDaLigacao} send={send} />
           {toastEl}
         </div>
       );
@@ -982,7 +991,7 @@ function App() {
           state={state}
           ligacao={l}
           contatos={sugestoes}
-          daEmpresa={daEmpresa.contatos}
+          daEmpresa={daEmpresaDaLigacao}
           send={send}
           chat={salaEmbaixo(l, sala) ? null : colegaDaLigacao && { abrir: abrirOChat }}
           ouvindoNoNavegador={vistaReunioes.ouvindoNoNavegador}
@@ -1219,7 +1228,13 @@ function App() {
         {/* (iPhone) A agenda do iPhone, só para ver e ligar. */}
         {tab === 'contatos' &&
           (ios ? (
-            <Agenda agenda={state.agenda ?? SEM_AGENDA} contatos={daAgenda.contatos} send={send} />
+            <Agenda
+              agenda={state.agenda ?? SEM_AGENDA}
+              contatos={daAgenda.contatos}
+              daEmpresa={daEmpresa.contatos}
+              comLista={state.empresa.situacao === 'ok'}
+              send={send}
+            />
           ) : (
             <Contatos
               contatos={state.contatos}

@@ -5,7 +5,18 @@
 // também não se cobrem (cada toque cai no alvo que a pessoa vê). Num tema só: o tema não muda as medidas.
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { baseDoChat, ligarCelular, novaEmpresa } from './chat/servidor';
-import { abrirIos, alvosDeToque, areasQueSeCobrem, medirAreas, menoresQue44, noIphone, TAMANHOS_IPHONE, type TamanhoIphone } from './ios-helpers';
+import {
+  abrirIos,
+  alvosDeToque,
+  areasQueSeCobrem,
+  LISTA_DA_EMPRESA_DE_EXEMPLO,
+  medirAreas,
+  menoresQue44,
+  noIphone,
+  novaListaDaEmpresa,
+  type TamanhoIphone,
+  TAMANHOS_IPHONE,
+} from './ios-helpers';
 
 // (iPhone 1.0) As telas do chat falam com o servidor do chat de teste (127.0.0.1:4180), que o CSP da página não deixa.
 test.use({ bypassCSP: true });
@@ -97,6 +108,20 @@ const TELAS: Array<[nome: string, abrir: AbrirTela]> = [
       await abrirIos(page, 'principal', t, { agenda: 'negada' });
       await abrirContatos(page);
       await expect(botao(page, 'Permitir')).toBeVisible();
+      return page.locator('body');
+    },
+  ],
+  [
+    'Contatos (com a lista da empresa)',
+    async (page, t) => {
+      await abrirIos(page, 'principal', t);
+      await novaListaDaEmpresa(page, LISTA_DA_EMPRESA_DE_EXEMPLO);
+      await abrirContatos(page);
+      await expect(page.locator('main .filters')).toBeVisible();
+      // Os filtros e uma linha da empresa: com a busca, a lista cabe na tela (uma linha cortada pela borda da lista que
+      // rola tem a área do toque cortada junto, e é medida inteira quando chega à vista; as da agenda ficam no "Contatos").
+      await page.getByRole('searchbox', { name: 'Buscar contato' }).fill('Helena');
+      await expect(page.locator('main .etiqueta')).toHaveCount(1);
       return page.locator('body');
     },
   ],
