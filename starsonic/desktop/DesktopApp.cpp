@@ -1131,13 +1131,13 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
             break;
         // iPhone 1.0 (PlatformOf): a localizacao. O diagnostico leva so o nome do comando.
         case CommandKind::LocationExplained: {
-            // O Continuar da explicacao: a marca e do ramal da conta em uso (outra conta ve a explicacao de novo), e o
-            // hospedeiro pede a permissao.
+            // O Continuar da explicacao: a marca e da ligacao e do ramal de agora (outra empresa ou outra conta ve a
+            // explicacao de novo: ela diz quem ve a posicao), e o hospedeiro pede a permissao.
             Log("localizacao: locationExplained");
-            const std::optional<LocationAccount> account = LocationAccountInUse();
+            const std::string mark = LocationExplainedMark();
             Settings settings = settings_.Get();
-            if (account && settings.locationExplained != account->ramal) {
-                settings.locationExplained = account->ramal;
+            if (!mark.empty() && settings.locationExplained != mark) {
+                settings.locationExplained = mark;
                 SaveSettings(settings);
             }
             if (hooks_.locationAsk) hooks_.locationAsk();
@@ -2575,6 +2575,11 @@ void DesktopApp::HandleIPhoneCompanyList(const CompanyListFields& list) {
         Log("comando ignorado: companyList: sem a ligacao");
         return;
     }
+    // A lista baixada com a chave de outra ligacao (a ligacao mudou no meio do download) e da empresa de antes.
+    if (list.key != link->chave) {
+        Log("comando ignorado: companyList: outra ligacao");
+        return;
+    }
     if (list.version.empty()) {
         if (HasIPhoneCompanyList()) ClearIPhoneCompanyList("a empresa sem lista");
         return;
@@ -2680,7 +2685,16 @@ void DesktopApp::ConsultLocation() {
     if (location_ && locationRunning_) location_->ConsultNow();
 }
 
-// O localizacao do estado: a View do motor e a explicada (o ramal gravado e o da conta em uso).
+// A marca da explicacao vista: a dona da ligacao (o ChatKeyOwner da chave) e o ramal da conta em uso, "<dona>|<ramal>"
+// ("" sem a ligacao ou sem a conta). Fora do chat, ou ligado a outra empresa, ela nao vale mais.
+std::string DesktopApp::LocationExplainedMark() const {
+    const std::optional<ChatLink>& link = chat_.Link();
+    const std::optional<LocationAccount> account = LocationAccountInUse();
+    if (!link || !account) return std::string();
+    return ChatKeyOwner(link->chave) + "|" + account->ramal;
+}
+
+// O localizacao do estado: a View do motor e a explicada (a marca gravada e a da ligacao e da conta de agora).
 LocationStateView DesktopApp::LocationViewNow() const {
     LocationStateView out;
     if (!location_) return out;
@@ -2693,9 +2707,8 @@ LocationStateView DesktopApp::LocationViewNow() const {
     out.missingPrecise = view.missingPrecise;
     out.missingAlways = view.missingAlways;
     out.servicesOff = view.servicesOff;
-    const std::optional<LocationAccount> account = LocationAccountInUse();
-    const std::string explained = settings_.Get().locationExplained;
-    out.explained = account && !explained.empty() && explained == account->ramal;
+    const std::string mark = LocationExplainedMark();
+    out.explained = !mark.empty() && settings_.Get().locationExplained == mark;
     return out;
 }
 

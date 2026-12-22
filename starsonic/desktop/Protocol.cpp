@@ -765,7 +765,18 @@ std::optional<Command> ParseCommand(const std::string& text, std::string* error)
                     SheetContact{Utf8ToWide(nome->get<std::string>()), numero->get<std::string>(),
                                  obs != item.end() ? Utf8ToWide(obs->get<std::string>()) : std::wstring()});
             }
-            if (!f.ok()) command.companyList.contacts.clear();
+            if (!f.ok()) {
+                command.companyList.contacts.clear();
+                break;
+            }
+            // A chave com que a lista foi baixada: a lista de outra ligacao nao vale (o DesktopApp compara).
+            const auto key = message.find("chave");
+            if (key == message.end() || !key->is_string() || !ValidChatKey(key->get<std::string>())) {
+                command.companyList.contacts.clear();
+                f.Fail("chave invalido");
+                break;
+            }
+            command.companyList.key = key->get<std::string>();
             break;
         }
         // As reunioes (so no Windows). Como no chat: o campo fora da regra e recusado com o nome dele, nunca com o

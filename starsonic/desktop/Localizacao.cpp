@@ -221,6 +221,7 @@ void LocationEngine::Start() {
 void LocationEngine::Stop() {
     if (!running_) return;
     running_ = false;
+    lastNoLocationMs_.reset();   // o limite de 2 min e da pessoa: a do Entrar seguinte comeca sem ele
     StopAll();
     ClearView();
     Note("localizacao: parada (sem conta)");   // o Sair tira a conta
@@ -234,7 +235,8 @@ void LocationEngine::Foreground() { OnEvent(); }
 
 void LocationEngine::Wake() { OnEvent(); }
 
-// O acesso a localizacao: as faltas vao a View, e o ciclo liga ou desliga na hora.
+// O acesso a localizacao: as faltas vao a View, e o ciclo liga ou desliga na hora (o muda que passou com o app
+// suspenso para antes: o acesso pode ser o primeiro acontecimento depois de acordar).
 void LocationEngine::SetAccess(const LocationAccess& access) {
     access_ = access;
     LocationView view = view_;
@@ -242,7 +244,9 @@ void LocationEngine::SetAccess(const LocationAccess& access) {
     view.missingAlways = !access.always;
     view.servicesOff = !access.servicesOn;
     Show(view);
-    if (running_) Reevaluate();
+    if (!running_) return;
+    ChangeHasPassed(deps_.clock.NowMs());
+    Reevaluate();
 }
 
 // Um acontecimento (o app na frente, o iPhone que acordou o app): o muda que passou com o app suspenso para ja, a
@@ -293,7 +297,8 @@ void LocationEngine::Disarm(Timer& timer) {
 
 // Um pedido por vez: o de agora e o asking_, e a resposta de um pedido que nao e mais o de agora sai sem fazer nada.
 // A resposta a um pedido feito com outra chave (a ligacao mudou no caminho) tambem nao vale: a consulta seguinte vai
-// com a ligacao de agora. Depois da resposta, a consulta que esperava vai.
+// com a ligacao de agora. Antes da resposta, o muda que passou com o app suspenso para (ela pode ser o primeiro
+// acontecimento depois de acordar). Depois da resposta, a consulta que esperava vai.
 void LocationEngine::Ask(const ChatHttpRequest& request, Part part,
                          std::function<void(const ChatHttpResponse&)> then) {
     const uint64_t generation = ++askGeneration_;
@@ -308,6 +313,7 @@ void LocationEngine::Ask(const ChatHttpRequest& request, Part part,
             if (running_) Arm(consultTimer_, 0, &LocationEngine::Consult);
             return;
         }
+        ChangeHasPassed(deps_.clock.NowMs());
         then(response);
         if (!running_ || asking_.part != Part::None) return;
         if (consultPending_) {
@@ -361,12 +367,14 @@ bool LocationEngine::AnotherPerson(const ChatLink& link, const LocationAccount& 
     return entered_ && (entered_->key != link.chave || entered_->ramal != account.ramal);
 }
 
-// Outra pessoa, no comeco de uma consulta: o estado, as marcas e os pedidos a caminho sao da pessoa de antes e saem ja,
-// antes da entrada da nova, que pode demorar. Sem estado, o ciclo para: o GPS fica desligado ate a entrada dar certo.
+// Outra pessoa, no comeco de uma consulta: o estado, as marcas, o limite do semLocalizacao e os pedidos a caminho sao
+// da pessoa de antes e saem ja, antes da entrada da nova, que pode demorar. Sem estado, o ciclo para: o GPS fica
+// desligado ate a entrada dar certo.
 void LocationEngine::ForgetPerson() {
     asking_ = Asking{};
     consultPending_ = false;
     state_.reset();
+    lastNoLocationMs_.reset();
     LocationView view = view_;
     view.sends = false;
     view.paused = false;
@@ -374,12 +382,13 @@ void LocationEngine::ForgetPerson() {
     Reevaluate();
 }
 
-// A entrada como outra pessoa deu certo num envio: o estado, as marcas, o ultimo envio e a posicao guardada eram da
-// pessoa de antes. A consulta que vem logo decide se a nova localiza.
+// A entrada como outra pessoa deu certo num envio: o estado, as marcas, o ultimo envio, o limite do semLocalizacao e a
+// posicao guardada eram da pessoa de antes. A consulta que vem logo decide se a nova localiza.
 void LocationEngine::NewPerson() {
     state_.reset();
     last_.reset();
     kept_.reset();
+    lastNoLocationMs_.reset();
     LocationView view = view_;
     view.sends = false;
     view.paused = false;
@@ -477,10 +486,16 @@ void LocationEngine::AskState(const std::string& key, std::function<void()> afte
         });
 }
 
-// A resposta da consulta: o estado vale ate o muda, e marca a tarefa do muda e a consulta seguinte.
-void LocationEngine::Answered(const LocationState& state) {
-    state_ = state;
+// A resposta da consulta: o estado vale ate o muda, e marca a tarefa do muda e a consulta seguinte. A resposta com um
+// muda ate o que ja passou aqui e de antes dele: fora do expediente ate a consulta seguinte (num minuto). Com o relogio
+// voltado para antes desse muda, o que passou nao se sabe, e a resposta vale.
+void LocationEngine::Answered(const LocationState& answer) {
+    LocationState state = answer;
     const int64_t now = deps_.clock.NowMs();
+    if (passedChangeMs_ && now >= *passedChangeMs_ && state.changesAt && *state.changesAt <= *passedChangeMs_) {
+        state.inside = false;
+    }
+    state_ = state;
     Disarm(changeTimer_);
     changesAt_.reset();
     if (state.changesAt && *state.changesAt > now) {
@@ -505,6 +520,7 @@ void LocationEngine::NoAnswer() {
 // O muda: o expediente mudou, e so a resposta seguinte diz como ele ficou. Ate la, o iPhone nao localiza.
 void LocationEngine::ChangePassed() {
     Disarm(changeTimer_);
+    if (changesAt_) passedChangeMs_ = changesAt_;
     changesAt_.reset();
     if (state_) {
         state_->inside = false;

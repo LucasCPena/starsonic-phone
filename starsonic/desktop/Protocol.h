@@ -144,6 +144,7 @@ struct ChatFields {
 // O companyList do iPhone (docs/ponte-windows.md, "A lista da empresa no iPhone"), ja conferido: o corpo do
 // GET /api/v1/empresa/contatos do servidor do chat. Os nomes, os numeros e as observacoes nunca vao ao diagnostico.
 struct CompanyListFields {
+    std::string key;                    // chave: a chave do chat com que a interface baixou a lista (ValidChatKey)
     std::string version;                // versao: "" (a empresa sem lista) ou 32 de [0-9a-f]
     int64_t readAtMs = 0;               // lidaEm: a hora da leitura no servidor (ms desde 1970)
     std::vector<SheetContact> contacts; // contatos: ate 10.000 (kSheetMaxContacts), com o obs na observacao

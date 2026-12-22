@@ -1734,8 +1734,15 @@ const char* const kSampleListMessage =
     R"({"v":1,"type":"contatosEmpresa","vez":1,"contatos":[{"nome":"Helena Costa","numero":"11911112222",)"
     R"("observacao":"Financeiro"},{"nome":"Igor Mendes","numero":"11933334444","observacao":""}]})";
 
-std::string ListCommand(const json& versao, const json& contatos, const json& lidaEm = kListReadAt) {
-    return json({{"v", 1}, {"cmd", "companyList"}, {"versao", versao}, {"lidaEm", lidaEm}, {"contatos", contatos}})
+// O companyList, com a chave com que a interface baixou a lista (a da ligacao de agora, de fabrica).
+std::string ListCommand(const json& versao, const json& contatos, const json& lidaEm = kListReadAt,
+                        const json& chave = kChatKey) {
+    return json({{"v", 1},
+                 {"cmd", "companyList"},
+                 {"chave", chave},
+                 {"versao", versao},
+                 {"lidaEm", lidaEm},
+                 {"contatos", contatos}})
         .dump();
 }
 // A lista de exemplo (inventada): a Helena com a observacao e o Igor sem.
@@ -1860,7 +1867,7 @@ TEST_CASE("the list goes away with chatUnlink and with another link") {
     CHECK(MissedFrom(h, 5, "3001", "Central") == "Central");
 
     // O arquivo de outra dona sai na abertura, e o ready nao manda lista.
-    h.Send(ListCommand(kListVersion, NamesList()));   // a dona: a outra chave, a de agora
+    h.Send(ListCommand(kListVersion, NamesList(), kListReadAt, kOtherChatKey));   // a dona: a outra chave, a de agora
     {
         json file = h.File("dados/contatos-empresa.json");
         file["dona"] = std::string(64, 'f');
@@ -1913,6 +1920,10 @@ TEST_CASE("invalid companyList commands are refused whole") {
         {"contatos", ListCommand(kListVersion, json::object())},
         {"contatos", ListCommand(kListVersion, many)},
         {"contatos", ListCommand(kListVersion, json::array({json({{"nome", "Ana"}, {"numero", 2003}})}))},
+        {"chave", ListCommand(kListVersion, SampleList(), kListReadAt, "curta")},
+        {"chave", ListCommand(kListVersion, SampleList(), kListReadAt, 7)},
+        {"chave", json({{"v", 1}, {"cmd", "companyList"}, {"versao", kListVersion}, {"lidaEm", kListReadAt},
+                        {"contatos", SampleList()}}).dump()},
     };
     for (const Bad& item : bad) {
         INFO(item.command.substr(0, 120));
@@ -2151,7 +2162,7 @@ TEST_CASE("locationExplained marks the ramal and asks the host") {
     StartLinked(h);
     CHECK(h.State()["localizacao"]["explicada"] == false);
     h.Send(R"({"v":1,"cmd":"locationExplained"})");
-    CHECK(h.File(Paths().settings)["localizacao_explicada"] == "2001");
+    CHECK(h.File(Paths().settings)["localizacao_explicada"] == ChatKeyOwner(kChatKey) + "|2001");
     CHECK(LastHost(h) == "locationAsk");
     CHECK(h.State()["localizacao"]["explicada"] == true);
     // A marca e do ramal: o Entrar como o 2003 nao a tem, e a volta ao 2001 a tem de novo.
@@ -2289,4 +2300,44 @@ TEST_CASE("closing the app leaves no location task in the scheduler") {
     h.app->Shutdown();
     h.app.reset();
     CHECK(h.time.Pending() == 0);
+}
+
+TEST_CASE("the explanation mark belongs to the link") {
+    Harness h(Platform::IPhone);
+    StartLinked(h);
+    h.Send(R"({"v":1,"cmd":"locationExplained"})");
+    REQUIRE(h.State()["localizacao"]["explicada"] == true);
+    // Fora do chat, e ligado a outra empresa: a explicacao vem de novo (ela diz quem ve a posicao).
+    h.Send(R"({"v":1,"cmd":"chatUnlink"})");
+    CHECK(h.State()["localizacao"]["explicada"] == false);
+    h.Send(json({{"v", 1}, {"cmd", "chatLink"}, {"chave", kOtherChatKey}, {"empresa", "Outra Empresa"}}).dump());
+    CHECK(h.State()["localizacao"]["explicada"] == false);
+    h.Send(R"({"v":1,"cmd":"locationExplained"})");
+    CHECK(h.State()["localizacao"]["explicada"] == true);
+    // O 401 da localizacao tira o iPhone do chat: a marca sai com a ligacao.
+    REQUIRE_FALSE(h.chatCalls.empty());
+    REQUIRE(h.chatCalls.back().request.key == kOtherChatKey);
+    AnswerChat(h, h.chatCalls.size() - 1, 401, R"({"erro":"chave"})");
+    CHECK(h.State()["chat"]["ligado"] == false);
+    CHECK(h.State()["localizacao"]["explicada"] == false);
+    // Ligado de novo com a chave de antes: a marca agora e da outra ligacao.
+    h.Send(ChatLinkCommand());
+    CHECK(h.State()["localizacao"]["explicada"] == false);
+}
+
+TEST_CASE("companyList downloaded with another key is ignored") {
+    // A lista baixada com a chave de antes (o chatUnlink e o chatLink de outra empresa no meio do download) nao vale.
+    Harness h(Platform::IPhone);
+    LinkedIPhone(h);
+    h.Send(R"({"v":1,"cmd":"chatUnlink"})");
+    h.Send(json({{"v", 1}, {"cmd", "chatLink"}, {"chave", kOtherChatKey}, {"empresa", "Outra Empresa"}}).dump());
+    const std::string before = Effects(h);
+    h.logs.clear();
+    h.Send(ListCommand(kListVersion, SampleList(), kListReadAt, kChatKey));
+    CHECK(Effects(h) == before);
+    CHECK(h.logs == std::vector<std::string>{"comando ignorado: companyList: outra ligacao"});
+    CHECK(h.State()["empresa"]["situacao"] == "nenhuma");
+    // A da chave de agora vale.
+    h.Send(ListCommand(kListVersion, SampleList(), kListReadAt, kOtherChatKey));
+    CHECK(h.State()["empresa"]["quantos"] == 2);
 }

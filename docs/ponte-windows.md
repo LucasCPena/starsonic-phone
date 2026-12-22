@@ -1448,6 +1448,9 @@ guarda), e não a planilha do Windows (o `setCompanyList` e o `refreshCompanyLis
   `If-None-Match` da `empresa.versao`, e manda a resposta 200 inteira no `companyList`. A 304 e uma falha de rede não
   mandam nada: a lista fica como está. A 200 com a `versao` `""` (a empresa sem lista) manda o `companyList` com a
   `versao` `""`, e a lista sai.
+- **A chave:** o `companyList` leva a chave do chat com que a interface baixou a lista. A lista baixada com a chave de
+  antes (o `chatUnlink` e o `chatLink` no meio do download) é ignorada (`comando ignorado: companyList: outra
+  ligacao`): ela é da empresa de antes.
 - **A dona:** o núcleo guarda a lista no `contatos-empresa.json` com a versão (`versaoDaLista`) e a dona (`dona`: o
   SHA-256 da chave do chat em hexadecimal, `ChatKeyOwner`; a chave nunca vai ao arquivo). Na abertura, a lista de outra
   dona (ou sem a ligação) sai sem mensagem; a que vale aparece com a `vez` 1. Sem a ligação ao chat, o `companyList` é
@@ -1467,10 +1470,10 @@ guarda), e não a planilha do Windows (o `setCompanyList` e o `refreshCompanyLis
 
 | Comando | Campos | O que faz |
 |---|---|---|
-| `companyList` | `versao` (texto: `""` ou 32 de `[0-9a-f]`), `lidaEm` (inteiro ≥ 0), `contatos` (lista de até 10.000 `{nome, numero, obs}`, com `nome` e `numero` em texto e o `obs` opcional, em texto) | Troca a lista guardada pela nova, com a dona da ligação de agora; a `versao` `""` tira a lista. Um campo fora da regra faz o comando ser ignorado inteiro (`comando ignorado: companyList: versao invalido`, `lidaEm invalido` ou `contatos invalido`). Os contatos sem nome ou sem número que valha ficam de fora, como na planilha. Só do iPhone. |
+| `companyList` | `chave` (texto: a chave do chat com que a lista foi baixada), `versao` (texto: `""` ou 32 de `[0-9a-f]`), `lidaEm` (inteiro ≥ 0), `contatos` (lista de até 10.000 `{nome, numero, obs}`, com `nome` e `numero` em texto e o `obs` opcional, em texto) | Troca a lista guardada pela nova, com a dona da ligação de agora; a `versao` `""` tira a lista. Um campo fora da regra faz o comando ser ignorado inteiro (`comando ignorado: companyList: versao invalido`, `lidaEm invalido`, `contatos invalido` ou `chave invalido`); a `chave` que não é a da ligação de agora também (`comando ignorado: companyList: outra ligacao`). Os contatos sem nome ou sem número que valha ficam de fora, como na planilha. Só do iPhone. |
 
 ```json
-{"v":1,"cmd":"companyList","versao":"0123456789abcdef0123456789abcdef","lidaEm":1793790000000,
+{"v":1,"cmd":"companyList","chave":"<a chave do chat>","versao":"0123456789abcdef0123456789abcdef","lidaEm":1793790000000,
  "contatos":[{"nome":"Helena Costa","numero":"11911112222","obs":"Financeiro"},{"nome":"Igor Mendes","numero":"11933334444"}]}
 ```
 
@@ -1493,16 +1496,17 @@ núcleo pede. Tudo vale também com o app fora da tela, sem a interface.
 | `faltaPrecisa` | booleano | Falta a localização precisa. |
 | `faltaSempre` | booleano | Falta a permissão "Sempre". |
 | `desligadaNoIphone` | booleano | A localização do iPhone (os serviços de localização) está desligada. |
-| `explicada` | booleano | A pessoa da conta em uso já viu a explicação (o Continuar dela). Outra conta no iPhone vê de novo. |
+| `explicada` | booleano | A pessoa da conta em uso já viu a explicação nesta ligação ao chat (o Continuar dela). Outra conta, a saída do chat e uma ligação nova (também a de outra empresa) fazem a explicação aparecer de novo: ela diz quem vê a posição. |
 
-As marcas (`ligada`, `manda` e `pausada`) e o `expediente` são da pessoa da conta em uso: o Editar para outro ramal os
-tira antes da entrada da nova pessoa, e o Sair e a saída do chat os zeram. As faltas ficam (são do iPhone).
+O `manda` e o `pausada` são da pessoa da conta em uso: o Editar para outro ramal os tira antes da entrada da nova
+pessoa (o `ligada` e o `expediente` são da empresa e ficam até a resposta seguinte). O Sair e a saída do chat zeram os
+quatro. As faltas ficam (são do iPhone).
 
 **Os comandos** (só do iPhone):
 
 | Comando | Campos | O que faz |
 |---|---|---|
-| `locationExplained` | — | O Continuar da explicação: grava o ramal da conta em uso no `config.json` (`localizacao_explicada`), e o `explicada` fica `true`; o hospedeiro pede a permissão em dois passos ("durante o uso", depois "Sempre"), pelo gancho `locationAsk`. O diagnóstico ganha `localizacao: locationExplained`. |
+| `locationExplained` | — | O Continuar da explicação: grava a marca da ligação e do ramal da conta em uso no `config.json` (`localizacao_explicada`: `<dona>\|<ramal>`, com a dona da chave do chat, o `ChatKeyOwner`), e o `explicada` fica `true`; o hospedeiro pede a permissão em dois passos ("durante o uso", depois "Sempre"), pelo gancho `locationAsk`. O diagnóstico ganha `localizacao: locationExplained`. |
 | `locationSettings` | — | O "Abrir Ajustes" dos avisos: o hospedeiro abre os Ajustes do app (o gancho `openAppSettings`). O diagnóstico ganha `localizacao: locationSettings`. |
 
 ```json
@@ -1543,7 +1547,9 @@ tira antes da entrada da nova pessoa, e o Sair e a saída do chat os zeram. As f
   `muda`. O app na frente e o `LocationWake` consultam se a última consulta começou há 1 min ou mais. Uma consulta sem
   resposta volta a cada minuto, e o último estado respondido vale até o `muda`.
 - **O fim do expediente:** no `muda`, o GPS desliga na hora, mesmo sem resposta; com o app suspenso (o iPhone atrasa as
-  tarefas), no primeiro acontecimento depois de acordar, e a posição que chega depois do `muda` não vai.
+  tarefas), no primeiro acontecimento depois de acordar (também a resposta de um pedido e o acesso que o hospedeiro
+  manda), e a posição que chega depois do `muda` não vai. Uma resposta com o estado de antes do `muda` (a consulta que
+  saiu antes dele, ou o relógio do servidor atrás do iPhone) não religa o GPS: a consulta seguinte vem num minuto.
 - **Sem internet:** fica só a posição mais nova, que vai depois com a idade certa (a da chegada mais o tempo de espera);
   a que passaria de 10 min não vai.
 - **Sem o acesso completo,** o GPS fica desligado e o app não fica acordado: o `semLocalizacao` vai só na abertura, com o

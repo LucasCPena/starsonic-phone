@@ -335,8 +335,9 @@ struct DesktopHooks {
 //     o ConsultNow no chatLink, no chatUnlink e nos outros Entrar que registram (o Editar). O SetWindowInFront(true)
 //     e o Foreground do motor; o SetLocationAccess, o LocationFixArrived e o LocationWake sao as entradas do
 //     hospedeiro. O 401 "chave" do motor faz o que o chatUnlink faz (apaga a chave e a lista).
-//   - O estado leva o localizacao (a View do motor e a explicada); o locationExplained grava o ramal da conta em uso no
-//     config.json (localizacao_explicada) e chama o hooks.locationAsk; o locationSettings, o hooks.openAppSettings.
+//   - O estado leva o localizacao (a View do motor e a explicada); o locationExplained grava a marca da ligacao e do
+//     ramal da conta em uso no config.json (localizacao_explicada: "<dona da chave>|<ramal>") e chama o
+//     hooks.locationAsk; o locationSettings, o hooks.openAppSettings.
 //   - O diagnostico leva so as linhas do motor: nunca a posicao, a chave, a empresa ou um nome.
 // - 0.3.0: o video (docs/ponte-windows.md, "O video (0.3.0)"), so no Windows; as escolhas, nao as ligacoes (as da
 //   ligacao vem nas Tasks seguintes). No iPhone (o motor baresip nao tem video), video.ligado e sempre false, os cinco
@@ -608,6 +609,7 @@ private:
     void StartLocation();
     void StopLocation();
     void ConsultLocation();
+    std::string LocationExplainedMark() const;
     LocationStateView LocationViewNow() const;
 
     DesktopConfig config_;

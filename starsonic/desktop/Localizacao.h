@@ -248,7 +248,7 @@ private:
     void OnEvent();
     void Consult();
     void AskState(const std::string& key, std::function<void()> after = nullptr);
-    void Answered(const LocationState& state);
+    void Answered(const LocationState& answer);
     void NoAnswer();
     void ChangePassed();
     bool ChangeHasPassed(int64_t nowMs);
@@ -281,6 +281,9 @@ private:
     bool linked_ = false;
     std::optional<LocationState> state_;
     std::optional<int64_t> changesAt_;   // a hora (da parede) do muda que vale; a tarefa dele e o changeTimer_
+    // O ultimo muda que passou aqui: uma resposta com um muda ate ele diz o estado de antes dele (a consulta saiu antes
+    // do muda, ou o relogio do servidor esta atras) e nao liga o ciclo.
+    std::optional<int64_t> passedChangeMs_;
     std::optional<Entered> entered_;
     bool mustReenter_ = false;   // o 409 "pessoa": o servidor esqueceu quem esta neste iPhone
     Timer consultTimer_;

@@ -212,8 +212,9 @@ struct Settings {
     // o H.264 (config.json: h264; ligada de fabrica).
     std::string cameraName;
     bool h264Person = true;
-    // iPhone 1.0: o ramal da conta que viu a explicacao da localizacao (o Continuar; config.json:
-    // localizacao_explicada; "" nenhum). Outra conta no iPhone ve a explicacao de novo.
+    // iPhone 1.0: a marca da explicacao da localizacao vista (o Continuar; config.json: localizacao_explicada): a dona
+    // da ligacao ao chat (o ChatKeyOwner) e o ramal, "<dona>|<ramal>" ("" nenhuma). Outra ligacao ou outra conta ve a
+    // explicacao de novo.
     std::string locationExplained;
 };
 

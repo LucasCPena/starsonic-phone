@@ -1303,3 +1303,97 @@ TEST_CASE("engine: stop clears the view except what is missing") {
     CHECK_FALSE(view.missingAlways);
     CHECK_FALSE(view.servicesOff);
 }
+
+// A revisao final (Review Focus 1 e 2): a resposta que chega depois do muda, e o acesso que chega primeiro depois de
+// acordar, nao ligam o GPS fora do expediente.
+TEST_CASE("engine: a consult answered after the change it straddles does not turn the gps on") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    const int64_t muda = kStart + 10 * kMinute + 30 * kSecond;
+    r.server.estado.body = Inside(muda);
+    r.Start();
+    r.Minutes(9);
+    r.time.Advance(88 * kSecond);   // 10 min 29 s
+    r.server.segurar = true;
+    r.engine.Foreground();   // a consulta sai antes do muda
+    r.time.Advance(0);
+    REQUIRE(r.server.held.size() == 1);
+    r.time.Advance(2 * kSecond);   // 10 min 31 s: o muda passou, e o GPS desligou
+    REQUIRE(r.gps == std::vector<bool>{true, false});
+    const size_t sent = r.Positions().size();
+    r.server.segurar = false;
+    r.server.Answer(0, 200, Inside(muda));   // o estado de antes do muda
+    r.time.Advance(0);
+    CHECK(r.gps == std::vector<bool>{true, false});
+    CHECK_FALSE(r.engine.View().locating);
+    r.Minutes(2);
+    CHECK(r.Positions().size() == sent);
+}
+
+TEST_CASE("engine: a late answer after sleeping past the change does not turn the gps on") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    const int64_t muda = kStart + 10 * kMinute + 30 * kSecond;
+    r.server.estado.body = Inside(muda);
+    r.Start();
+    r.Minutes(5);
+    r.server.segurar = true;
+    r.engine.Foreground();   // uma consulta a caminho
+    r.time.Advance(0);
+    REQUIRE(r.server.held.size() == 1);
+    r.time.Sleep(kHour);   // suspenso, passa do muda
+    const size_t sent = r.Positions().size();
+    r.server.segurar = false;
+    r.server.Answer(0, 200, Inside(muda));   // o primeiro acontecimento depois de acordar
+    CHECK(r.gps == std::vector<bool>{true, false});
+    r.time.Advance(0);   // as tarefas atrasadas
+    r.Minutes(2);
+    CHECK(r.Positions().size() == sent);
+    CHECK_FALSE(r.engine.View().locating);
+}
+
+TEST_CASE("engine: access granted while suspended past the change does not turn the gps on") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.server.estado.body = Inside(kStart + 10 * kMinute + 30 * kSecond);
+    r.engine.SetAccess(Missing(true, false, true));   // sem o "Sempre": sem o ciclo
+    r.Start();
+    r.Minutes(5);
+    r.time.Sleep(kHour);
+    r.engine.SetAccess(LocationAccess{});   // o primeiro acontecimento depois de acordar: o acesso completo
+    CHECK(r.gps.empty());
+    r.time.Advance(0);
+    CHECK(r.gps.empty());
+}
+
+TEST_CASE("engine: the no location limit is the person's") {
+    // O Sair e outro Entrar 30 s depois: o primeiro semLocalizacao da pessoa nova vai.
+    LocationRig r;
+    r.Link();
+    r.engine.SetAccess(Missing(false, true, true));
+    r.Start();
+    REQUIRE(r.Count("semLocalizacao") == 1);
+    r.time.Advance(30 * kSecond);
+    r.engine.Stop();
+    r.account = LocationAccount{"2003", "Ana Prado"};
+    r.engine.Start();
+    r.time.Advance(0);
+    CHECK(r.Count("entrar:2003") == 1);
+    CHECK(r.Count("semLocalizacao") == 2);
+
+    // O Editar para outro ramal, e o app na frente 70 s depois.
+    LocationRig s;
+    s.Link();
+    s.engine.SetAccess(Missing(false, true, true));
+    s.Start();
+    REQUIRE(s.Count("semLocalizacao") == 1);
+    s.account = LocationAccount{"2003", "Ana Prado"};
+    s.engine.ConsultNow();
+    s.time.Advance(70 * kSecond);
+    s.engine.Foreground();
+    s.time.Advance(0);
+    CHECK(s.Count("semLocalizacao") == 2);
+}
