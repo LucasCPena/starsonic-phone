@@ -1,0 +1,637 @@
+// O motor da localizacao do iPhone (LocationEngine, Localizacao.h; spec das telas novas do iPhone, 4.5): as consultas,
+// o expediente e as posicoes, com o relogio, o servidor do chat e o GPS falsos (location_rig.h). As regras sao as do
+// LocationController do Android 0.2.1, com o GPS do iPhone (as posicoes chegam sozinhas enquanto ele esta ligado) e os
+// pedidos que respondem depois. Os casos seguem os do LocationControllerTest.kt.
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "Localizacao.h"
+#include "location_rig.h"
+#include "nlohmann/json.hpp"
+#include "test_support.h"
+
+using namespace starsonic;
+using namespace location_test;
+using nlohmann::json;
+
+namespace {
+
+const char* const kPaused = R"({"erro":"pausada"})";
+const char* const kOutOfShift = R"({"erro":"foraDoExpediente"})";
+
+// Uma posicao parada no ponto de sempre, com a idade dada.
+LocationFix At(int64_t ageMs) { return LocationFix{kLat, kLon, 8.0, ageMs}; }
+
+// As posicoes dadas, uma por vez, e depois nenhuma.
+LocationRig::Next Each(std::vector<LocationFix> fixes) {
+    auto index = std::make_shared<size_t>(0);
+    return [fixes, index]() -> std::optional<LocationFix> {
+        if (*index >= fixes.size()) return std::nullopt;
+        return fixes[(*index)++];
+    };
+}
+
+}  // namespace
+
+TEST_CASE("engine: consults on start") {
+    LocationRig r;
+    r.Link();
+    r.engine.ConsultNow();   // antes do Start: nada
+    r.time.Advance(0);
+    CHECK(r.server.calls.empty());
+    r.Start();
+    CHECK(r.server.First(2) == std::vector<std::string>{"entrar:2001", "localizacao"});
+    CHECK(r.engine.View().on);
+    CHECK(r.engine.View().sends);
+    CHECK_FALSE(r.engine.View().paused);
+    CHECK(r.engine.View().hours == "de segunda a sexta, das 8:00 \xc3\xa0s 18:00");
+    // Os pedidos: o endereco do servidor do chat, a chave e os corpos.
+    REQUIRE(r.server.requests.size() == 2);
+    const ChatHttpRequest& enter = r.server.requests[0];
+    CHECK(enter.method == "POST");
+    CHECK(enter.url == "https://chat.starcloud-starsonic.com.br:8443/api/v1/pessoas/eu");
+    CHECK(enter.key == kKey);
+    CHECK(json::parse(enter.body) == json{{"ramal", "2001"}, {"nome", "Bruno Lima"}});
+    const ChatHttpRequest& consult = r.server.requests[1];
+    CHECK(consult.method == "GET");
+    CHECK(consult.url == "https://chat.starcloud-starsonic.com.br:8443/api/v1/localizacao");
+    CHECK(consult.key == kKey);
+    CHECK(consult.body.empty());
+}
+
+TEST_CASE("engine: locates during the shift") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.Start();
+    CHECK(r.gps == std::vector<bool>{true});
+    CHECK(r.Positions().size() == 1);   // a primeira vai logo
+    r.Minutes(5);
+    CHECK(r.Positions().size() == 6);   // andando 100 m por minuto, todas vao
+    CHECK(r.engine.View().locating);
+    CHECK(r.HasLog("localizacao: ligada no expediente"));
+    // O envio: o endereco, a chave e a posicao como chegou.
+    const ChatHttpRequest& sent = r.server.requests[2];
+    CHECK(sent.method == "PUT");
+    CHECK(sent.url == "https://chat.starcloud-starsonic.com.br:8443/api/v1/localizacao/posicao");
+    CHECK(sent.key == kKey);
+    CHECK(r.Positions()[0].lat == r.delivered[0].lat);
+    CHECK(r.Positions()[0].lon == kLon);
+    CHECK(r.Positions()[0].precision == 8.0);
+    CHECK(r.Positions()[0].ageMs == 0);
+}
+
+TEST_CASE("engine: still sends every two minutes") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Still();
+    r.Start();
+    r.Minutes(6);
+    CHECK(r.Positions().size() == 4);   // 0, 2, 4 e 6 min
+    // Abrir o app consulta, e o ritmo das posicoes segue o mesmo: nada vai a mais.
+    r.engine.ConsultNow();
+    r.time.Advance(0);
+    CHECK(r.Count("localizacao") == 2);
+    CHECK(r.Positions().size() == 4);
+}
+
+TEST_CASE("engine: slow answers keep the two minute rhythm") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Still();
+    r.server.sendDelayMs = 5 * kSecond;
+    r.Start();
+    r.Minutes(4);
+    CHECK(r.Positions().size() == 3);   // 0, 2 e 4 min: os 2 min contam das voltas, e nao das respostas
+}
+
+TEST_CASE("engine: no mark, no location") {
+    LocationRig r;
+    r.Link();
+    ServerState state;
+    state.manda = false;
+    r.server.estado.body = state.Body();
+    r.next = r.Walking();
+    r.Start();
+    r.Minutes(10);
+    CHECK(r.gps.empty());
+    CHECK(r.Positions().empty());
+    CHECK(r.server.calls == std::vector<std::string>{"entrar:2001", "localizacao"});
+    CHECK(r.engine.View().on);
+    CHECK_FALSE(r.engine.View().sends);
+    CHECK_FALSE(r.engine.View().locating);
+    CHECK(r.HasLog("localizacao: parada (sem a marca)"));
+}
+
+TEST_CASE("engine: a pause turns the gps off at once") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.Start();
+    r.server.aoMandar = ChatHttpResponse{409, kPaused};
+    r.Minutes(1);
+    CHECK(r.gps == std::vector<bool>{true, false});
+    CHECK(r.engine.View().paused);
+    CHECK_FALSE(r.engine.View().locating);
+    const size_t sent = r.Positions().size();
+    r.Minutes(30);
+    CHECK(r.Positions().size() == sent);
+    CHECK(r.gps == std::vector<bool>{true, false});
+    CHECK(r.HasLog("localizacao: parada (pausada)"));
+}
+
+TEST_CASE("engine: resumes on the next consult") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.Start();
+    r.server.aoMandar = ChatHttpResponse{409, kPaused};
+    r.Minutes(1);
+    REQUIRE(r.engine.View().paused);
+    r.server.aoMandar = ChatHttpResponse{204, ""};
+    const size_t before = r.Positions().size();
+    r.time.Advance(kHour - 61 * kSecond);   // a consulta da hora diz que a pausa acabou
+    CHECK_FALSE(r.engine.View().paused);
+    CHECK(r.engine.View().locating);
+    CHECK(r.gps == std::vector<bool>{true, false, true});
+    r.time.Advance(kSecond);
+    r.Deliver();   // a primeira depois do Retomar vai logo
+    CHECK(r.Positions().size() == before + 1);
+    CHECK(std::vector<std::string>(r.server.calls.end() - 2, r.server.calls.end()) ==
+          std::vector<std::string>{"localizacao", "posicao"});
+}
+
+TEST_CASE("engine: stops at the change without an answer") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.server.estado.body = Inside(kStart + 10 * kMinute + 30 * kSecond);
+    r.Start();
+    r.Offline();
+    r.Minutes(10);   // ate 10 min 1 s
+    CHECK(r.engine.View().locating);
+    r.time.Advance(29 * kSecond);   // o muda: para, mesmo sem resposta do servidor
+    CHECK_FALSE(r.engine.View().locating);
+    CHECK(r.gps == std::vector<bool>{true, false});
+    const size_t tries = r.Positions().size();
+    r.Minutes(60);
+    CHECK(r.Positions().size() == tries);
+    CHECK(r.HasLog("localizacao: parada (fora do expediente)"));
+}
+
+TEST_CASE("engine: stops at the change even asleep") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.server.estado.body = Inside(kStart + 10 * kMinute + 30 * kSecond);
+    r.Start();
+    r.Offline();
+    r.Minutes(5);
+    CHECK(r.engine.View().locating);
+    const size_t tries = r.Positions().size();
+    r.time.Sleep(kHour);   // suspenso: a hora da parede passa do muda, e nada roda
+    r.time.Advance(0);     // o primeiro acontecimento depois de acordar: a volta atrasada ve o muda que passou
+    CHECK(r.Positions().size() == tries);
+    CHECK_FALSE(r.engine.View().locating);
+    CHECK(r.gps == std::vector<bool>{true, false});
+    CHECK(r.HasLog("localizacao: parada (fora do expediente)"));
+}
+
+TEST_CASE("engine: a position that arrives after the change does not go") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.server.estado.body = Inside(kStart + 10 * kMinute + 30 * kSecond);
+    r.Start();
+    r.Minutes(9);                  // as posicoes vao
+    r.time.Advance(59 * kSecond);  // 10 min
+    r.time.Sleep(kMinute);         // suspenso, passa do muda (10 min 30 s) sem a tarefa dele
+    const size_t sent = r.Positions().size();
+    r.engine.OnFix(*r.next());     // a posicao chega depois do muda: nao vai
+    r.time.Advance(0);
+    CHECK(r.Positions().size() == sent);
+    CHECK_FALSE(r.engine.View().locating);
+    CHECK(r.gps == std::vector<bool>{true, false});
+}
+
+TEST_CASE("engine: an out of shift refusal stops") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.Start();
+    // O expediente acabou no servidor: a recusa e a consulta dizem o mesmo.
+    r.server.aoMandar = ChatHttpResponse{409, kOutOfShift};
+    ServerState out;
+    out.dentro = false;
+    out.muda = kStart + 16 * kHour;
+    r.server.estado.body = out.Body();
+    r.Minutes(1);   // a recusa para na hora
+    CHECK_FALSE(r.engine.View().locating);
+    CHECK(r.gps == std::vector<bool>{true, false});
+    r.Minutes(30);
+    CHECK(r.gps == std::vector<bool>{true, false});
+    CHECK(r.HasLog("localizacao: parada (fora do expediente)"));
+}
+
+TEST_CASE("engine: offline it keeps only the newest") {
+    LocationRig r;
+    r.Link();
+    std::vector<LocationFix> taken;
+    for (int i = 1; i <= 5; ++i) taken.push_back(LocationFix{North(100.0 * i), kLon, 8.0, 1000LL * (i - 1)});
+    r.next = Each(taken);   // 5 posicoes, e depois nenhuma
+    r.server.aoMandar = ChatHttpResponse{0, ""};
+    r.Start();      // 0 min: a primeira nao vai
+    r.Minutes(4);   // 1 a 4 min: cada nova toma o lugar da anterior
+    std::vector<SentFix> sent = r.Positions();
+    REQUIRE(sent.size() == 5);
+    for (size_t i = 0; i < 5; ++i) CHECK(sent[i].lat == taken[i].lat);
+    r.server.aoMandar = ChatHttpResponse{204, ""};
+    r.Minutes(1);   // 5 min: a internet voltou, sem posicao nova: a guardada vai, uma vez
+    sent = r.Positions();
+    REQUIRE(sent.size() == 6);
+    CHECK(sent[5].lat == taken[4].lat);
+    // A idade na hora de mandar: a que ela tinha ao chegar mais o tempo desde a chegada (o segundo ate a volta em que
+    // ela falhou e o minuto que esperou).
+    CHECK(sent[5].ageMs == taken[4].ageMs + 61 * kSecond);
+    r.time.Advance(5 * kMinute);
+    CHECK(r.Positions().size() == 6);
+}
+
+TEST_CASE("engine: a position too old does not go") {
+    LocationRig r;
+    r.Link();
+    // A posicao vem na segunda entrega (a de 1 min), tirada 3 s antes; antes e depois, nenhuma. A primeira valida do
+    // ciclo vai na hora, e as voltas seguem dela.
+    auto count = std::make_shared<int>(0);
+    r.next = [count]() -> std::optional<LocationFix> {
+        if (++*count == 2) return At(3 * kSecond);
+        return std::nullopt;
+    };
+    r.server.aoMandar = ChatHttpResponse{0, ""};
+    r.Start();
+    r.Minutes(10);   // 1 a 10 min: a guardada vai de novo a cada minuto, um minuto mais velha
+    std::vector<int64_t> ages;
+    for (const SentFix& fix : r.Positions()) ages.push_back(fix.ageMs);
+    std::vector<int64_t> expected;
+    for (int k = 0; k < 10; ++k) expected.push_back(3 * kSecond + k * kMinute);
+    CHECK(ages == expected);
+    r.server.aoMandar = ChatHttpResponse{204, ""};
+    r.Minutes(1);    // 11 min: teria 603 s ao ir; sai sem ir
+    CHECK(r.Positions().size() == 10);
+    r.Minutes(5);
+    CHECK(r.Positions().size() == 10);
+
+    // Uma que ja chega mais velha que o limite vale como nenhuma; a do limite vai (a primeira do ciclo, na hora).
+    LocationRig s;
+    s.Link();
+    s.Start();
+    s.Minutes(10);
+    s.engine.OnFix(At(kLocationOldestMs + 1));
+    s.time.Advance(0);
+    CHECK(s.Positions().empty());
+    s.engine.OnFix(At(kLocationOldestMs));
+    s.time.Advance(0);
+    REQUIRE(s.Positions().size() == 1);
+    CHECK(s.Positions()[0].ageMs == kLocationOldestMs);
+}
+
+TEST_CASE("engine: only finite numbers") {
+    LocationRig r;
+    r.Link();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    const std::vector<LocationFix> bad = {LocationFix{nan, kLon, 8.0, 1000}, LocationFix{kLat, inf, 8.0, 1000},
+                                          LocationFix{kLat, kLon, nan, 1000}, LocationFix{-inf, kLon, 8.0, 1000}};
+    auto index = std::make_shared<size_t>(0);
+    r.next = [bad, index]() -> std::optional<LocationFix> {
+        if (*index < bad.size()) return bad[(*index)++];
+        return At(0);
+    };
+    r.Start();       // a primeira ruim
+    r.Minutes(3);    // as outras tres ruins: nenhuma vai
+    CHECK(r.Positions().empty());
+    r.Minutes(1);    // uma boa: a primeira valida do ciclo vai na hora
+    CHECK(r.Positions().size() == 1);
+    // A que nao e finita vale como nenhuma posicao: a guardada vai no lugar dela.
+    r.next = nullptr;
+    r.server.aoMandar = ChatHttpResponse{0, ""};
+    r.time.Advance(30 * kSecond);
+    r.engine.OnFix(LocationFix{North(100.0), kLon, 8.0, 0});
+    r.time.Advance(kMinute);   // a volta: nao vai, e fica guardada
+    REQUIRE(r.Positions().size() == 2);
+    r.server.aoMandar = ChatHttpResponse{204, ""};
+    r.engine.OnFix(LocationFix{nan, nan, nan, 0});
+    r.time.Advance(kMinute);   // a volta seguinte: a guardada vai
+    const std::vector<SentFix> sent = r.Positions();
+    REQUIRE(sent.size() == 3);
+    CHECK(sent[2].lat == sent[1].lat);
+    for (const SentFix& fix : sent) {
+        CHECK(std::isfinite(fix.lat));
+        CHECK(std::isfinite(fix.lon));
+        CHECK(std::isfinite(fix.precision));
+    }
+}
+
+TEST_CASE("engine: a position from before the cycle does not go") {
+    LocationRig r;
+    r.Link();
+    // A primeira foi tirada 4 s antes de o ciclo comecar (a idade de 5 s, um segundo depois dele); depois, as de agora.
+    auto count = std::make_shared<int>(0);
+    r.next = [count]() -> std::optional<LocationFix> { return ++*count == 1 ? At(5 * kSecond) : At(0); };
+    r.Start();
+    CHECK(r.delivered.size() == 1);
+    CHECK(r.Positions().empty());
+    r.Minutes(1);   // a seguinte, tirada depois do comeco, vai
+    REQUIRE(r.Positions().size() == 1);
+    CHECK(r.Positions()[0].ageMs == 0);
+}
+
+TEST_CASE("engine: a clock that went back does not stop the positions") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.Start();
+    r.Minutes(2);
+    REQUIRE(r.Positions().size() == 3);
+    // O iPhone acerta o relogio, que estava uma hora adiantado: a hora da parede fica antes do comeco do ciclo e do
+    // ultimo envio. O tempo desde eles e desconhecido, e as posicoes continuam a ir.
+    r.time.SetNow(r.time.NowMs() - kHour);
+    r.Minutes(3);
+    CHECK(r.Positions().size() == 6);
+}
+
+TEST_CASE("engine: a position taken during the pause does not go after resuming") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.Start();
+    r.server.aoMandar = ChatHttpResponse{409, kPaused};
+    r.Minutes(1);   // a pausa
+    REQUIRE_FALSE(r.engine.View().locating);
+    r.server.aoMandar = ChatHttpResponse{204, ""};
+    const size_t before = r.Positions().size();
+    r.time.Advance(kHour - 61 * kSecond);   // o Retomar chega na consulta da hora
+    REQUIRE(r.engine.View().locating);
+    r.time.Advance(kSecond);
+    r.engine.OnFix(LocationFix{North(1000.0), kLon, 8.0, 5 * kMinute});   // de 5 min atras, tirada na pausa
+    r.time.Advance(0);
+    CHECK(r.Positions().size() == before);
+    r.Minutes(1);   // a seguinte, tirada depois do Retomar, vai
+    CHECK(r.Positions().size() == before + 1);
+}
+
+TEST_CASE("engine: an out of shift refusal before the change consults in one minute") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.Start();   // a consulta: no expediente, ate daqui a 10 h
+    // A recusa diz que a posicao e de fora do expediente, e o muda da consulta ainda nao chegou: o servidor e o iPhone
+    // discordam. Uma hora parado custaria caro.
+    r.server.aoMandar = ChatHttpResponse{409, kOutOfShift};
+    r.Minutes(1);
+    CHECK_FALSE(r.engine.View().locating);
+    CHECK(r.Count("localizacao") == 1);
+    r.server.aoMandar = ChatHttpResponse{204, ""};
+    r.Minutes(1);   // a consulta vem um minuto depois, e nao na da hora
+    CHECK(r.Count("localizacao") == 2);
+    CHECK(r.engine.View().locating);
+}
+
+TEST_CASE("engine: a change passed asleep consults in one minute") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.server.estado.body = Inside(kStart + 10 * kMinute + 30 * kSecond);
+    r.Start();
+    r.Minutes(5);
+    // Suspenso, o iPhone passa do muda: a tarefa dele e a consulta marcada para logo depois dele atrasam.
+    r.time.Sleep(kHour);
+    ServerState out;
+    out.dentro = false;
+    out.muda = kStart + 24 * kHour;
+    r.server.estado.body = out.Body();
+    const size_t consults = r.Count("localizacao");
+    r.time.Advance(0);   // a volta atrasada ve que a hora da parede passou do muda, e para
+    CHECK_FALSE(r.engine.View().locating);
+    CHECK(r.Count("localizacao") == consults);
+    r.time.Advance(kMinute - 1);
+    CHECK(r.Count("localizacao") == consults);
+    r.time.Advance(1);   // a consulta vem um minuto depois, e nao na tarefa atrasada
+    CHECK(r.Count("localizacao") == consults + 1);
+    CHECK_FALSE(r.engine.View().locating);
+}
+
+TEST_CASE("engine: a change already past consults soon") {
+    LocationRig r;
+    r.Link();
+    // O relogio do iPhone a frente do do servidor: a resposta traz um muda que, para o iPhone, ja passou.
+    ServerState out;
+    out.dentro = false;
+    out.muda = kStart - 10 * kSecond;
+    r.server.estado.body = out.Body();
+    r.Start();
+    CHECK(r.Count("localizacao") == 1);
+    CHECK_FALSE(r.engine.View().locating);
+    r.server.estado.body = Inside();
+    r.Minutes(1);   // de novo daqui a um minuto, e nao daqui a uma hora
+    CHECK(r.Count("localizacao") == 2);
+    CHECK(r.engine.View().locating);
+}
+
+TEST_CASE("engine: a consult without an answer tries again") {
+    LocationRig r;
+    r.Link();
+    r.server.estado = ChatHttpResponse{0, ""};
+    r.Start();
+    CHECK(r.Count("localizacao") == 1);
+    CHECK(r.gps.empty());
+    r.Minutes(1);
+    CHECK(r.Count("localizacao") == 2);
+    r.server.estado = ChatHttpResponse{503, ""};   // uma recusa que espera vale como sem resposta
+    r.Minutes(1);
+    CHECK(r.Count("localizacao") == 3);
+    r.server.estado = ChatHttpResponse{200, "isto nao e json"};   // e uma resposta que nao se le tambem
+    r.Minutes(1);
+    CHECK(r.Count("localizacao") == 4);
+    r.server.estado = ChatHttpResponse{200, Inside()};
+    r.Minutes(1);
+    CHECK(r.Count("localizacao") == 5);
+    CHECK(r.engine.View().locating);
+    r.Minutes(59);   // respondida: a proxima e a da hora
+    CHECK(r.Count("localizacao") == 5);
+    // A da hora sem resposta: o estado respondido vale ate o muda, e ela e tentada de novo a cada minuto.
+    r.server.estado = ChatHttpResponse{0, ""};
+    r.Minutes(1);
+    CHECK(r.Count("localizacao") == 6);
+    CHECK(r.engine.View().locating);
+    r.Minutes(1);
+    CHECK(r.Count("localizacao") == 7);
+    CHECK(r.engine.View().locating);
+}
+
+TEST_CASE("engine: stopping drops the unsent position") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.server.aoMandar = ChatHttpResponse{0, ""};
+    r.Start();   // a primeira nao vai e fica guardada
+    r.server.segurar = true;
+    r.Minutes(1);   // a segunda a caminho
+    REQUIRE(r.server.held.size() == 1);
+    r.engine.Stop();   // o GPS desliga na hora
+    CHECK(r.gps == std::vector<bool>{true, false});
+    CHECK_FALSE(r.engine.View().locating);
+    r.server.Answer(0, 0, "");   // a resposta de antes do Stop: nao muda nada
+    r.time.Advance(0);
+    CHECK(r.gps == std::vector<bool>{true, false});
+    r.server.segurar = false;
+    r.server.aoMandar = ChatHttpResponse{204, ""};
+    r.engine.Start();
+    r.time.Advance(0);
+    REQUIRE(r.gps == std::vector<bool>{true, false, true});
+    const size_t tries = r.Positions().size();
+    CHECK(tries == 2);
+    r.time.Advance(2 * kMinute);   // sem posicao nova: nenhuma das de antes do Stop vai
+    CHECK(r.Positions().size() == tries);
+    r.Deliver();   // uma nova vai na hora
+    REQUIRE(r.Positions().size() == tries + 1);
+    CHECK(r.Positions().back().lat == r.delivered.back().lat);
+}
+
+TEST_CASE("engine: the age counts from the arrival") {
+    LocationRig r;
+    r.Link();
+    r.server.aoMandar = ChatHttpResponse{0, ""};
+    r.Start();
+    r.time.Advance(10 * kSecond);
+    r.engine.OnFix(At(3 * kSecond));   // a primeira do ciclo: tenta na hora, e fica guardada
+    r.time.Advance(kMinute);           // tenta de novo, e fica guardada
+    r.server.aoMandar = ChatHttpResponse{204, ""};
+    r.time.Advance(kMinute);           // vai, 2 min depois de chegar
+    const std::vector<SentFix> sent = r.Positions();
+    REQUIRE(sent.size() == 3);
+    CHECK(sent[0].ageMs == 3 * kSecond);
+    CHECK(sent[1].ageMs == 63 * kSecond);
+    CHECK(sent[2].ageMs == 123 * kSecond);
+}
+
+TEST_CASE("engine: late timers do nothing after a stop") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.time.lateCancel = true;   // as tarefas tiradas rodam assim mesmo
+    r.Start();
+    r.Minutes(2);
+    CHECK(r.Positions().size() == 3);   // as tarefas trocadas no caminho tambem nao mandam a mais
+    const size_t calls = r.server.calls.size();
+    r.engine.Stop();
+    r.time.Advance(11 * kHour);   // as voltas, a consulta e o muda marcados antes do Stop rodam agora
+    CHECK(r.server.calls.size() == calls);
+    CHECK(r.gps == std::vector<bool>{true, false});
+    CHECK_FALSE(r.engine.View().locating);
+    CHECK(r.time.Pending() == 0);   // e nenhuma marca outra: parado, nada fica rodando
+}
+
+TEST_CASE("engine: late answers after a stop do nothing") {
+    LocationRig r;
+    r.Link();
+    r.server.segurar = true;
+    r.engine.Start();
+    r.time.Advance(0);
+    REQUIRE(r.server.held.size() == 1);   // a entrada
+    r.server.Answer(0, 200, kPersonBody);
+    r.time.Advance(0);
+    REQUIRE(r.server.held.size() == 2);   // a consulta a caminho
+    r.engine.Stop();
+    const int changes = r.changed;
+    r.server.Answer(1, 200, Inside());
+    r.time.Advance(0);
+    CHECK(r.gps.empty());
+    CHECK_FALSE(r.engine.View().on);
+    CHECK_FALSE(r.engine.View().sends);
+    CHECK(r.engine.View().hours.empty());
+    CHECK(r.changed == changes);
+    CHECK(r.server.calls.size() == 2);
+
+    // A entrada respondida depois do Stop tambem nao consulta.
+    LocationRig s;
+    s.Link();
+    s.server.segurar = true;
+    s.engine.Start();
+    s.time.Advance(0);
+    s.engine.Stop();
+    s.server.Answer(0, 200, kPersonBody);
+    s.time.Advance(0);
+    CHECK(s.server.calls == std::vector<std::string>{"entrar:2001"});
+}
+
+TEST_CASE("engine: one request at a time") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Walking();
+    r.Start();
+    r.server.segurar = true;
+    r.Minutes(1);   // um envio a caminho
+    REQUIRE(r.server.held.size() == 1);
+    r.engine.ConsultNow();   // a consulta espera por ele
+    r.time.Advance(0);
+    CHECK(r.server.calls.back() == "posicao");
+    r.Minutes(1);   // a volta com um pedido a caminho nao manda: a posicao fica guardada
+    CHECK(r.server.held.size() == 1);
+    r.server.segurar = false;
+    r.server.Answer(0, 204, "");
+    r.time.Advance(0);   // depois dele, a consulta
+    CHECK(r.server.calls.back() == "localizacao");
+    r.Minutes(1);   // e a volta seguinte manda a mais nova
+    const std::vector<SentFix> sent = r.Positions();
+    REQUIRE(sent.size() == 3);
+    CHECK(sent[2].lat == r.delivered.back().lat);
+}
+
+TEST_CASE("engine: a late failure keeps the newer position") {
+    LocationRig r;
+    r.Link();
+    r.next = Each({LocationFix{North(100.0), kLon, 8.0, 0}, LocationFix{North(200.0), kLon, 8.0, 0}});
+    r.server.aoMandar = ChatHttpResponse{0, ""};
+    r.server.sendDelayMs = 70 * kSecond;   // a resposta do primeiro envio vem depois da volta seguinte
+    r.Start();      // 1 s: a primeira a caminho
+    r.Minutes(1);   // 61 s: a segunda espera (um pedido por vez); 71 s: a primeira falha
+    CHECK(r.Positions().size() == 1);
+    r.server.aoMandar = ChatHttpResponse{204, ""};
+    r.server.sendDelayMs = 0;
+    r.Minutes(1);   // 121 s: vai a mais nova, e nao a que falhou
+    const std::vector<SentFix> sent = r.Positions();
+    REQUIRE(sent.size() == 2);
+    CHECK(sent[1].lat == North(200.0));
+}
+
+TEST_CASE("engine: a send answered after the change does not count") {
+    LocationRig r;
+    r.Link();
+    r.next = r.Still();
+    r.server.estado.body = Inside(kStart + 10 * kMinute + 30 * kSecond);
+    r.Start();
+    r.Minutes(9);
+    r.time.Advance(59 * kSecond);
+    r.Deliver();
+    r.server.segurar = true;
+    r.time.Advance(kSecond);   // a volta de 10 min 1 s: o envio a caminho
+    REQUIRE(r.server.held.size() == 1);
+    r.time.Advance(29 * kSecond);   // o muda: o GPS desliga, e o envio a caminho deixa de valer
+    CHECK(r.gps == std::vector<bool>{true, false});
+    // A consulta de logo depois do muda vai sem esperar por ele, e diz que esta no expediente de novo (so para ver o que
+    // a resposta de antes faria no ciclo novo).
+    r.server.segurar = false;
+    r.server.estado.body = Inside(kStart + 20 * kHour);
+    r.time.Advance(5 * kSecond);
+    REQUIRE(r.gps == std::vector<bool>{true, false, true});
+    r.server.Answer(0, 204, "");   // a resposta do envio de antes do muda: nao conta
+    r.time.Advance(kSecond);
+    const size_t before = r.Positions().size();
+    r.Deliver();   // parado no mesmo lugar, a primeira do ciclo novo vai na hora
+    CHECK(r.Positions().size() == before + 1);
+}

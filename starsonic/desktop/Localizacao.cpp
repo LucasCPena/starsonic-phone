@@ -195,4 +195,381 @@ std::string PositionBody(double lat, double lon, double precision, int64_t ageMs
 
 std::string NoLocationBody() { return R"({"semLocalizacao":true})"; }
 
+namespace {
+
+bool Answered2xx(int status) { return status >= 200 && status <= 299; }
+
+std::string ChatUrl(const char* route) { return std::string(kChatServer) + route; }
+
+}  // namespace
+
+LocationEngine::LocationEngine(LocationDeps deps) : deps_(std::move(deps)) {}
+
+void LocationEngine::Start() {
+    if (running_) return;
+    running_ = true;
+    Consult();
+}
+
+void LocationEngine::Stop() {
+    if (!running_) return;
+    running_ = false;
+    StopAll();
+    ClearView();
+    Note("localizacao: parada (sem conta)");   // o Sair tira a conta
+}
+
+void LocationEngine::ConsultNow() {
+    if (running_) Consult();
+}
+
+void LocationEngine::Foreground() {}
+
+void LocationEngine::Wake() {}
+
+void LocationEngine::SetAccess(const LocationAccess& access) { access_ = access; }
+
+void LocationEngine::OnFix(const LocationFix& fix) {
+    if (!running_ || !gpsOn_) return;   // a posicao que chega com o GPS desligado nao vale
+    const int64_t now = deps_.clock.NowMs();
+    if (ChangeHasPassed(now)) return;
+    if (!std::isfinite(fix.lat) || !std::isfinite(fix.lon) || !std::isfinite(fix.precision)) return;
+    if (fix.ageMs > kLocationOldestMs) return;
+    const int64_t age = std::max<int64_t>(fix.ageMs, 0);
+    // Tirada antes de o ciclo comecar (o iPhone pode dar a que ja tinha, de antes do expediente ou da pausa). Com a
+    // chegada antes do comeco (o relogio voltou), o tempo desde ele e desconhecido, e a posicao vale.
+    if (now >= cycleStartMs_ && now - age < cycleStartMs_) return;
+    newest_ = Kept{fix.lat, fix.lon, fix.precision, age, now};
+    if (!triedInCycle_) Turn();   // a primeira valida do ciclo vai na hora
+}
+
+// As tarefas marcadas: cada Arm troca a geracao, e a tarefa de outra geracao sai sem fazer nada.
+void LocationEngine::Arm(Timer& timer, int64_t delayMs, void (LocationEngine::*task)()) {
+    Disarm(timer);
+    Timer* const which = &timer;
+    const uint64_t generation = timer.generation;
+    timer.id = deps_.scheduler.Schedule(std::max<int64_t>(delayMs, 0), [this, which, generation, task] {
+        if (which->generation != generation) return;
+        which->id = 0;
+        (this->*task)();
+    });
+}
+
+void LocationEngine::Disarm(Timer& timer) {
+    ++timer.generation;
+    if (timer.id != 0) deps_.scheduler.Cancel(timer.id);
+    timer.id = 0;
+}
+
+// Um pedido por vez: o de agora e o asking_, e a resposta de um pedido que nao e mais o de agora sai sem fazer nada.
+// Depois da resposta, a consulta que esperava vai.
+void LocationEngine::Ask(const ChatHttpRequest& request, Part part,
+                         std::function<void(const ChatHttpResponse&)> then) {
+    const uint64_t generation = ++askGeneration_;
+    asking_ = Asking{part, generation};
+    deps_.request(request, [this, generation, then](const ChatHttpResponse& response) {
+        if (asking_.part == Part::None || asking_.generation != generation) return;
+        asking_ = Asking{};
+        then(response);
+        if (consultPending_ && running_ && asking_.part == Part::None) {
+            consultPending_ = false;
+            Arm(consultTimer_, 0, &LocationEngine::Consult);
+        }
+    });
+}
+
+// O envio a caminho (ou a entrada dele) deixa de valer; a consulta que esperava por ele vai.
+void LocationEngine::DropSend() {
+    if (asking_.part != Part::Send) return;
+    asking_ = Asking{};
+    if (consultPending_ && running_) {
+        consultPending_ = false;
+        Arm(consultTimer_, 0, &LocationEngine::Consult);
+    }
+}
+
+void LocationEngine::Enter(const ChatLink& link, const LocationAccount& account, Part part,
+                           std::function<void(bool)> then) {
+    nlohmann::ordered_json body;
+    body["ramal"] = account.ramal;
+    body["nome"] = account.name;
+    const std::string text = body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    Ask(ChatHttpRequest{"POST", ChatUrl("/api/v1/pessoas/eu"), link.chave, text}, part,
+        [this, link, account, then](const ChatHttpResponse& response) {
+            const bool entered = Answered2xx(response.status);
+            if (entered) entered_ = Entered{link.chave, account.ramal, account.name};
+            then(entered);
+        });
+}
+
+bool LocationEngine::EnteredAs(const ChatLink& link, const LocationAccount& account) const {
+    return entered_ && entered_->key == link.chave && entered_->ramal == account.ramal &&
+           entered_->name == account.name;
+}
+
+// A consulta: entra como a conta de agora, se ainda nao entrou, e pergunta ao servidor o estado deste iPhone.
+void LocationEngine::Consult() {
+    if (!running_) return;
+    Disarm(consultTimer_);
+    if (asking_.part != Part::None) {
+        consultPending_ = true;
+        return;
+    }
+    consultPending_ = false;
+    const std::optional<ChatLink> link = deps_.link();
+    const std::optional<LocationAccount> account = deps_.account();
+    if (!link || !account) return;
+    linked_ = true;
+    if (!EnteredAs(*link, *account)) {
+        const std::string key = link->chave;
+        Enter(*link, *account, Part::Consult, [this, key](bool entered) {
+            if (entered) {
+                AskState(key);
+            } else {
+                NoAnswer();
+            }
+        });
+        return;
+    }
+    AskState(link->chave);
+}
+
+void LocationEngine::AskState(const std::string& key) {
+    Ask(ChatHttpRequest{"GET", ChatUrl("/api/v1/localizacao"), key, std::string()}, Part::Consult,
+        [this](const ChatHttpResponse& response) {
+            if (Answered2xx(response.status)) {
+                if (const std::optional<LocationState> state = ParseLocationState(response.body)) {
+                    Answered(*state);
+                    return;
+                }
+            }
+            NoAnswer();
+        });
+}
+
+// A resposta da consulta: o estado vale ate o muda, e marca a tarefa do muda e a consulta seguinte.
+void LocationEngine::Answered(const LocationState& state) {
+    state_ = state;
+    const int64_t now = deps_.clock.NowMs();
+    Disarm(changeTimer_);
+    changesAt_.reset();
+    if (state.changesAt && *state.changesAt > now) {
+        changesAt_ = state.changesAt;
+        Arm(changeTimer_, *state.changesAt - now, &LocationEngine::ChangePassed);
+    }
+    // Um muda que o relogio do iPhone ja passou: a mudanca esta para chegar ao servidor, e a consulta volta logo.
+    const bool passed = state.changesAt && *state.changesAt <= now;
+    const int64_t next = passed ? now + kLocationPeriodMs : NextConsult(now, state.changesAt);
+    Arm(consultTimer_, next - now, &LocationEngine::Consult);
+    Reevaluate();
+}
+
+// Sem resposta: de novo daqui a um minuto. O ultimo estado respondido vale ate o muda.
+void LocationEngine::NoAnswer() {
+    Arm(consultTimer_, kLocationPeriodMs, &LocationEngine::Consult);
+    Reevaluate();
+}
+
+// O muda: o expediente mudou, e so a resposta seguinte diz como ele ficou. Ate la, o iPhone nao localiza.
+void LocationEngine::ChangePassed() {
+    Disarm(changeTimer_);
+    changesAt_.reset();
+    if (state_) {
+        state_->inside = false;
+        state_->changesAt.reset();
+    }
+    Reevaluate();
+}
+
+// O muda que a tarefa ainda nao trouxe (suspenso, o iPhone atrasa as tarefas, e a hora da parede, nao): se a hora ja
+// passou dele, para na hora, e a consulta vem daqui a um minuto. True se parou.
+bool LocationEngine::ChangeHasPassed(int64_t nowMs) {
+    if (!changesAt_ || nowMs < *changesAt_) return false;
+    ChangePassed();
+    Arm(consultTimer_, kLocationPeriodMs, &LocationEngine::Consult);
+    return true;
+}
+
+// O estado na View, e o ciclo das posicoes ligado ou desligado conforme ele.
+void LocationEngine::Reevaluate() {
+    if (state_) {
+        LocationView view = view_;
+        view.on = state_->on;
+        view.sends = state_->sends;
+        view.paused = state_->paused;
+        view.hours = state_->hours ? WorkHoursText(*state_->hours) : std::string();
+        Show(view);
+    }
+    if (Locates(state_, linked_) && FullAccess()) {
+        if (!cycling_) StartCycle();
+        return;
+    }
+    StopCycle();
+    if (const char* why = WhyStopped()) Note(std::string("localizacao: parada (") + why + ")");
+}
+
+void LocationEngine::StartCycle() {
+    cycling_ = true;
+    cycleStartMs_ = deps_.clock.NowMs();
+    triedInCycle_ = false;
+    newest_.reset();
+    kept_.reset();
+    last_.reset();
+    SetGps(true);
+    LocationView view = view_;
+    view.locating = true;
+    Show(view);
+    Note("localizacao: ligada no expediente");
+    Arm(turnTimer_, kLocationPeriodMs, &LocationEngine::Turn);
+}
+
+// Desliga o GPS: a posicao guardada, a mais nova e o ultimo envio saem, e o envio a caminho deixa de valer. O ciclo
+// seguinte comeca do zero: so as posicoes tiradas depois valem, e a primeira vai na hora.
+void LocationEngine::StopCycle() {
+    Disarm(turnTimer_);
+    cycling_ = false;
+    SetGps(false);
+    newest_.reset();
+    kept_.reset();
+    last_.reset();
+    DropSend();
+    LocationView view = view_;
+    view.locating = false;
+    Show(view);
+}
+
+// Para tudo: o ciclo, as consultas, o muda, o estado e os pedidos a caminho.
+void LocationEngine::StopAll() {
+    consultPending_ = false;
+    asking_ = Asking{};
+    StopCycle();
+    Disarm(consultTimer_);
+    Disarm(changeTimer_);
+    changesAt_.reset();
+    state_.reset();
+    linked_ = false;
+}
+
+// Uma volta do ciclo, a cada minuto: manda a mais nova que chegou desde a volta anterior, ou a guardada.
+void LocationEngine::Turn() {
+    const int64_t now = deps_.clock.NowMs();
+    if (ChangeHasPassed(now)) return;
+    Arm(turnTimer_, kLocationPeriodMs, &LocationEngine::Turn);
+    const std::optional<Kept> position = newest_ ? newest_ : kept_;
+    newest_.reset();
+    kept_.reset();
+    if (!position) return;
+    triedInCycle_ = true;
+    if (asking_.part != Part::None) {   // um pedido por vez: ela espera a volta seguinte
+        kept_ = position;
+        return;
+    }
+    Send(*position, now);
+}
+
+// Manda a posicao, depois de entrar no chat como a conta de agora. Os 2 min contam da hora da volta.
+void LocationEngine::Send(const Kept& position, int64_t turnMs) {
+    if (!ShouldSend(last_, position.lat, position.lon, turnMs)) return;
+    const std::optional<ChatLink> link = deps_.link();
+    const std::optional<LocationAccount> account = deps_.account();
+    if (!link || !account) return;
+    if (!EnteredAs(*link, *account)) {
+        const std::string key = link->chave;
+        Enter(*link, *account, Part::Send, [this, key, position, turnMs](bool entered) {
+            if (entered) {
+                PutPosition(key, position, turnMs);
+            } else {
+                Keep(position);
+            }
+        });
+        return;
+    }
+    PutPosition(link->chave, position, turnMs);
+}
+
+// A idade que vai e a da chegada mais o tempo desde ela; a que passaria do limite do servidor sai sem ir.
+void LocationEngine::PutPosition(const std::string& key, const Kept& position, int64_t turnMs) {
+    const int64_t now = deps_.clock.NowMs();
+    const int64_t age = position.ageMs + std::max<int64_t>(now - position.arrivedMs, 0);
+    if (age > kLocationOldestMs) return;
+    const std::string body = PositionBody(position.lat, position.lon, position.precision, age);
+    Ask(ChatHttpRequest{"PUT", ChatUrl("/api/v1/localizacao/posicao"), key, body}, Part::Send,
+        [this, position, turnMs](const ChatHttpResponse& response) { Sent(response, position, turnMs); });
+}
+
+// A resposta ao envio feito na volta da turnMs.
+void LocationEngine::Sent(const ChatHttpResponse& response, const Kept& position, int64_t turnMs) {
+    const std::string error = ErrorCodeOf(response.body);
+    switch (ReactionTo(response.status, error)) {
+    case LocationReaction::Proceed:
+        last_ = SentPosition{turnMs, position.lat, position.lon};
+        return;
+    case LocationReaction::Discard:
+        return;
+    case LocationReaction::Stop: {
+        // O fim do expediente antes do muda da consulta desmente o que o iPhone sabia: parado, ele consulta daqui a
+        // um minuto, e nao numa hora.
+        const int64_t now = deps_.clock.NowMs();
+        const bool contradicts = error == "foraDoExpediente" && changesAt_ && now < *changesAt_;
+        if (state_) state_ = StateAfter(*state_, response.status, error);
+        Reevaluate();
+        if (contradicts) Arm(consultTimer_, kLocationPeriodMs, &LocationEngine::Consult);
+        return;
+    }
+    case LocationReaction::Wait:
+    case LocationReaction::ReEnter:
+    case LocationReaction::Removed:
+        Keep(position);
+        return;
+    }
+}
+
+// Guarda a posicao para uma volta seguinte, se ela e a mais nova.
+void LocationEngine::Keep(const Kept& position) {
+    if (!kept_ || kept_->arrivedMs <= position.arrivedMs) kept_ = position;
+}
+
+bool LocationEngine::FullAccess() const { return access_.precise && access_.always && access_.servicesOn; }
+
+// Por que nao localiza, pelo estado. Sem estado, ainda nao se sabe.
+const char* LocationEngine::WhyStopped() const {
+    if (!state_) return nullptr;
+    if (!state_->on) return "desligada na empresa";
+    if (!state_->sends) return "sem a marca";
+    if (state_->paused) return "pausada";
+    if (!state_->inside) return "fora do expediente";
+    return nullptr;
+}
+
+void LocationEngine::SetGps(bool on) {
+    if (gpsOn_ == on) return;
+    gpsOn_ = on;
+    if (deps_.gps) deps_.gps(on);
+}
+
+void LocationEngine::Show(const LocationView& view) {
+    if (view.on == view_.on && view.sends == view_.sends && view.paused == view_.paused && view.hours == view_.hours &&
+        view.locating == view_.locating && view.missingPrecise == view_.missingPrecise &&
+        view.missingAlways == view_.missingAlways && view.servicesOff == view_.servicesOff) {
+        return;
+    }
+    view_ = view;
+    if (deps_.changed) deps_.changed();
+}
+
+// A View sem as marcas, o expediente e o GPS: so o que falta no iPhone fica.
+void LocationEngine::ClearView() {
+    LocationView view;
+    view.missingPrecise = view_.missingPrecise;
+    view.missingAlways = view_.missingAlways;
+    view.servicesOff = view_.servicesOff;
+    Show(view);
+}
+
+void LocationEngine::Note(const std::string& line) {
+    if (line == situation_) return;
+    situation_ = line;
+    if (deps_.log) deps_.log(line);
+}
+
 }  // namespace starsonic

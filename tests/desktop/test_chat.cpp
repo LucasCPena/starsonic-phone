@@ -311,3 +311,24 @@ TEST_CASE("ChatKeyOwner is the lowercase hex SHA-256 of the key") {
     CHECK(ChatKeyOwner("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     CHECK(ChatKeyOwner(kKey) == "a113ecbfd3dada9513f259df2d69392311c7d2ef22bba3ba70cde3ff23e7880e");
 }
+
+// O servidor do chat do nucleo (Chat.h): o mesmo endereco do windows/ui/src/chat/endereco.ts.
+TEST_CASE("kChatServer is the chat server address") {
+    CHECK(std::string(kChatServer) == "https://chat.starcloud-starsonic.com.br:8443");
+}
+
+// O nome da pessoa no chat (Chat.h): o nome sem os brancos das pontas ou, vazio, o ramal, com ate 80 pontos de codigo
+// (o MAX_NOME do windows/ui/src/chat/cliente.ts).
+TEST_CASE("ChatPersonName is the trimmed name or the ramal, up to 80 code points") {
+    CHECK(ChatPersonName("  Bruno Lima ", "2001") == "Bruno Lima");
+    CHECK(ChatPersonName("\tBruno Lima\r\n", "2001") == "Bruno Lima");
+    CHECK(ChatPersonName("", "2001") == "2001");
+    CHECK(ChatPersonName("   ", "2001") == "2001");
+    // 81 pontos de codigo com acentos (2 bytes cada) e um de 3 bytes no meio: ficam os 80 primeiros.
+    std::string eighty;
+    for (int i = 0; i < 79; ++i) eighty += i == 40 ? "\xe2\x82\xac" : "\xc3\xa9";
+    eighty += "a";
+    CHECK(ChatPersonName(eighty, "2001") == eighty);
+    CHECK(ChatPersonName(eighty + "\xc3\xa7", "2001") == eighty);
+    CHECK(ChatPersonName(" " + eighty + "\xc3\xa7\xc3\xa3o ", "2001") == eighty);
+}
