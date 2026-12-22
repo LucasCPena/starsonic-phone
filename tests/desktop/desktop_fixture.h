@@ -222,7 +222,8 @@ struct Harness {
         config.paths = Paths();
         config.observedStartWithWindows = observedAutostart;
         config.version = "0.1.0-rc.1";
-        if (platform == Platform::Windows) config.computerName = "RECEPCAO-01";   // o chat.computador (0.2.0)
+        // O chat.computador (0.2.0): o nome do computador no Windows; no iPhone, o que o hospedeiro da ao aparelho.
+        config.computerName = platform == Platform::Windows ? "RECEPCAO-01" : "iPhone";
         config.decrypt = ToyDecrypt;
         config.profile.account.port = 5060;
         config.profile.account.serverPorts = {ServerPort{L"starcloud1-starsonic.com.br", 35060}};
@@ -264,6 +265,14 @@ struct Harness {
         hooks.chatBadge = [this](int n) { host.push_back("chatBadge " + std::to_string(n)); };
         hooks.chatDownload = [this](const std::string& arquivo, const std::string& nome, const std::string& chave) {
             host.push_back("chatDownload " + arquivo + " | " + nome + " | " + chave);
+        };
+        // O chat no iPhone: tirar as notificacoes de uma conversa (0: todas) e o arquivo com a acao.
+        hooks.chatClearNotices = [this](int64_t conversa) {
+            host.push_back("chatClearNotices " + std::to_string(conversa));
+        };
+        hooks.chatFile = [this](const std::string& arquivo, const std::string& nome, const std::string& chave,
+                                const std::string& acao) {
+            host.push_back("chatFile " + arquivo + " | " + nome + " | " + chave + " | " + acao);
         };
         if (videoHooks) {
             hooks.videoViews = [this](const std::vector<std::string>& views, bool noticePage) {

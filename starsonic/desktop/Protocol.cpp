@@ -74,6 +74,7 @@ const Name kNames[] = {
     {CommandKind::ChatNotify, "chatNotify"},
     {CommandKind::ChatBadge, "chatBadge"},
     {CommandKind::ChatDownload, "chatDownload"},
+    {CommandKind::ChatClearNotices, "chatClearNotices"},
     {CommandKind::SetVideo, "setVideo"},
     {CommandKind::CameraTest, "cameraTest"},
     {CommandKind::VideoViews, "videoViews"},
@@ -703,11 +704,26 @@ std::optional<Command> ParseCommand(const std::string& text, std::string* error)
             command.chat.badge = static_cast<int>(n);
             break;
         }
-        case CommandKind::ChatDownload:
+        case CommandKind::ChatDownload: {
             f.Text("arquivo", &command.chat.fileId, true);
             f.Text("nome", &command.chat.fileName, true);
             if (f.ok() && !ValidFileId(command.chat.fileId)) f.Fail("arquivo invalido");
             if (f.ok() && !CharactersBetween(command.chat.fileName, 1, kMaxChatFileName)) f.Fail("nome invalido");
+            // A acao (o iPhone: a pre-visualizacao, salvar nas Fotos ou compartilhar); sem ela, abrir. O Windows so
+            // aceita o abrir (o DesktopApp confere, porque a leitura nao sabe a plataforma).
+            std::optional<std::string> action;
+            f.OptionalText("acao", &action);
+            if (f.ok() && action) {
+                if (*action == "abrir" || *action == "salvarNasFotos" || *action == "compartilhar") {
+                    command.chat.action = *action;
+                } else {
+                    f.Fail("acao invalida");
+                }
+            }
+            break;
+        }
+        case CommandKind::ChatClearNotices:
+            f.Whole("conversa", INT64_MAX, &command.chat.conversation);
             break;
         // As reunioes (so no Windows). Como no chat: o campo fora da regra e recusado com o nome dele, nunca com o
         // valor (o codigo, o passe, o id, o nome e o assunto nao vao ao diagnostico).
@@ -882,7 +898,7 @@ std::string StateMessage(const BridgeState& state) {
                                       {"situacao", H264StateName(state.video.h264State)}}},
                          {"janela", state.video.window}};
     }
-    // O chat (0.2.0, so no Windows), depois da empresa.
+    // O chat (0.2.0; no iPhone tambem), depois do video.
     if (state.chat) {
         s["chat"] = Out{{"ligado", state.chat->linked},
                         {"empresa", state.chat->company},

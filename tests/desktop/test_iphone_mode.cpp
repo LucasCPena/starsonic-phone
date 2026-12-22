@@ -2,8 +2,9 @@
 // 7.9): o estado com a plataforma e os campos do PC neutros, a conta unica, o Sair, os comandos do PC recusados no
 // iPhone e os do iPhone recusados no Windows, a abertura sem as partes do PC, o openExternal do iPhone, a agenda (a
 // mensagem, os nomes nas ligacoes, a permissao, os ganchos e o diagnostico sem os contatos), os bipes (o bipeTecla, o
-// keyTone e o bipe do fim), a rota de audio, a perdida, o abrir dos Recentes, o ready sem toque nem atualizacao e
-// (0.2.0) o estado sem o chat, com os comandos do chat recusados.
+// keyTone e o bipe do fim), a rota de audio, a perdida, o abrir dos Recentes, o ready sem toque nem atualizacao, o chat
+// no iPhone (os seis comandos, o chatClearNotices, a acao do chatDownload, a janela e o abrir do chat) e as reunioes
+// recusadas.
 #include <algorithm>
 #include <map>
 #include <string>
@@ -163,7 +164,8 @@ TEST_CASE("the iPhone state carries the platform and the neutral PC fields") {
         INFO(key);
         CHECK(state.contains(key));
     }
-    CHECK(h.State().size() == PcKeys().size() + 3);   // de uma copia nova: no state acima, ler uma chave que falta a cria
+    CHECK(state["chat"]["computador"] == "iPhone");   // o chat, tambem no iPhone (antes dos campos dele)
+    CHECK(h.State().size() == PcKeys().size() + 4);   // de uma copia nova: no state acima, ler uma chave que falta a cria
     const std::string text = LastStateText(h);
     CHECK(text.find(R"("config":{"bipeFim":true,"bipeTecla":true},"empresa":)") != std::string::npos);
     const std::string end =
@@ -1211,7 +1213,7 @@ TEST_CASE("no ring message reaches the interface on the iPhone") {
     // O ready com ela tocando: o estado e a agenda, nada de toque.
     size_t from = h.posts.size();
     h.Send(kReady);
-    CHECK(TypesSince(h, from) == std::vector<std::string>{"state", "agenda"});
+    CHECK(TypesSince(h, from) == std::vector<std::string>{"state", "agenda", "janela"});
     CHECK(h.State()["ligacao"]["top"]["phase"] == "ringing");
 
     // Atendida, e uma segunda toca (no Windows, o ring espera); o ready de novo.
@@ -1222,7 +1224,7 @@ TEST_CASE("no ring message reaches the interface on the iPhone") {
     REQUIRE(h.State()["ligacao"]["secondKind"] == "ringing");
     from = h.posts.size();
     h.Send(kReady);
-    CHECK(TypesSince(h, from) == std::vector<std::string>{"state", "agenda"});
+    CHECK(TypesSince(h, from) == std::vector<std::string>{"state", "agenda", "janela"});
 
     // A segunda recusada e a primeira desligada (no Windows, o ring parar), e o ready sem ligacao.
     h.Send(R"({"v":1,"cmd":"reject"})");
@@ -1233,7 +1235,7 @@ TEST_CASE("no ring message reaches the interface on the iPhone") {
     CHECK(h.State()["ligacao"].is_null());
     from = h.posts.size();
     h.Send(kReady);
-    CHECK(TypesSince(h, from) == std::vector<std::string>{"state", "agenda"});
+    CHECK(TypesSince(h, from) == std::vector<std::string>{"state", "agenda", "janela"});
 
     // Em nenhum momento um ring: nem o completo, nem o espera, nem o parar.
     CHECK(h.Messages("ring").empty());
@@ -1415,7 +1417,7 @@ TEST_CASE("OpenRecents sends the abrir message on the iPhone and nothing on Wind
     CHECK(h.Messages("abrir").size() == 2);
     const size_t from = h.posts.size();
     h.Send(kReady);
-    CHECK(TypesSince(h, from) == std::vector<std::string>{"state"});
+    CHECK(TypesSince(h, from) == std::vector<std::string>{"state", "janela"});
 
     // No Windows, nada, tambem antes do ready (que entao nao leva nenhum abrir): so a linha no diagnostico.
     Harness pc;
@@ -1442,17 +1444,18 @@ TEST_CASE("an abrir asked before the ready goes in the ready, after the state an
     h.app->OpenRecents();   // dois toques: um abrir so
     h.Run();
     CHECK(h.Messages("abrir").empty());
-    // O ready: o estado, a agenda e o abrir, nessa ordem (docs/ponte-windows.md, "O modo iPhone").
+    // O ready: o estado, a agenda, a janela e o abrir, nessa ordem (docs/ponte-windows.md, "O modo iPhone").
     h.posts.clear();
     h.Send(kReady);
-    REQUIRE(h.posts.size() == 3);
+    REQUIRE(h.posts.size() == 4);
     CHECK(json::parse(h.posts[0])["type"] == "state");
     CHECK(h.posts[1] == SampleAgendaMessage(1));
-    CHECK(h.posts[2] == OpenRecentsText());
+    CHECK(h.posts[2] == R"({"v":1,"type":"janela","frente":false})");
+    CHECK(h.posts[3] == OpenRecentsText());
     // Uma vez so: a pagina que recarrega depois nao volta aos Recentes.
     h.posts.clear();
     h.Send(kReady);
-    CHECK(TypesSince(h, 0) == std::vector<std::string>{"state", "agenda"});
+    CHECK(TypesSince(h, 0) == std::vector<std::string>{"state", "agenda", "janela"});
 
     // Sem nenhuma agenda desde a abertura (vez 0): o estado e o abrir. O toque aqui chega ate antes da abertura.
     Harness cold(Platform::IPhone);
@@ -1460,9 +1463,10 @@ TEST_CASE("an abrir asked before the ready goes in the ready, after the state an
     cold.StartRegistered();
     cold.posts.clear();
     cold.Send(kReady);
-    REQUIRE(cold.posts.size() == 2);
+    REQUIRE(cold.posts.size() == 3);
     CHECK(json::parse(cold.posts[0])["type"] == "state");
-    CHECK(cold.posts[1] == OpenRecentsText());
+    CHECK(json::parse(cold.posts[1])["type"] == "janela");
+    CHECK(cold.posts[2] == OpenRecentsText());
 }
 
 TEST_CASE("no update message reaches the interface on the iPhone") {
@@ -1480,7 +1484,7 @@ TEST_CASE("no update message reaches the interface on the iPhone") {
     // O ready nao a repete: so o estado.
     const size_t from = h.posts.size();
     h.Send(kReady);
-    CHECK(TypesSince(h, from) == std::vector<std::string>{"state"});
+    CHECK(TypesSince(h, from) == std::vector<std::string>{"state", "janela"});
     // As respostas sao comandos do PC (recusados), e o gancho da resposta nunca e chamado.
     h.Send(R"({"v":1,"cmd":"updateNow"})");
     h.Send(R"({"v":1,"cmd":"updateLater"})");
@@ -1488,32 +1492,198 @@ TEST_CASE("no update message reaches the interface on the iPhone") {
     CHECK(h.Messages("update").empty());
 }
 
-TEST_CASE("the iPhone state has no chat and the chat commands are refused") {
+namespace {
+
+// O chat no iPhone (docs/ponte-windows.md, "O chat no iPhone"): a chave inventada (43 de [A-Za-z0-9_-]), a empresa e o
+// id de um arquivo (32 de [0-9a-f]), nunca de verdade.
+const char* const kChatKey = "Chave_de-teste-inventada-0123456789-ABCDxyz";
+const char* const kChatCompany = "ACME Com\xc3\xa9rcio Ltda";
+const char* const kChatFile = "0123456789abcdef0123456789abcdef";
+const char* const kChatFileName = "Pedido 123.pdf";
+
+std::string ChatLinkCommand() {
+    return json({{"v", 1}, {"cmd", "chatLink"}, {"chave", kChatKey}, {"empresa", kChatCompany}}).dump();
+}
+std::string ChatDownloadCommand(const char* acao) {
+    json command = {{"v", 1}, {"cmd", "chatDownload"}, {"arquivo", kChatFile}, {"nome", kChatFileName}};
+    if (acao) command["acao"] = acao;
+    return command.dump();
+}
+// O ultimo gancho chamado (o teste falha sem nenhum).
+std::string LastHost(const Harness& h) {
+    REQUIRE_FALSE(h.host.empty());
+    return h.host.back();
+}
+std::string ChatFileCall(const std::string& acao) {
+    return std::string("chatFile ") + kChatFile + " | " + kChatFileName + " | " + kChatKey + " | " + acao;
+}
+
+}  // namespace
+
+TEST_CASE("the iPhone state has the chat with the iPhone name") {
+    Harness h(Platform::IPhone);
+    h.SeedAccount(L"pbx.example.com", L"2001", L"segredo", true);
+    h.Start();
+    // Antes do registro: fora do chat, com o nome que o hospedeiro deu ao aparelho.
+    CHECK(h.State()["chat"] == json({{"ligado", false},
+                                     {"empresa", ""},
+                                     {"computador", "iPhone"},
+                                     {"contaConectada", false}}));
+    // O registro da conta poe o par servidor|ramal no chat.json (pelo cifrador), como no Windows.
+    h.app->OnRegistration(200, true, h.port.LastId());
+    h.Run();
+    CHECK(h.State()["chat"]["contaConectada"] == true);
+    CHECK(h.files.files.count("dados/chat.json") == 1);
+}
+
+TEST_CASE("the six chat commands work on the iPhone") {
     Harness h(Platform::IPhone);
     h.StartRegistered();
-    CHECK_FALSE(h.State().contains("chat"));
-    CHECK(h.files.files.count("dados/chat.json") == 0);   // o registro da conta nao vai ao chat.json
-    // Os seis do chat (0.2.0), com campos que valem: recusados como os outros do PC, uma linha cada, sem os campos.
-    const std::vector<Named> commands = {
-        {"chatKey", R"({"v":1,"cmd":"chatKey"})"},
-        {"chatLink", R"({"v":1,"cmd":"chatLink","chave":"Chave_de-teste-inventada-0123456789-ABCDxyz",)"
-                     R"("empresa":"ACME"})"},
-        {"chatUnlink", R"({"v":1,"cmd":"chatUnlink"})"},
-        {"chatNotify", R"({"v":1,"cmd":"chatNotify","conversa":7,"titulo":"Ana Souza","texto":"Bom dia"})"},
-        {"chatBadge", R"({"v":1,"cmd":"chatBadge","n":3})"},
-        {"chatDownload", R"({"v":1,"cmd":"chatDownload","arquivo":"0123456789abcdef0123456789abcdef",)"
-                         R"("nome":"Pedido 123.pdf"})"},
-    };
-    for (const Named& command : commands) {
-        INFO(command.name);
-        const std::string before = Effects(h);
-        h.logs.clear();
-        h.Send(command.command);
-        CHECK(Effects(h) == before);
-        CHECK(h.logs == std::vector<std::string>{std::string("comando recusado no modo iPhone: ") + command.name});
-    }
+    // O chatKey fora do chat: a chave e a empresa vazias.
+    h.Send(R"({"v":1,"cmd":"chatKey"})");
+    CHECK(h.posts.back() == R"({"v":1,"type":"chatChave","chave":"","empresa":""})");
+    // O chatLink liga, e a chave vai ao chat.json pelo cifrador (nunca as claras).
+    h.Send(ChatLinkCommand());
+    CHECK(h.State()["chat"]["ligado"] == true);
+    CHECK(h.State()["chat"]["empresa"] == kChatCompany);
+    REQUIRE(h.files.files.count("dados/chat.json") == 1);
+    CHECK(h.files.files["dados/chat.json"].find(kChatKey) == std::string::npos);
+    h.Send(R"({"v":1,"cmd":"chatKey"})");
+    CHECK(json::parse(h.posts.back()) == json({{"v", 1}, {"type", "chatChave"}, {"chave", kChatKey},
+                                                {"empresa", kChatCompany}}));
+    // O aviso vai ao hospedeiro; com o Nao perturbe, nada, e a linha do aviso calado.
+    h.Send(json({{"v", 1}, {"cmd", "chatNotify"}, {"conversa", 7}, {"titulo", "Ana Souza"}, {"texto", "Bom dia"}})
+               .dump());
+    CHECK(LastHost(h) == "chatNotice 7 Ana Souza | Bom dia");
+    h.Send(R"({"v":1,"cmd":"setDnd","on":true})");
+    const size_t calls = h.host.size();
+    h.logs.clear();
+    h.Send(json({{"v", 1}, {"cmd", "chatNotify"}, {"conversa", 7}, {"titulo", "Ana Souza"}, {"texto", "Oi"}}).dump());
+    CHECK(h.host.size() == calls);
+    CHECK(h.logs == std::vector<std::string>{"chat: aviso calado (nao perturbe)"});
+    // O numero no icone: so quando muda.
+    h.Send(R"({"v":1,"cmd":"chatBadge","n":3})");
+    CHECK(LastHost(h) == "chatBadge 3");
+    h.Send(R"({"v":1,"cmd":"chatBadge","n":3})");
+    CHECK(LastHost(h) == "chatBadge 3");
+    CHECK(std::count(h.host.begin(), h.host.end(), "chatBadge 3") == 1);
+    // O arquivo vai ao chatFile do iPhone, com a acao de fabrica (o chatDownload e do Windows).
+    h.Send(ChatDownloadCommand(nullptr));
+    CHECK(LastHost(h) == ChatFileCall("abrir"));
+    for (const std::string& call : h.host) CHECK(call.rfind("chatDownload", 0) != 0);
+    // Fora do chat, o arquivo nao vai.
+    h.Send(R"({"v":1,"cmd":"chatUnlink"})");
+    CHECK(h.State()["chat"]["ligado"] == false);
+    const size_t before = h.host.size();
+    h.logs.clear();
+    h.Send(ChatDownloadCommand(nullptr));
+    CHECK(h.host.size() == before);
+    CHECK(h.logs == std::vector<std::string>{"chat: chatDownload ignorado (sem a chave)"});
+}
 
-    // As quatro das reunioes (a etapa 2) e o soVoz, com campos que valem: recusados do mesmo jeito, sem os campos.
+TEST_CASE("chatDownload acao on the iPhone and on Windows") {
+    Harness h(Platform::IPhone);
+    h.StartRegistered();
+    h.Send(ChatLinkCommand());
+    h.Send(ChatDownloadCommand("salvarNasFotos"));
+    CHECK(LastHost(h) == ChatFileCall("salvarNasFotos"));
+    h.Send(ChatDownloadCommand("compartilhar"));
+    CHECK(LastHost(h) == ChatFileCall("compartilhar"));
+    const size_t calls = h.host.size();
+    h.logs.clear();
+    h.Send(ChatDownloadCommand("imprimir"));
+    CHECK(h.host.size() == calls);
+    CHECK(h.logs == std::vector<std::string>{"comando ignorado: chatDownload: acao invalida"});
+    h.logs.clear();
+    h.Send(json({{"v", 1}, {"cmd", "chatDownload"}, {"arquivo", kChatFile}, {"nome", kChatFileName}, {"acao", 1}})
+               .dump());
+    CHECK(h.host.size() == calls);
+    CHECK(h.logs == std::vector<std::string>{"comando ignorado: chatDownload: o campo acao precisa ser texto"});
+
+    // No Windows, so o abrir vale, pelo chatDownload de sempre.
+    Harness pc;
+    pc.StartRegistered();
+    pc.Send(ChatLinkCommand());
+    pc.Send(ChatDownloadCommand("abrir"));
+    CHECK(LastHost(pc) == std::string("chatDownload ") + kChatFile + " | " + kChatFileName + " | " + kChatKey);
+    const size_t pcCalls = pc.host.size();
+    pc.logs.clear();
+    pc.Send(ChatDownloadCommand("compartilhar"));
+    CHECK(pc.host.size() == pcCalls);
+    CHECK(pc.logs == std::vector<std::string>{"comando ignorado: chatDownload: acao invalida"});
+}
+
+TEST_CASE("chatClearNotices reaches the host on the iPhone and is refused on Windows") {
+    Harness h(Platform::IPhone);
+    h.StartRegistered();
+    h.Send(R"({"v":1,"cmd":"chatClearNotices","conversa":7})");
+    CHECK(LastHost(h) == "chatClearNotices 7");
+    h.Send(R"({"v":1,"cmd":"chatClearNotices","conversa":0})");
+    CHECK(LastHost(h) == "chatClearNotices 0");
+    for (const char* bad : {R"({"v":1,"cmd":"chatClearNotices","conversa":-1})",
+                            R"({"v":1,"cmd":"chatClearNotices","conversa":"7"})"}) {
+        INFO(bad);
+        const size_t calls = h.host.size();
+        h.logs.clear();
+        h.Send(bad);
+        CHECK(h.host.size() == calls);
+        CHECK(h.logs == std::vector<std::string>{
+                            "comando ignorado: chatClearNotices: o campo conversa precisa ser inteiro de 0 para cima"});
+    }
+    Harness pc;
+    pc.StartRegistered();
+    const std::string before = Effects(pc);
+    pc.logs.clear();
+    pc.Send(R"({"v":1,"cmd":"chatClearNotices","conversa":7})");
+    CHECK(Effects(pc) == before);
+    CHECK(pc.logs == std::vector<std::string>{"comando recusado no modo Windows: chatClearNotices"});
+}
+
+TEST_CASE("the window in front and the chat abrir work on the iPhone") {
+    Harness h(Platform::IPhone);
+    h.StartRegistered();
+    h.logs.clear();
+    // Antes do primeiro ready (o app aberto pelo toque num aviso): a frente e um abrir so, o do ultimo toque.
+    h.app->SetWindowInFront(true);
+    h.app->OpenRecents();
+    h.app->OpenChat(7);
+    h.Run();
+    CHECK(h.Messages("abrir").empty());   // a janela vai na hora, como no Windows; o abrir espera o ready
+    h.posts.clear();
+    h.Send(kReady);
+    REQUIRE(h.posts.size() == 3);
+    CHECK(json::parse(h.posts[0])["type"] == "state");
+    CHECK(h.posts[1] == R"({"v":1,"type":"janela","frente":true})");
+    CHECK(h.posts[2] == R"({"v":1,"type":"abrir","tela":"chat","conversa":7})");
+    // Depois do ready, na hora.
+    h.app->OpenChat(9);
+    h.app->SetWindowInFront(false);
+    h.Run();
+    CHECK(h.posts[h.posts.size() - 2] == R"({"v":1,"type":"abrir","tela":"chat","conversa":9})");
+    CHECK(h.posts.back() == R"({"v":1,"type":"janela","frente":false})");
+    for (const std::string& line : h.logs) CHECK(line.find("recusad") == std::string::npos);
+}
+
+TEST_CASE("the iPhone diagnostics never carry the chat key or the company") {
+    Harness h(Platform::IPhone);
+    h.StartRegistered();
+    h.logs.clear();
+    h.Send(ChatLinkCommand());
+    h.Send(R"({"v":1,"cmd":"chatKey"})");
+    h.Send(ChatDownloadCommand("compartilhar"));
+    REQUIRE_FALSE(h.logs.empty());
+    for (const std::string& line : h.logs) {
+        INFO(line);
+        CHECK(line.find(kChatKey) == std::string::npos);
+        CHECK(line.find("ACME") == std::string::npos);
+        CHECK(line.find(kChatFileName) == std::string::npos);
+    }
+}
+
+TEST_CASE("the meeting commands are refused on the iPhone") {
+    Harness h(Platform::IPhone);
+    h.StartRegistered();
+    // As quatro das reunioes (a etapa 2) e o soVoz, com campos que valem: recusados como os do PC, sem os campos.
     const std::vector<Named> meetingCommands = {
         {"reuniaoNavegador", R"({"v":1,"cmd":"reuniaoNavegador","codigo":"k7q49xwpht",)"
                              R"("passe":"Passe_de-teste-inventado-0123456789-ABCDxyz"})"},
@@ -1532,19 +1702,4 @@ TEST_CASE("the iPhone state has no chat and the chat commands are refused") {
         CHECK(h.logs == std::vector<std::string>{std::string("comando recusado no modo iPhone: ") + command.name});
     }
     CHECK_FALSE(h.State().contains("reuniao"));
-
-    // A janela na frente e o clique num aviso do chat nao existem no iPhone: uma linha cada, e nada mais.
-    h.Send(kReady);
-    const std::string before = Effects(h);
-    h.logs.clear();
-    h.app->SetWindowInFront(true);
-    h.app->OpenChat(7);
-    h.Run();
-    CHECK(Effects(h) == before);
-    CHECK(h.logs == std::vector<std::string>{"janela na frente: recusada no modo iPhone",
-                                             "abrir o chat: recusado no modo iPhone"});
-    // O ready continua so com o estado: nenhum janela, nenhum abrir do chat.
-    const size_t from = h.posts.size();
-    h.Send(kReady);
-    CHECK(TypesSince(h, from) == std::vector<std::string>{"state"});
 }

@@ -106,12 +106,6 @@ CommandPlatform PlatformOf(const Command& command) {
         case CommandKind::RefreshCompanyList:
         case CommandKind::UpdateNow:
         case CommandKind::UpdateLater:
-        case CommandKind::ChatKey:
-        case CommandKind::ChatLink:
-        case CommandKind::ChatUnlink:
-        case CommandKind::ChatNotify:
-        case CommandKind::ChatBadge:
-        case CommandKind::ChatDownload:
         // 0.3.0: o video (o motor do iPhone nao tem video).
         case CommandKind::SetVideo:
         case CommandKind::CameraTest:
@@ -137,6 +131,7 @@ CommandPlatform PlatformOf(const Command& command) {
         case CommandKind::AllowContacts:
         case CommandKind::AudioRoute:
         case CommandKind::KeyTone:
+        case CommandKind::ChatClearNotices:   // o chat do iPhone: as notificacoes da conversa lida
             return CommandPlatform::IPhone;
         case CommandKind::SetSetting:
             // A chave decide: o Iniciar com o Windows e do PC, o Bipe ao digitar e do iPhone; o bipeFim vale nos dois.
@@ -567,6 +562,7 @@ void DesktopApp::OpenRecents() {
         // no ready, depois do estado e da agenda. Dois toques antes dele dao um abrir so.
         if (!interfaceReady_) {
             openRecentsPending_ = true;
+            openChatPending_.reset();   // o ultimo toque vale (o aviso do chat de antes fica sem o abrir)
             return;
         }
         if (hooks_.post) hooks_.post(OpenRecentsMessage());
@@ -575,11 +571,8 @@ void DesktopApp::OpenRecents() {
 
 void DesktopApp::SetWindowInFront(bool inFront) {
     Post([this, inFront] {
-        if (IPhone()) {
-            Log("janela na frente: recusada no modo iPhone");
-            return;
-        }
-        // Sem linha no diagnostico: a janela vai e volta da frente a toda hora. O ready manda o valor de novo.
+        // No Windows, a janela; no iPhone, o app na frente (o hospedeiro chama quando a cena fica ativa ou deixa de
+        // ficar). Sem linha no diagnostico: a janela vai e volta da frente a toda hora. O ready manda o valor de novo.
         if (inFront == windowInFront_) return;
         windowInFront_ = inFront;
         if (hooks_.post) hooks_.post(WindowMessage(inFront));
@@ -588,14 +581,12 @@ void DesktopApp::SetWindowInFront(bool inFront) {
 
 void DesktopApp::OpenChat(int64_t conversa) {
     Post([this, conversa] {
-        if (IPhone()) {
-            Log("abrir o chat: recusado no modo iPhone");
-            return;
-        }
         // Antes do primeiro ready a pagina ainda carrega (o app aberto pelo clique no aviso): o abrir vai no ready,
-        // depois do estado. Dois cliques antes dele dao um abrir so, o do ultimo.
+        // depois do estado. Dois cliques antes dele dao um abrir so, o do ultimo (no iPhone, tambem contra o toque no
+        // aviso da perdida).
         if (!interfaceReady_) {
             openChatPending_ = conversa;
+            openRecentsPending_ = false;
             return;
         }
         if (hooks_.post) hooks_.post(OpenChatMessage(conversa));
@@ -740,13 +731,18 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
             }
             PublishState(/*force=*/true);
             if (IPhone()) {
-                // O estado, a agenda (se houve uma desde a abertura: com o vez 0 ela e vazia, como a da interface) e o
-                // abrir pedido antes do primeiro ready, nessa ordem; nada de toque, de lista da empresa ou de pergunta
-                // da atualizacao (docs/ponte-windows.md, "O modo iPhone").
+                // O estado, a agenda (se houve uma desde a abertura: com o vez 0 ela e vazia, como a da interface), a
+                // janela (o app na frente) e o abrir pedido antes do primeiro ready (um so, o do ultimo toque), nessa
+                // ordem; nada de toque nem de pergunta da atualizacao (docs/ponte-windows.md, "O modo iPhone").
                 if (agendaSeq_ > 0) PostAgenda();
+                if (hooks_.post) hooks_.post(WindowMessage(windowInFront_));
                 if (openRecentsPending_) {
                     openRecentsPending_ = false;
                     if (hooks_.post) hooks_.post(OpenRecentsMessage());
+                } else if (openChatPending_) {
+                    const int64_t conversa = *openChatPending_;
+                    openChatPending_.reset();
+                    if (hooks_.post) hooks_.post(OpenChatMessage(conversa));
                 }
                 break;
             }
@@ -990,7 +986,7 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
             // teclas sao o numero que a pessoa digita.
             if (settings_.Get().bipeTecla && hooks_.keyTone) hooks_.keyTone(command.key, controller_->HasCalls());
             break;
-        // 0.2.0: o chat (so no Windows: PlatformOf). Os campos ja foram conferidos na leitura (ParseCommand). O
+        // 0.2.0: o chat (no Windows e no iPhone). Os campos ja foram conferidos na leitura (ParseCommand). O
         // diagnostico leva so o nome do comando (e o numero do chatBadge): nunca a chave, a empresa, o titulo, o texto
         // ou o nome do arquivo.
         case CommandKind::ChatKey: {
@@ -1026,15 +1022,32 @@ void DesktopApp::Execute(const Command& command, bool noticePage) {
             if (hooks_.chatBadge) hooks_.chatBadge(chatBadge_);
             break;
         case CommandKind::ChatDownload: {
+            // O Windows so abre (a pasta Downloads); salvar nas Fotos e compartilhar sao do iPhone.
+            if (!IPhone() && command.chat.action != "abrir") {
+                Log("comando ignorado: chatDownload: acao invalida");
+                break;
+            }
             const std::optional<ChatLink>& link = chat_.Link();
             if (!link) {
                 Log("chat: chatDownload ignorado (sem a chave)");
                 break;
             }
             Log("chat: chatDownload");
-            if (hooks_.chatDownload) hooks_.chatDownload(command.chat.fileId, command.chat.fileName, link->chave);
+            if (IPhone()) {
+                if (hooks_.chatFile) {
+                    hooks_.chatFile(command.chat.fileId, command.chat.fileName, link->chave, command.chat.action);
+                }
+            } else if (hooks_.chatDownload) {
+                hooks_.chatDownload(command.chat.fileId, command.chat.fileName, link->chave);
+            }
             break;
         }
+        case CommandKind::ChatClearNotices:
+            // iPhone (PlatformOf): a conversa lida no iPhone (ou 0, todas: a troca de pessoa) tira as notificacoes
+            // dela.
+            Log("chat: chatClearNotices");
+            if (hooks_.chatClearNotices) hooks_.chatClearNotices(command.chat.conversation);
+            break;
         // 0.3.0: o video (so no Windows: PlatformOf). O diagnostico leva so o nome do comando: nunca o nome da camera.
         case CommandKind::SetVideo:
             SetVideoChoices(command);
@@ -1142,6 +1155,8 @@ void DesktopApp::Initialize() {
     if (!recents_.Load()) Log("recentes.json ilegivel: lido como vazio");
     if (!settings_.Load()) Log("config.json ilegivel: valem os padroes");
     if (!IPhone()) StartPcParts();
+    // O chat no iPhone (o mesmo chat.json do Windows, pelo cifrador do iPhone); no Windows, o StartPcParts o le.
+    if (IPhone() && !chat_.Load()) Log("chat.json ilegivel: o computador fica desligado do chat");
 
     ApplyAdminLimits();   // no iPhone, o administrador de fabrica: nada a desligar
     const Settings settings = settings_.Get();
@@ -1720,8 +1735,9 @@ BridgeState DesktopApp::BuildState() const {
     state.company.updatedMs = company_.UpdatedMs();
     state.company.count = companyCount_;
     state.company.seq = companySeq_;
-    if (!IPhone()) {
-        // 0.2.0: o chat, so no Windows. A chave nunca vai no estado (so na chatChave, a resposta ao chatKey).
+    // 0.2.0: o chat (no iPhone tambem, com o nome que o hospedeiro da ao aparelho). A chave nunca vai no estado (so na
+    // chatChave, a resposta ao chatKey).
+    {
         ChatView chat;
         const std::optional<ChatLink>& link = chat_.Link();
         chat.linked = link.has_value();
@@ -1729,6 +1745,8 @@ BridgeState DesktopApp::BuildState() const {
         chat.computer = config_.computerName;
         chat.accountConnected = active && chat_.HasRamal(U8(active->address), U8(active->ramal));
         state.chat = chat;
+    }
+    if (!IPhone()) {
         state.meeting = meetingRequest_;
         // 0.3.0: o video. O ligado olha so as escolhas (o H.264 que vale conta como disponivel: VideoOn): o modulo que
         // ainda baixa nao desliga o botao; o aviso da recusa e o HandleVideoRefused.
@@ -2444,12 +2462,11 @@ void DesktopApp::PostAgenda() {
 
 // ---------------------------------------------------------------- 0.2.0: o chat
 
-// A conta do motor registrou: o par servidor|ramal dela entra nos ramais conectados do chat (o chat.contaConectada). So
-// no Windows (o iPhone nao tem o chat). O par que ja estava nao e gravado de novo (a renovacao do registro); o que nao
-// foi gravado (o disco recusou, ou o chat.json ilegivel na abertura, que so o chatLink e o chatUnlink trocam) fica
-// nesta abertura, com uma linha.
+// A conta do motor registrou: o par servidor|ramal dela entra nos ramais conectados do chat (o chat.contaConectada), no
+// Windows e no iPhone. O par que ja estava nao e gravado de novo (a renovacao do registro); o que nao foi gravado (o
+// disco recusou, ou o chat.json ilegivel na abertura, que so o chatLink e o chatUnlink trocam) fica nesta abertura, com
+// uma linha.
 void DesktopApp::AddConnectedRamal() {
-    if (IPhone()) return;
     if (!chat_.AddRamal(U8(engineAddress_), U8(engineRamal_))) Log("chat.json: o ramal conectado nao foi gravado");
 }
 

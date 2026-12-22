@@ -455,7 +455,7 @@ ignorado e o motor nunca recebe o H.264.
 | `video.h264` | objeto | `{cartao, pessoa, situacao}`: o H.264 ligado no cartão do administrador (`cartao`), a chave da pessoa (`pessoa`) e o módulo da Cisco. |
 | `video.h264.situacao` | `"desligado"` \| `"baixando"` \| `"instalado"` \| `"falhou"` | `desligado`: o cartão ou a pessoa desliga o H.264, ou o build não baixa o módulo (a opção `STARSONIC_H264_DOWNLOAD` desligada; o app a liga desde a etapa 2). Na abertura, ou quando o H.264 volta a ser ligado, e se ainda não está instalado, vira `baixando` (o gancho `h264Ensure`); `instalado` ou `falhou` chegam pelo `DesktopApp::SetH264State`. Um `SetH264State` com o H.264 desligado não muda nada. O motor só recebe o H.264 (`h264Available`) com o download liberado, o cartão ligado, a pessoa ligada e a situação `instalado`. |
 | `video.janela` | `"normal"` \| `"grande"` \| `"telaCheia"` | O modo da janela do vídeo (`videoWindow`); volta a `normal` quando a última ligação acaba, menos o `fixo`. |
-| `chat` | objeto | (0.2.0, só no Windows: o estado do iPhone não tem o campo) O chat deste computador: `{ligado, empresa, computador, contaConectada}` (ver "O chat (0.2.0)"). A chave nunca vem no estado. |
+| `chat` | objeto | (0.2.0; no iPhone desde o iPhone 1.0) O chat deste computador: `{ligado, empresa, computador, contaConectada}` (ver "O chat (0.2.0)" e "O chat no iPhone"). A chave nunca vem no estado. |
 
 ### `ligacao`
 
@@ -586,7 +586,8 @@ depois de abrir e a cada 24 h. Achou uma versão mais nova:
 
 ## O chat (0.2.0)
 
-O chat da empresa, só no Windows: o servidor e a API estão no `docs/chat-protocolo.md`. A interface fala com o servidor
+O chat da empresa, no Windows e, desde o iPhone 1.0, no iPhone (com as diferenças da seção "O chat no iPhone"): o
+servidor e a API estão no `docs/chat-protocolo.md`. A interface fala com o servidor
 do chat sozinha (a API e os eventos). O C++ guarda a chave do computador, sabe quais ramais já se conectaram à central
 neste computador e faz o que só o executável faz: o aviso do Windows, o número no ícone da barra de tarefas e o
 download dos arquivos.
@@ -637,13 +638,13 @@ download dos arquivos.
 ### O campo do estado
 
 `"chat":{"ligado":true,"empresa":"ACME Comércio Ltda","computador":"RECEPCAO-01","contaConectada":true}`, depois do
-`empresa`. O campo vem sempre no Windows e nunca no iPhone.
+`empresa`. O campo vem sempre, no Windows e no iPhone.
 
 | Campo | Tipo | Sentido |
 |---|---|---|
 | `chat.ligado` | booleano | Há uma chave guardada: o computador está ligado ao chat. |
 | `chat.empresa` | texto | O nome da empresa guardado com a chave; `""` sem ela. |
-| `chat.computador` | texto | O nome do computador no Windows. |
+| `chat.computador` | texto | O nome do computador no Windows; no iPhone, o nome que o hospedeiro dá ao aparelho (`iPhone`). |
 | `chat.contaConectada` | booleano | A conta em uso já se conectou à central neste computador, pelo par `servidor\|ramal` (ver acima). `false` sem conta em uso, e numa conta que ainda não registrou neste computador (também uma da migração). |
 
 ### Os comandos do chat
@@ -663,7 +664,8 @@ download dos arquivos.
   `"3"`, o `arquivo` em maiúsculas e o `nome` vazio.
 - O `chatKey`, o `chatNotify` e o `chatBadge` vêm do chat, sem a pessoa: com a área do administrador aberta, eles não
   recomeçam os 10 minutos.
-- No iPhone, os seis são recusados como os outros comandos do PC (ver "O modo iPhone").
+- No iPhone, os seis valem, com as diferenças da seção "O chat no iPhone" (o `chatDownload` com a `acao`, e o
+  `chatClearNotices`, só do iPhone).
 
 ```json
 {"v":1,"cmd":"chatKey"}
@@ -933,6 +935,10 @@ O motor do iPhone não tem vídeo nem sala: os quatro comandos são recusados co
     - `chatDownload(arquivo, nome, chave)`: baixa o arquivo com a chave, para a pasta Downloads, marca como vindo da
       internet e abre. O 410 vira o toast `Arquivo expirado`, e qualquer outro erro o `Não foi possível baixar o
       arquivo.`, os dois pelo `DesktopApp::Notify`.
+    - (iPhone 1.0) No iPhone, o `chatNotice` é a notificação no alto da tela, e o `chatBadge`, o número no ícone do
+      app. Dois ganchos só do iPhone: `chatClearNotices(conversa)` tira as notificações do chat da conversa (0: todas),
+      e `chatFile(arquivo, nome, chave, acao)` baixa o arquivo com a chave e faz a `acao` (ver "O chat no iPhone"); o
+      `chatDownload` não é chamado no iPhone.
   - `DesktopApp::SetWindowInFront(frente)`: a janela principal ficou na frente (visível, sem minimizar e ativa, com a
     sessão do Windows desbloqueada e conectada) ou saiu dela. Só põe na fila, e a `janela` vai à interface quando muda.
   - `DesktopApp::OpenChat(conversa)`: a pessoa clicou no aviso do chat. Só põe na fila; antes do primeiro `ready`, o
@@ -1304,7 +1310,7 @@ Os campos do PC continuam todos no estado (todas as chaves sempre presentes), co
 - `audio`: com as listas vazias (`microfones`, `altoFalantes` e `desconectados`) e `microfone`, `altoFalante` e `toque`
   `""`: quem escolhe o caminho do som é o iPhone (`rotaAudio`).
 
-A exceção é o `chat` (0.2.0): o iPhone não tem o chat, e o estado dele vem sem o campo.
+O `chat` (0.2.0) vem como no Windows, com o `computador` `iPhone` (ver "O chat no iPhone").
 
 Os nomes (a recebida, os Recentes e o aviso da perdida) vêm da agenda: o do contato com o número, senão o que a central
 mandou. O `recentes[].contatoId` é sempre `""` (os contatos da agenda não têm id, e a interface não oferece o "Salvar
@@ -1336,6 +1342,9 @@ contato").
   "entrarAdmin":{"erro":"","esperaAte":0,"vez":0},
   "config":{"bipeFim":true,"bipeTecla":true},
   "empresa":{"link":"","situacao":"nenhuma","erro":"","atualizadaEm":0,"quantos":0,"vez":0},
+  "video":{"ligado":false,"soVoz":false,"cameras":[],"camera":"","cameraDesconectada":false,"teste":false,
+           "h264":{"cartao":false,"pessoa":false,"situacao":"desligado"},"janela":"normal"},
+  "chat":{"ligado":true,"empresa":"ACME Comércio Ltda","computador":"iPhone","contaConectada":true},
   "plataforma":"ios",
   "agenda":{"permissao":"concedida","vez":2,"quantos":312},
   "rotaAudio":"iPhone"
@@ -1361,8 +1370,9 @@ Duas a mais (C++ → interface), também com `v: 1`:
 - `{"v":1,"type":"abrir","tela":"recentes"}`: a pessoa tocou no aviso da perdida ("Ligação perdida de <nome ou
   número>", spec do iPhone, 7.9). A interface vai para os Recentes, como a última ligação que acaba volta ao Teclado (com
   uma ligação, a tela da ligação continua na frente). Outra `tela` não existe nesta versão: a interface a ignora.
-  Um `abrir` pedido antes do `ready` vai no `ready`, depois do estado e da agenda (o app que o iOS tinha fechado abre
-  pelo aviso, e a página ainda carregava).
+  Um `abrir` pedido antes do `ready` vai no `ready`, por último, depois do estado, da agenda e da `janela` (o app que o
+  iOS tinha fechado abre pelo aviso, e a página ainda carregava). Dois toques antes dele (o da perdida e o do chat)
+  dão um `abrir` só, o do último.
 
 ```json
 {"v":1,"type":"agenda","vez":2,"contatos":[{"nome":"Ana Souza","numeros":["+55 11 98888-7777","2003"]},{"nome":"","numeros":["(21) 97777-6666"]}]}
@@ -1387,6 +1397,38 @@ Duas a mais (C++ → interface), também com `v: 1`:
 {"v":1,"cmd":"keyTone","tecla":"5"}
 {"v":1,"cmd":"setSetting","chave":"bipeTecla","valor":false}
 {"v":1,"cmd":"openExternal","url":"tel:+551150603000"}
+```
+
+### O chat no iPhone
+
+Desde o iPhone 1.0, o chat vale no iPhone como no Windows (ver "O chat (0.2.0)"): os seis comandos, a `chatChave`, a
+`janela` e o `abrir` do chat. O `chat.json` é o mesmo, pelo cifrador do iPhone (a chave dele fica no Keychain), e o
+registro da conta põe nele o par `servidor|ramal` (o `chat.contaConectada`). As diferenças:
+
+- **O `chat.computador`** é o nome que o hospedeiro dá ao aparelho (`DesktopConfig::computerName`): `iPhone`, sem a
+  permissão especial da Apple.
+- **O aviso** (`chatNotify`, pelo gancho `chatNotice`) é a notificação no alto da tela, com o app na frente. A interface
+  manda só com o app na tela e a conversa fechada; com o app fechado, quem avisa é o servidor, pela Apple.
+- **A janela:** o `DesktopApp::SetWindowInFront` é o app na frente (o hospedeiro chama quando a cena fica ativa e
+  quando deixa de ficar). A mensagem `janela` vem como no Windows: na hora, a cada mudança, e no `ready`.
+- **O `abrir` do chat:** o toque na notificação (`DesktopApp::OpenChat`). Antes do primeiro `ready`, um `abrir` só, o do
+  último toque (o da perdida ou o do chat).
+- **O `ready` do iPhone** manda, nesta ordem: o estado, a `agenda` (com a `vez` maior que 0), a `janela` e o `abrir`
+  pedido antes dele.
+- **O `chatDownload`** ganha o campo opcional `acao`: `abrir` (o de fábrica: a pré-visualização do iPhone, com o
+  Compartilhar e o Salvar em Arquivos), `salvarNasFotos` (a foto grande) ou `compartilhar`. Ele vai ao gancho
+  `chatFile` (`arquivo`, `nome`, a chave guardada e a `acao`), e não ao `chatDownload`. Outra `acao` faz o comando ser
+  ignorado (`comando ignorado: chatDownload: acao invalida`). No Windows, só a `acao` `abrir` vale, pelo gancho de
+  sempre.
+- **O `chatClearNotices`** (só do iPhone):
+
+| Comando | Campos | O que faz |
+|---|---|---|
+| `chatClearNotices` | `conversa` (inteiro ≥ 0) | Tira as notificações do chat da conversa (o gancho `chatClearNotices`): a interface manda quando a conversa é lida no iPhone. Com `conversa` 0, tira todas as do chat (a troca de pessoa e o Sair). O diagnóstico ganha `chat: chatClearNotices`. |
+
+```json
+{"v":1,"cmd":"chatDownload","arquivo":"0123456789abcdef0123456789abcdef","nome":"Foto.jpg","acao":"salvarNasFotos"}
+{"v":1,"cmd":"chatClearNotices","conversa":7}
 ```
 
 ### Os comandos de sempre no iPhone
@@ -1422,11 +1464,8 @@ Recusados inteiros: nada muda, nenhum gancho é chamado, e o diagnóstico ganha 
 - (0.5.0) as reuniões: `reuniaoNavegador`, `reuniaoPedido`, `reuniaoResposta`, `reuniaoMostrar` e `reuniaoLink`, e o
   `soVoz`. O estado do iPhone não tem o `reuniao`, e a aba Reuniões não existe nele; o `video.soVoz` dele é sempre
   `false`, e a `sessao` e o `abrir` da reunião nunca vão a ele;
-- (0.2.0) o chat: `chatKey`, `chatLink`, `chatUnlink`, `chatNotify`, `chatBadge` e `chatDownload`. O estado do iPhone
-  não tem o `chat`, e o `DesktopApp::SetWindowInFront` e o `DesktopApp::OpenChat` só deixam uma linha no diagnóstico
-  (`janela na frente: recusada no modo iPhone`, `abrir o chat: recusado no modo iPhone`): o `ready` do iPhone nunca leva
-  a `janela` nem o `abrir` do chat.
+O chat não está nesta lista desde o iPhone 1.0: ver "O chat no iPhone".
 
-**No Windows,** os comandos do iPhone (`contactsOpened`, `allowContacts`, `audioRoute`, `keyTone` e o `setSetting` com
-`bipeTecla`) são recusados do mesmo jeito, com a linha `comando recusado no modo Windows: <nome>`, e o `openExternal`
+**No Windows,** os comandos do iPhone (`contactsOpened`, `allowContacts`, `audioRoute`, `keyTone`, `chatClearNotices` e
+o `setSetting` com `bipeTecla`) são recusados do mesmo jeito, com a linha `comando recusado no modo Windows: <nome>`, e o `openExternal`
 continua recusando o `tel:`.

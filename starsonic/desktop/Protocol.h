@@ -78,6 +78,7 @@ enum class CommandKind {
     ChatNotify,
     ChatBadge,
     ChatDownload,
+    ChatClearNotices,     // iPhone: tirar as notificacoes do chat de uma conversa (a conversa em Command::chat)
     SetVideo,        // 0.3.0: o video (so no Windows): a camera e a chave do H.264 da pessoa
     CameraTest,      // o teste da camera (a imagem vai na vista local)
     VideoViews,      // as vistas do video que a pagina mostra agora
@@ -122,8 +123,8 @@ struct AdminChanges {
     std::optional<std::vector<std::string>> doorphones;   // porteiros (a lista inteira; a loja confere as regras)
 };
 
-// Os campos dos comandos do chat (0.2.0), ja conferidos (docs/ponte-windows.md, "Os comandos do chat"). Os textos sao
-// UTF-8, e os limites contam os caracteres (pontos de codigo).
+// Os campos dos comandos do chat (0.2.0; no iPhone tambem o chatClearNotices), ja conferidos (docs/ponte-windows.md,
+// "Os comandos do chat"). Os textos sao UTF-8, e os limites contam os caracteres (pontos de codigo).
 struct ChatFields {
     std::string key;              // chatLink: chave (ValidChatKey)
     std::string company;          // chatLink: empresa (ValidChatCompany)
@@ -133,6 +134,8 @@ struct ChatFields {
     int badge = 0;                // chatBadge: n (0 ou mais)
     std::string fileId;           // chatDownload: arquivo (ValidFileId)
     std::string fileName;         // chatDownload: nome (1 a 255 caracteres)
+    std::string action = "abrir"; // chatDownload: acao ("abrir", "salvarNasFotos" ou "compartilhar"; as duas
+                                  // ultimas so no iPhone)
 };
 
 // Os campos dos comandos das reunioes, ja conferidos (docs/ponte-windows.md). O codigo, o passe, o id, o nome e o
@@ -339,7 +342,7 @@ struct IPhoneView {
     bool keyBeep = true;            // config.bipeTecla: o "Bipe ao digitar" (ligado de fabrica)
 };
 
-struct ChatView {                   // chat (0.2.0, so no Windows). A chave nunca vem aqui (so na chatChave).
+struct ChatView {                   // chat (0.2.0; tambem no iPhone). A chave nunca vem aqui (so na chatChave).
     bool linked = false;            // ligado: ha uma chave guardada
     std::string company;            // empresa: a guardada com a chave ("" sem ela)
     std::string computer;           // computador: o nome do computador no Windows
