@@ -54,7 +54,10 @@
 // toque no aviso do chat) vale como no Windows: a conversa, ou a aba Chat. (Task 4) O ListaDaEmpresaCliente
 // (chat/listaDaEmpresa.ts) é criado com os outros clientes e só o iPhone o atualiza (o `chat.ligado` e a
 // `empresa.versao`): ele confere a lista da empresa no servidor do chat e manda a nova no companyList; a tela Chat da
-// empresa mostra a hora da última leitura boa.
+// empresa mostra a hora da última leitura boa. (Task 6) A localização (localizacao/): a explicação toma a tela principal
+// (sem o cabeçalho e sem as abas) quando a pessoa manda a posição e ainda não a viu, só numa aba e sem ligação (nunca
+// por cima das Configurações, de uma tela do chat ou da ligação); depois dela, o aviso do primeiro que falta fica
+// embaixo do cabeçalho das abas, e a tela Chat da empresa ganha a seção "Para a localização".
 import { render, type JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { prepararAListaDaEmpresa } from './agenda-com-a-empresa';
@@ -96,6 +99,9 @@ import { Agenda } from './screens/Agenda';
 import { AtalhoForm } from './screens/AtalhoForm';
 import { Atalhos, FOCO_TITULO } from './screens/Atalhos';
 import { ChatDaEmpresa } from './screens/ChatDaEmpresa';
+import { Aviso as AvisoDaLocalizacao } from './localizacao/Aviso';
+import { Explicacao } from './localizacao/Explicacao';
+import { mandaAPosicao, primeiroAviso } from './localizacao/regras';
 import { Configuracoes } from './screens/Configuracoes';
 import { ContatoForm } from './screens/ContatoForm';
 import { Contatos } from './screens/Contatos';
@@ -1049,7 +1055,7 @@ function App() {
       break;
     case 'chatEmpresa': {
       const daVista = view;
-      conteudo = <ChatDaEmpresa state={state} cliente={chatCliente} lida={lidaDaLista} onBack={() => setView(daVista.back)} />;
+      conteudo = <ChatDaEmpresa state={state} cliente={chatCliente} lida={lidaDaLista} send={send} onBack={() => setView(daVista.back)} />;
       break;
     }
     case 'sobre':
@@ -1186,10 +1192,30 @@ function App() {
   const abas = ios ? IPHONE_TABS : abasDoWindows(state.chat?.ligado === true, vistaReunioes.aba, vistaMapa.aba);
   const tab = view.kind === 'tab' && abas.includes(view.tab) ? view.tab : telaDoChat(view) && abas.includes('chat') ? 'chat' : 'teclado';
   const conta = state.conta;
+  // (iPhone 1.0) A localização: a explicação no lugar da tela principal (numa aba, sem ligação), uma vez por pessoa
+  // (a chave da conta: a de outra pessoa começa de novo, com o Continuar ligado); depois dela, o aviso do que falta.
+  const localizacao = ios ? state.localizacao : undefined;
+  const mandaAqui = localizacao !== undefined && mandaAPosicao(state);
+  if (localizacao && mandaAqui && !localizacao.explicada && view.kind === 'tab' && !state.ligacao) {
+    return comVista(
+      <div class="win" data-layout={layout} data-plataforma={plataforma}>
+        {barra()}
+        <Explicacao
+          key={`${conta?.id ?? ''}|${conta?.ramal ?? ''}`}
+          empresa={state.chat?.empresa ?? ''}
+          expediente={localizacao.expediente}
+          send={send}
+        />
+        {avisos}
+      </div>
+    );
+  }
+  const avisoDaLocalizacao = localizacao && mandaAqui && localizacao.explicada ? primeiroAviso(localizacao) : null;
   return comVista(
     <div class="win" data-layout={layout} data-plataforma={plataforma}>
       {barra()}
       {conta && <Header state={state} conta={conta} send={send} navigate={setView} current={view} layout={layout} />}
+      {avisoDaLocalizacao && <AvisoDaLocalizacao qual={avisoDaLocalizacao} send={send} />}
       <main class="main" aria-label={TABS.find((t) => t.tab === tab)!.label}>
         {tab === 'teclado' && (
           <Teclado

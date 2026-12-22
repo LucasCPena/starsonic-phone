@@ -5,6 +5,7 @@
 // também não se cobrem (cada toque cai no alvo que a pessoa vê). Num tema só: o tema não muda as medidas.
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { baseDoChat, ligarCelular, novaEmpresa } from './chat/servidor';
+import { mudarEstado } from './helpers';
 import {
   abrirIos,
   alvosDeToque,
@@ -50,6 +51,28 @@ async function ligadoAoChat(page: Page, tamanho: TamanhoIphone): Promise<void> {
   const { codigo } = await novaEmpresa('ACME Comércio Ltda');
   const { chave } = await ligarCelular(codigo, 'iPhone');
   await abrirIos(page, 'chat', tamanho, { parametros: { chat: baseDoChat(), chave, ramal: '2001', nome: 'Recepção' } });
+}
+
+/**
+ * (iPhone 1.0) O iPhone ligado ao chat, no Teclado, com a `localizacao` de quem manda a posição no expediente (e o que
+ * muda por cima): a explicação, o aviso e a seção "Para a localização".
+ */
+async function comALocalizacao(page: Page, tamanho: TamanhoIphone, mais: Record<string, unknown>): Promise<void> {
+  await ligadoAoChat(page, tamanho);
+  await page.getByRole('navigation', { name: 'Seções' }).locator('.tab-teclado').click();
+  const localizacao = {
+    ligada: true,
+    manda: true,
+    pausada: false,
+    expediente: 'de segunda a sexta, das 8:00 às 18:00',
+    localizando: false,
+    faltaPrecisa: false,
+    faltaSempre: false,
+    desligadaNoIphone: false,
+    explicada: false,
+    ...mais,
+  };
+  await mudarEstado(page, (s) => ({ ...s, localizacao }));
 }
 
 async function naLigacao(page: Page, tamanho: TamanhoIphone, cenario: string, abrirPainel?: string): Promise<Locator> {
@@ -122,6 +145,33 @@ const TELAS: Array<[nome: string, abrir: AbrirTela]> = [
       // rola tem a área do toque cortada junto, e é medida inteira quando chega à vista; as da agenda ficam no "Contatos").
       await page.getByRole('searchbox', { name: 'Buscar contato' }).fill('Helena');
       await expect(page.locator('main .etiqueta')).toHaveCount(1);
+      return page.locator('body');
+    },
+  ],
+  [
+    'Explicação da localização',
+    async (page, t) => {
+      await comALocalizacao(page, t, {});
+      await expect(page.getByRole('button', { name: 'Continuar', exact: true })).toBeVisible();
+      return page.locator('body');
+    },
+  ],
+  [
+    'Teclado com o aviso da localização',
+    async (page, t) => {
+      await comALocalizacao(page, t, { explicada: true, faltaSempre: true });
+      await expect(page.locator('.aviso-localizacao')).toBeVisible();
+      return page.locator('body');
+    },
+  ],
+  [
+    'Chat da empresa (com a localização)',
+    async (page, t) => {
+      await comALocalizacao(page, t, { explicada: true, faltaPrecisa: true });
+      await page.getByRole('button', { name: 'Menu' }).click();
+      await page.getByRole('menuitem', { name: 'Configurações' }).click();
+      await page.getByRole('button', { name: /^Chat da empresa/ }).click();
+      await expect(page.getByRole('region', { name: 'Para a localização' })).toBeVisible();
       return page.locator('body');
     },
   ],

@@ -5,10 +5,10 @@
 //   código não existe sem sair do iPhone (o servidor conta as tentativas erradas). Um pedido por vez. Os erros são os do
 //   Android (chat/ChatLinker.kt); o texto do servidor nunca chega aqui. O código só fica no campo: ele sai do campo assim
 //   que o iPhone liga, e o teclado não o aprende (sem a correção, a capitalização em maiúsculas).
-// - Ligado: as linhas do linhasDoChat, (Task 4) a linha da lista da empresa (com a lista: a hora da última leitura boa
+// - Ligado: as linhas do linhasDoChat (Task 6: com a da localização), (Task 4) a linha da lista da empresa (com a lista: a hora da última leitura boa
 //   desta abertura do app, quando a versão é a do estado; senão, a do estado) e "Para tirar o iPhone do chat, fale com a
 //   Starsonic.", sem um "Desligar do chat" (o Android também não tem: quem tira o aparelho é o técnico, na página de
-//   administração).
+//   administração). (Task 6) Para quem manda a posição e já viu a explicação, a seção "Para a localização" no fim.
 // O POST /api/v1/computadores e o chatLink são do cliente do chat (cliente.ts, ligarComputador): a tela que sai no meio do
 // pedido não impede a ligação.
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -33,16 +33,27 @@ import {
   TENTATIVAS_ERRADAS,
 } from '../chat/textos';
 import { IconAlert } from '../icons';
+import { mandaAPosicao } from '../localizacao/regras';
+import { ParaALocalizacao } from '../localizacao/ParaALocalizacao';
+import { LOCALIZACAO_PAUSADA, localizacaoNoExpediente } from '../localizacao/textos';
 import type { AppState } from '../state';
+import type { Send } from '../types';
 
 /**
  * As linhas do item "Chat da empresa" das Configurações e da tela dele (o linhasDoChat do Android): fora do chat, "Este
- * iPhone não está ligado ao chat."; ligado, "Ligado ao chat da <empresa>.".
+ * iPhone não está ligado ao chat."; ligado, "Ligado ao chat da <empresa>." e (Task 6) a da localização, só com a da
+ * empresa ligada e a marca da pessoa: a pausa do gerente primeiro, ou o expediente (só com o texto dele).
  */
-export function linhasDoChat(state: Pick<AppState, 'chat'>): string[] {
+export function linhasDoChat(state: Pick<AppState, 'chat' | 'localizacao'>): string[] {
   const chat = state.chat;
   if (!chat?.ligado) return [ESTE_IPHONE_NAO_ESTA_LIGADO];
-  return [ligadoAoChatDa(chat.empresa)];
+  const linhas = [ligadoAoChatDa(chat.empresa)];
+  const l = state.localizacao;
+  if (l?.ligada && l.manda) {
+    if (l.pausada) linhas.push(LOCALIZACAO_PAUSADA);
+    else if (l.expediente) linhas.push(localizacaoNoExpediente(l.expediente));
+  }
+  return linhas;
 }
 
 /**
@@ -77,10 +88,12 @@ interface Props {
   cliente: ChatCliente;
   /** (Task 4) A última leitura boa da lista da empresa desta abertura do app (o useLidaDaLista). */
   lida: LidaDaLista | null;
+  /** (Task 6) Os comandos da seção "Para a localização". */
+  send: Send;
   onBack(): void;
 }
 
-export function ChatDaEmpresa({ state, cliente, lida, onBack }: Props) {
+export function ChatDaEmpresa({ state, cliente, lida, send, onBack }: Props) {
   const ligado = state.chat?.ligado === true;
   const [codigo, setCodigo] = useState('');
   const [esperando, setEsperando] = useState(false);
@@ -140,6 +153,9 @@ export function ChatDaEmpresa({ state, cliente, lida, onBack }: Props) {
               {lista !== null && <p class="chat-empresa-linha chat-empresa-lista">{lista}</p>}
             </div>
             <p class="chat-empresa-ajuda">{PARA_TIRAR_O_IPHONE}</p>
+            {state.localizacao && mandaAPosicao(state) && state.localizacao.explicada && (
+              <ParaALocalizacao localizacao={state.localizacao} send={send} />
+            )}
           </>
         ) : (
           <form class="chat-empresa-form" onSubmit={ligar} noValidate>

@@ -1587,6 +1587,20 @@ quatro. As faltas ficam (são do iPhone).
   chave, a lista da empresa sai, e a localização para.
 - **O Sair** para tudo (o GPS, a vigia e as consultas); o Entrar depois dele recomeça.
 
+**Na interface** (o modo iPhone da `windows/ui`):
+
+- **A explicação** toma a tela principal (sem o cabeçalho e sem as abas) quando a pessoa manda a posição (o chat
+  ligado, `ligada` e `manda`) e ainda não a viu (`explicada` `false`), só numa aba e sem ligação: nunca por cima das
+  Configurações, de uma tela do chat ou da ligação, e volta quando a pessoa volta a uma aba. O Continuar manda o
+  `locationExplained` uma vez. Outra pessoa (o `explicada` que volta a `false`) a vê de novo.
+- **O aviso** fica embaixo do cabeçalho das abas, depois da explicação, com o primeiro que falta, nesta ordem: a
+  localização do iPhone desligada, a precisa e o "Sempre". O "Abrir Ajustes" manda o `locationSettings`.
+- **A seção "Para a localização"** vem no fim da tela Chat da empresa, depois da explicação: a "Localização precisa" e a
+  "Localização \"Sempre\"", cada uma com o "Abrir Ajustes" enquanto falta, ou o sinal de feito ("Permitida").
+- **A linha do expediente,** a segunda do Chat da empresa (o item das Configurações e a tela), só com `ligada` e
+  `manda`: "Localização pausada pela empresa." com a pausa, ou "Localização no expediente: <expediente>." com o texto
+  do expediente.
+
 **O diagnóstico** leva só estas linhas, cada uma quando muda: `localizacao: ligada no expediente`,
 `localizacao: parada (<motivo>)` (com `desligada na empresa`, `sem a marca`, `pausada`, `fora do expediente`,
 `sem permissao`, `localizacao desligada no iPhone`, `fora do chat`, `iPhone tirado do chat` ou `sem conta`) e

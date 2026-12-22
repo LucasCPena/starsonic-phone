@@ -18,7 +18,9 @@
 // no `ready`, depois da agenda e antes do `abrir`. O `chatClearNotices` só fica no `__comandos`. A lista da empresa do
 // iPhone segue o núcleo ("A lista da empresa no iPhone"): o `companyList` com a chave da ligação e os campos na regra
 // troca a lista (a `contatosEmpresa` com a `vez` seguinte e a `empresa` com a `versao`); o `chatUnlink`, o `chatLink`
-// com outra chave e a `versao` "" tiram a lista que houver; e o `ready` manda a `contatosEmpresa` depois da agenda.
+// com outra chave e a `versao` "" tiram a lista que houver; e o `ready` manda a `contatosEmpresa` depois da agenda. A
+// localização do iPhone ("A localização no iPhone"): o `locationExplained` liga a `explicada`, o `locationSettings` só
+// fica no `__comandos`, e o `chatUnlink` zera o `ligada`, o `manda`, o `pausada` e o `expediente`.
 // (0.3.0) O vídeo: o `video` do estado e o `video` de cada cartão seguem os comandos como o núcleo (docs/ponte-windows.md,
 // "Vídeo (0.3.0)" e "O vídeo na ligação"): as escolhas do vídeo, o H.264 que baixa (1 s) e instala, o teste da câmera, o
 // modo da janela, a câmera na ligação e o cartão Vídeo do administrador. O `noticeHeight` só fica no `__comandos`. O
@@ -616,8 +618,19 @@ export function createFakeWebview(name: string): { webview: WebviewLike; view: F
       case 'chatUnlink':
         if (!state.chat) break;
         chaveDoChat = '';
-        // (iPhone 1.0) A lista do chat sai junto.
-        change({ chat: { ...state.chat, ligado: false, empresa: '' }, ...(ios ? semAListaDoChat() : {}) });
+        // (iPhone 1.0) A lista do chat sai junto, e a localização da pessoa e da empresa (as faltas são do iPhone e ficam).
+        change({
+          chat: { ...state.chat, ligado: false, empresa: '' },
+          ...(ios ? semAListaDoChat() : {}),
+          ...(ios && state.localizacao ? { localizacao: { ...state.localizacao, ligada: false, manda: false, pausada: false, expediente: '' } } : {}),
+        });
+        break;
+      case 'locationExplained':
+        // (iPhone 1.0) O Continuar da explicação: a marca da pessoa nesta ligação.
+        if (ios && state.localizacao) change({ localizacao: { ...state.localizacao, explicada: true } });
+        break;
+      case 'locationSettings':
+        // (iPhone 1.0) O "Abrir Ajustes" é do hospedeiro: as specs só olham o comando.
         break;
       case 'companyList': {
         // (iPhone 1.0) Como o núcleo: só no iPhone, com a chave da ligação de agora e os campos na regra; a `versao` ""

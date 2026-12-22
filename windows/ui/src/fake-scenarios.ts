@@ -132,6 +132,18 @@ export function estadoDoIphone(state: AppState, permissao: AgendaPermission): Ap
     admin: { aberto: false, naoPerturbe: true, atenderAuto: true, blf: false, puxa: false },
     // (iPhone 1.0) A lista da empresa do iPhone é a do servidor do chat: a `versao` "" sem ela.
     empresa: { link: '', situacao: 'nenhuma', erro: '', atualizadaEm: 0, quantos: 0, vez: 0, versao: '' },
+    // (iPhone 1.0) A localização de fábrica do núcleo: tudo desligado e o expediente vazio.
+    localizacao: {
+      ligada: false,
+      manda: false,
+      pausada: false,
+      expediente: '',
+      localizando: false,
+      faltaPrecisa: false,
+      faltaSempre: false,
+      desligadaNoIphone: false,
+      explicada: false,
+    },
     audio: { microfones: [], altoFalantes: [], microfone: '', altoFalante: '', toque: '', desconectados: [] },
     recentes: state.recentes.map((r) => ({ ...r, contatoId: '' })),
     // Só o Windows tem vídeo e a sala: o vídeo do iPhone é o neutro, cada cartão da ligação vem sem vídeo, e nenhuma sala.
