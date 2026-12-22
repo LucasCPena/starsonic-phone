@@ -2,12 +2,13 @@
 // chatDownload) e o "Fechar", que o Esc também faz (o Esc não volta para a lista: o main.tsx não sai com um diálogo
 // aberto). A foto vem do baixarArquivo num blob: do tipo dela (o servidor manda todo arquivo como
 // application/octet-stream); ao fechar, o blob: sai, e a foto que chega depois de fechar nem vira um. Sem a foto, fica
-// o ícone: com "Arquivo expirado" no 410, e com o toast da falha sem rede, num 5xx ou num 429 (R31).
+// o ícone: com "Arquivo expirado" no 410, e com o toast da falha sem rede, num 5xx ou num 429 (R31). (iPhone 1.0) No
+// iPhone, o Compartilhar e o Salvar (nas Fotos) no lugar do Baixar: o chatDownload com a `acao` de cada um.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { IconImagem } from '../../icons';
 import { ErroChat } from '../api';
 import { semDirecao } from '../formato';
-import { ARQUIVO_EXPIRADO, BAIXAR, baixarAFoto, FECHAR } from '../textos';
+import { ARQUIVO_EXPIRADO, BAIXAR, baixarAFoto, COMPARTILHAR, compartilharAFoto, FECHAR, SALVAR, salvarAFoto } from '../textos';
 import type { Arquivo } from '../tipos';
 import { textoDaFalha } from '../usarChat';
 
@@ -20,9 +21,13 @@ interface Props {
   avisar(texto: string): void;
   onBaixar(): void;
   onFechar(): void;
+  /** (iPhone 1.0) No modo iPhone: o Compartilhar e o Salvar, no lugar do Baixar. */
+  noIphone?: boolean;
+  onSalvar?(): void;
+  onCompartilhar?(): void;
 }
 
-export function FotoGrande({ arquivo, carregar, avisar, onBaixar, onFechar }: Props) {
+export function FotoGrande({ arquivo, carregar, avisar, onBaixar, onFechar, noIphone = false, onSalvar, onCompartilhar }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [expirada, setExpirada] = useState(false);
@@ -87,9 +92,20 @@ export function FotoGrande({ arquivo, carregar, avisar, onBaixar, onFechar }: Pr
         <button type="button" class="btn btn-outline mini" autofocus onClick={onFechar}>
           {FECHAR}
         </button>
-        <button type="button" class="btn btn-blue mini" aria-label={baixarAFoto(nome)} onClick={onBaixar}>
-          {BAIXAR}
-        </button>
+        {noIphone ? (
+          <>
+            <button type="button" class="btn btn-outline mini" aria-label={compartilharAFoto(nome)} onClick={onCompartilhar}>
+              {COMPARTILHAR}
+            </button>
+            <button type="button" class="btn btn-blue mini" aria-label={salvarAFoto(nome)} onClick={onSalvar}>
+              {SALVAR}
+            </button>
+          </>
+        ) : (
+          <button type="button" class="btn btn-blue mini" aria-label={baixarAFoto(nome)} onClick={onBaixar}>
+            {BAIXAR}
+          </button>
+        )}
       </div>
     </dialog>
   );

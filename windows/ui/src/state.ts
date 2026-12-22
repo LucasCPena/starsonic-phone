@@ -436,6 +436,12 @@ export type IncomingMessage =
    *  muda, e no `ready` da janela principal, depois do estado. */
   | { v: number; type: 'sessao'; bloqueada: boolean };
 
+/**
+ * (iPhone 1.0) O que o iPhone faz com um arquivo do chat (o `chatDownload`): `abrir` (o de fábrica: a pré-visualização
+ * do iPhone), `salvarNasFotos` (a foto grande) ou `compartilhar`. No Windows, só o `abrir`.
+ */
+export type AcaoDoArquivo = 'abrir' | 'salvarNasFotos' | 'compartilhar';
+
 /** Interface → C++ (sem o `v`, que a ponte acrescenta). */
 export type Command =
   | { cmd: 'ready' }
@@ -530,7 +536,7 @@ export type Command =
   | { cmd: 'chatUnlink' }
   | { cmd: 'chatNotify'; conversa: number; titulo: string; texto: string }
   | { cmd: 'chatBadge'; n: number }
-  | { cmd: 'chatDownload'; arquivo: string; nome: string }
+  | { cmd: 'chatDownload'; arquivo: string; nome: string; acao?: AcaoDoArquivo }
   | { cmd: 'chatClearNotices'; conversa: number }
   /** (iPhone 1.0; só do iPhone) A lista da empresa baixada do servidor do chat, com a chave com que foi baixada (a
    *  `versao` "" tira a lista). Os limites são do docs/ponte-windows.md ("A lista da empresa no iPhone"). */

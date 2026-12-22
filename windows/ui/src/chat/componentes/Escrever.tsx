@@ -4,6 +4,9 @@
 // não sai. O foco vai ao campo quando a conversa abre e volta a ele depois do Enviar. (Task 7) O clipe (o seletor de
 // arquivos do Windows, com vários de uma vez) e, em cima do campo, os anexos, cada um com o "×", até o Enviar; com
 // algum anexo, o Enviar vale também sem texto. Os anexos e o arrastar e o colar são da conversa (Conversa.tsx).
+// (iPhone 1.0) No iPhone, o campo não ganha o foco quando a conversa abre (o teclado do iPhone não sobe sozinho), o
+// toque no Enviar não tira o foco do campo (o pointerdown dele sem o padrão: o teclado fica aberto), e o foco só volta
+// ao campo, depois do Enviar e do "×" de um anexo, se o campo o tinha no começo do toque.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { limitCharacters } from '../../format';
 import { IconArrowRight, IconClipe } from '../../icons';
@@ -25,16 +28,20 @@ interface Props {
   onAnexar(arquivos: File[]): void;
   onTirar(chave: number): void;
   onEnviar(texto: string): void;
+  /** (iPhone 1.0) No modo iPhone: o foco no campo só pelo toque nele (o teclado do iPhone). */
+  noIphone?: boolean;
 }
 
-export function Escrever({ rotulo, placeholder, anexos, onAnexar, onTirar, onEnviar }: Props) {
+export function Escrever({ rotulo, placeholder, anexos, onAnexar, onTirar, onEnviar, noIphone = false }: Props) {
   const [texto, setTexto] = useState('');
   const campo = useRef<HTMLTextAreaElement>(null);
   const seletor = useRef<HTMLInputElement>(null);
+  /** (iPhone 1.0) O campo tinha o foco no começo do último toque no lugar de escrever (antes de o foco mudar). */
+  const tinhaOFoco = useRef(false);
   const restam = MAX_TEXTO - [...texto].length;
 
   useLayoutEffect(() => {
-    campo.current?.focus();
+    if (!noIphone) campo.current?.focus();
   }, []);
   // A altura acompanha o texto, até o max-height do app.css (5 linhas).
   useLayoutEffect(() => {
@@ -49,15 +56,28 @@ export function Escrever({ rotulo, placeholder, anexos, onAnexar, onTirar, onEnv
     onEnviar(texto);
     setTexto('');
   };
+  /** O foco de volta ao campo (depois do Enviar e do "×" de um anexo); no iPhone, só se ele o tinha. */
+  const voltarAoCampo = () => {
+    if (!noIphone || tinhaOFoco.current) campo.current?.focus();
+  };
 
   return (
-    <div class="escrever">
+    <div
+      class="escrever"
+      onPointerDownCapture={
+        noIphone
+          ? () => {
+              tinhaOFoco.current = document.activeElement === campo.current;
+            }
+          : undefined
+      }
+    >
       {anexos.length > 0 && (
         <Anexos
           anexos={anexos}
           onTirar={(chave) => {
             onTirar(chave);
-            campo.current?.focus();
+            voltarAoCampo();
           }}
         />
       )}
@@ -111,9 +131,11 @@ export function Escrever({ rotulo, placeholder, anexos, onAnexar, onTirar, onEnv
           class="escrever-enviar"
           aria-label={ENVIAR}
           title={ENVIAR}
+          // (iPhone 1.0) O toque não tira o foco do campo: o teclado do iPhone fica aberto.
+          onPointerDown={noIphone ? (e) => e.preventDefault() : undefined}
           onClick={() => {
             enviar();
-            campo.current?.focus();
+            voltarAoCampo();
           }}
         >
           <IconArrowRight />

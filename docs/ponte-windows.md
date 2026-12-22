@@ -1454,7 +1454,13 @@ registro da conta põe nele o par `servidor|ramal` (o `chat.contaConectada`). As
 - o `chatClearNotices` sai, com o app na frente, para cada conversa lida (as não lidas em 0) com uma última mensagem
   mais nova que a da última vez: a conversa lida aqui ou em outro aparelho e, na primeira lista, cada conversa já lida,
   uma vez. Fora da frente, fica para a próxima `janela` na frente. A troca de pessoa, o Sair e a saída do chat mandam a
-  `conversa` 0; a abertura do app, não.
+  `conversa` 0; a abertura do app, não;
+- o toque num arquivo manda o `chatDownload` sem a `acao` (o `abrir` de fábrica: a pré-visualização do iPhone), e a foto
+  grande tem o Compartilhar e o Salvar no lugar do Baixar (a `acao` `compartilhar` e a `salvarNasFotos`);
+- a conversa abre sem o foco no campo (o teclado não sobe sozinho), o toque no Enviar não tira o foco dele, e o foco
+  só volta ao campo (depois do Enviar e do "×" de um anexo) se ele o tinha;
+- a janela fica na área visível do iPhone (o `window.visualViewport`, a cada `resize` e `scroll` dele): com o teclado
+  aberto, o campo de escrever fica logo acima do teclado.
 
 ### A lista da empresa no iPhone
 

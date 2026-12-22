@@ -1558,12 +1558,19 @@ html.aviso-doc, .aviso-doc body { width: 100%; height: 100%; margin: 0; overflow
 /* A janela inteira fica dentro da área segura. Embaixo fica a superfície, a cor da navegação; na ligação, o gradiente
    da tela passa por baixo das duas faixas. */
 .win[data-plataforma="ios"] { padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
-/* O cabeçalho escuro de cima (o .brand ou a barra do Voltar) passa por baixo da barra de status, como num app do
-   iPhone: o gradiente e o brilho começam no alto da tela, e a caixa dele, com o que tem dentro, fica na área segura. */
-.win[data-plataforma="ios"] :is(.brand, .bar) { background: none; }
-.win[data-plataforma="ios"] .bar { position: relative; z-index: 2; }
-.win[data-plataforma="ios"] :is(.brand, .bar)::before { content: ""; position: absolute; inset: calc(-1 * var(--safe-top)) 0 0; z-index: -1;
-  background: var(--gradient-hero); }
+/* (iPhone 1.0) A janela fica na área visível do iPhone (areaVisivel.ts): com o teclado aberto, com a altura da parte
+   acima dele e no lugar dela (o iPhone rola a área visível para mostrar o campo), e o campo de escrever do chat fica
+   logo acima do teclado; embaixo, sem a área segura da barra de voltar ao início, que o teclado cobre. Antes das
+   medidas, a tela toda. */
+.win[data-plataforma="ios"] { height: var(--altura-visivel, 100%); top: var(--topo-visivel, 0px); }
+html[data-teclado] .win[data-plataforma="ios"] { padding-bottom: 0; }
+/* O cabeçalho escuro de cima (o .brand, a barra do Voltar ou, iPhone 1.0, o alto da conversa) passa por baixo da barra
+   de status, como num app do iPhone: o gradiente e o brilho começam no alto da tela, e a caixa dele, com o que tem
+   dentro, fica na área segura. */
+.win[data-plataforma="ios"] :is(.brand, .bar, .conversa-topo) { background: none; }
+.win[data-plataforma="ios"] :is(.bar, .conversa-topo) { position: relative; z-index: 2; }
+.win[data-plataforma="ios"] :is(.brand, .bar, .conversa-topo)::before { content: ""; position: absolute; inset: calc(-1 * var(--safe-top)) 0 0;
+  z-index: -1; background: var(--gradient-hero); }
 .win[data-plataforma="ios"] .brand-glow { top: calc(-1 * var(--safe-top)); }
 /* O toque, sem o que é do navegador: o menu do toque longo, a seleção de texto, o realce do toque e o zoom de dois
    toques. Nos campos, a seleção e o menu do toque longo voltam (o Colar do iPhone, no Servidor, no Ramal e na Senha). */
@@ -1651,6 +1658,24 @@ html.aviso-doc, .aviso-doc body { width: 100%; height: 100%; margin: 0; overflow
 @media (max-height: 719.5px) {
   .win[data-plataforma="ios"] .suggest, .win[data-plataforma="ios"] .teclado-meio > .suggestions { min-height: 44px; }
 }
+/* (iPhone 1.0) As telas do chat com a área do toque de 44×44 px, como as outras: um ::after transparente no meio de cada
+   alvo pequeno, do tamanho dele ou dos 44 px. São o "+" da lista (38 px), o "×" da faixa (28 px), o Voltar (32 ou 36 px),
+   o Ligar e o Ligar com vídeo (40 px) do alto da conversa, o clipe (40 px), o Enviar (42 px), o "×" de um anexo (26 px), o
+   "Tentar de novo" de um envio que não saiu, e o Tirar (32 px de altura) e o Pôr pessoas (36 px) dos membros. As buscas
+   da lista (40 px) e do novo grupo (38 px) e o campo de escrever (42 px) crescem até os 44 px, e o clipe e o Enviar
+   continuam no meio da linha do campo. Os anexos rolam por dentro (até 10): a caixa deles ganha a folga da área do "×"
+   (sem mudar o lugar deles), e as linhas deles ficam a 12 px uma da outra, para as áreas não se cobrirem. */
+.win[data-plataforma="ios"] :is(.chat-mais, .faixa-fechar, .conversa-topo .icon-btn, .conversa-ligar, .escrever-anexar, .escrever-enviar,
+  .anexo-tirar, .balao-tentar, .membros-tirar, .membros-por) { position: relative; }
+.win[data-plataforma="ios"] :is(.chat-mais, .faixa-fechar, .conversa-topo .icon-btn, .conversa-ligar, .escrever-anexar, .escrever-enviar,
+  .anexo-tirar, .balao-tentar, .membros-tirar, .membros-por)::after { content: ""; position: absolute; top: 50%; left: 50%;
+  width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
+.win[data-plataforma="ios"] :is(.chat .chat-busca, .escolher .chat-busca) { height: 44px; }
+.win[data-plataforma="ios"] .escrever-campo { min-height: 44px; max-height: calc(5 * 14px * 1.45 + 24px); padding-top: 11px; padding-bottom: 11px;
+  border-radius: 22px; }
+.win[data-plataforma="ios"] .escrever-anexar { margin-bottom: 2px; }
+.win[data-plataforma="ios"] .escrever-enviar { margin-bottom: 1px; }
+.win[data-plataforma="ios"] .anexos { padding: 6px 9px; margin: -6px -9px; row-gap: 12px; max-height: 120px; }
 /* Os diálogos (o Confirm, a escolha do número) no meio da área segura, e nunca maiores que ela: um alto rola por dentro. */
 .win[data-plataforma="ios"] dialog:modal { inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   max-height: calc(100% - var(--safe-top) - var(--safe-bottom) - 2em); }

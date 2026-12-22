@@ -150,6 +150,20 @@ export function baixarAFoto(nome: string): string {
   return `Baixar ${nome}`;
 }
 
+/** (iPhone 1.0) A foto grande do iPhone: o Compartilhar e o Salvar (nas Fotos), no lugar do Baixar. */
+export const SALVAR = 'Salvar';
+export const COMPARTILHAR = 'Compartilhar';
+
+/** (iPhone 1.0) O "Salvar" da foto grande do iPhone: "Salvar nota-fiscal.jpg nas Fotos". */
+export function salvarAFoto(nome: string): string {
+  return `Salvar ${nome} nas Fotos`;
+}
+
+/** (iPhone 1.0) O "Compartilhar" da foto grande do iPhone: "Compartilhar nota-fiscal.jpg". */
+export function compartilharAFoto(nome: string): string {
+  return `Compartilhar ${nome}`;
+}
+
 /** O texto de um aviso de grupo; quem fez ou o alvo sou eu: "Você" no começo, "você" no meio. */
 export function textoDoAvisoDeGrupo(aviso: AvisoDeGrupo, euId: number): string {
   const quem = aviso.quem.id === euId ? VOCE : nomeDaPessoa(aviso.quem);

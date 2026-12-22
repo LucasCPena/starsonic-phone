@@ -2,9 +2,13 @@
 // cada tela, cada botão, campo, lista de escolha, link, papel de botão ou de item de menu e rótulo que envolve um campo
 // (os segmentos UDP/TCP, a busca), visível e inteiro na tela, medido pela bissecção do elementFromPoint (ios-helpers.ts).
 // Um alvo fora dos 44 px só passa com o motivo escrito na lista SEM_44, abaixo: um alvo novo esquecido falha. As áreas
-// também não se cobrem (cada toque cai no alvo que a pessoa vê). Num tema só: o tema não muda as medidas.
+// também não se cobrem (cada toque cai no alvo que a pessoa vê). Num tema só: o tema não muda as medidas. (iPhone 1.0)
+// As telas do chat (a lista com a faixa e o menu do "+", a conversa com um anexo, o grupo com um envio que não saiu, a
+// nova conversa, o novo grupo, os membros e a foto grande), pelo servidor do chat de teste.
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { baseDoChat, ligarCelular, novaEmpresa } from './chat/servidor';
+import { abrirAConversa } from './chat/abrir';
+import { escolher, imagemDaPagina } from './chat/anexar';
+import { ApiDeTeste, baseDoChat, empresaComPessoas, ligarCelular, ligarComputador, novaEmpresa } from './chat/servidor';
 import { mudarEstado } from './helpers';
 import {
   abrirIos,
@@ -73,6 +77,42 @@ async function comALocalizacao(page: Page, tamanho: TamanhoIphone, mais: Record<
     ...mais,
   };
   await mudarEstado(page, (s) => ({ ...s, localizacao }));
+}
+
+/**
+ * (iPhone 1.0) O iPhone ligado ao chat como a Recepção (2001), com a Ana Souza (2003) e o Bruno Lima (2005) em PCs: o grupo
+ * Comercial, que o iPhone criou (ele cuida do grupo: nos membros, o Tirar e o Pôr pessoas), com uma mensagem do Bruno; e
+ * a conversa a dois com a Ana, com um texto, uma foto e um arquivo dela. Na aba Chat, com as duas conversas na lista.
+ */
+async function noChatComOsColegas(page: Page, tamanho: TamanhoIphone) {
+  const { codigo, pessoas } = await empresaComPessoas('ACME Comércio Ltda', [
+    { ramal: '2003', nome: 'Ana Souza' },
+    { ramal: '2005', nome: 'Bruno Lima' },
+  ]);
+  const [ana, bruno] = pessoas;
+  const { chave } = await ligarCelular(codigo, 'iPhone');
+  const iphone = new ApiDeTeste(chave);
+  const recepcao = await iphone.entrar('2001', 'Recepção');
+  const grupo = await iphone.criarGrupo('Comercial', [ana.pessoa.id, bruno.pessoa.id]);
+  await bruno.api.enviarTexto(grupo, 'O pedido da ACME saiu ontem.');
+  const dupla = await ana.api.criarDupla(recepcao.id);
+  await ana.api.enviarTexto(dupla, 'Bom dia! Segue a foto da vitrine.');
+  await ana.api.enviarFoto(dupla, await imagemDaPagina(page, 1200, 900, 'image/png'), 'Vitrine da loja.png', await imagemDaPagina(page, 480, 360));
+  await ana.api.enviarArquivo(dupla, Buffer.from('pedido de teste'), 'Pedido 4471.pdf', 'application/pdf');
+  await abrirIos(page, 'chat', tamanho, { parametros: { chat: baseDoChat(), chave, ramal: '2001', nome: 'Recepção' } });
+  await expect(page.locator('.chat-linha')).toHaveCount(2);
+  return { codigo, ana, dupla, grupo };
+}
+
+/** (iPhone 1.0) O POST das mensagens de uma conversa no servidor do chat de teste. */
+const envios = (conversa: number) => `${baseDoChat()}/api/v1/conversas/${conversa}/mensagens`;
+
+/** (iPhone 1.0) O menu do "+" da lista do chat aberto. */
+async function abrirOMaisDoChat(page: Page): Promise<Locator> {
+  await botao(page, 'Nova conversa ou novo grupo').click();
+  const menu = page.getByRole('menu', { name: 'Nova conversa ou novo grupo' });
+  await expect(menu).toBeVisible();
+  return menu;
 }
 
 async function naLigacao(page: Page, tamanho: TamanhoIphone, cenario: string, abrirPainel?: string): Promise<Locator> {
@@ -261,6 +301,92 @@ const TELAS: Array<[nome: string, abrir: AbrirTela]> = [
       await page.getByRole('button', { name: /^Chat da empresa/ }).click();
       await expect(page.getByText('Para tirar o iPhone do chat, fale com a Starsonic.', { exact: true })).toBeVisible();
       return page.locator('body');
+    },
+  ],
+  [
+    'Chat (lista)',
+    async (page, t) => {
+      const { codigo, ana, dupla } = await noChatComOsColegas(page, t);
+      // A faixa do computador novo, com o "×": com os eventos no ar (a mensagem nova chega por eles, ou pela releitura de
+      // quando eles ligam), a Recepção entra num PC.
+      await ana.api.enviarTexto(dupla, 'Pode me mandar a proposta da ACME?');
+      await expect(page.locator('.chat-linha').filter({ hasText: 'Ana Souza' }).locator('.chat-numero')).toHaveText('4');
+      const outro = await ligarComputador(codigo, 'RECEPCAO-02');
+      await new ApiDeTeste(outro.chave).entrar('2001', 'Recepção');
+      await expect(page.getByRole('status').filter({ hasText: 'RECEPCAO-02' })).toBeVisible();
+      return page.locator('body');
+    },
+  ],
+  [
+    'Chat (o menu do +)',
+    async (page, t) => {
+      await noChatComOsColegas(page, t);
+      return abrirOMaisDoChat(page);
+    },
+  ],
+  [
+    'Conversa',
+    async (page, t) => {
+      await noChatComOsColegas(page, t);
+      await abrirAConversa(page, 'Ana Souza');
+      await expect(page.getByRole('log', { name: 'Mensagens com Ana Souza' }).locator('.balao-foto img')).toHaveCount(1);
+      await escolher(page, [{ name: 'Proposta ACME.pdf', mimeType: 'application/pdf', buffer: Buffer.from('proposta de teste') }]);
+      await expect(page.locator('.anexo')).toHaveCount(1);
+      return page.locator('body');
+    },
+  ],
+  [
+    'Conversa (grupo)',
+    async (page, t) => {
+      const { grupo } = await noChatComOsColegas(page, t);
+      // Um envio que não sai: o "Não enviada" com o "Tentar de novo".
+      await page.route(envios(grupo), (rota) => (rota.request().method() === 'POST' ? rota.abort() : rota.continue()));
+      await abrirAConversa(page, 'Comercial');
+      const campo = page.getByRole('textbox', { name: 'Mensagem para o grupo Comercial' });
+      await campo.fill('Confirmei com o cliente agora.');
+      await campo.press('Enter');
+      await expect(page.getByRole('button', { name: 'Tentar de novo' })).toBeVisible();
+      return page.locator('body');
+    },
+  ],
+  [
+    'Nova conversa',
+    async (page, t) => {
+      await noChatComOsColegas(page, t);
+      await (await abrirOMaisDoChat(page)).getByRole('menuitem', { name: 'Nova conversa' }).click();
+      await expect(page.locator('.chat-colegas .chat-pessoa')).toHaveCount(2);
+      return page.locator('body');
+    },
+  ],
+  [
+    'Novo grupo',
+    async (page, t) => {
+      await noChatComOsColegas(page, t);
+      await (await abrirOMaisDoChat(page)).getByRole('menuitem', { name: 'Novo grupo' }).click();
+      await expect(page.locator('.escolher-pessoa')).toHaveCount(2);
+      return page.locator('body');
+    },
+  ],
+  [
+    'Membros do grupo',
+    async (page, t) => {
+      await noChatComOsColegas(page, t);
+      await abrirAConversa(page, 'Comercial');
+      await botao(page, 'Ver os membros do grupo Comercial').click();
+      await expect(page.getByRole('heading', { name: 'Membros do grupo', level: 1 })).toBeVisible();
+      await expect(page.locator('.membros-lista .chat-pessoa')).toHaveCount(3);
+      return page.locator('body');
+    },
+  ],
+  [
+    'Foto grande',
+    async (page, t) => {
+      await noChatComOsColegas(page, t);
+      await abrirAConversa(page, 'Ana Souza');
+      await page.locator('.balao-foto').click();
+      const dialogo = page.getByRole('dialog', { name: 'Vitrine da loja.png' });
+      await expect(dialogo.locator('img')).toHaveCount(1);
+      return dialogo;
     },
   ],
 ];

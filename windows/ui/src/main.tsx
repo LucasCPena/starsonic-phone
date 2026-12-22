@@ -120,6 +120,7 @@ import type { AgendaContact, AgendaSummary, AppState, CompanyContact } from './s
 import { accountDot, accountTitle, agendaSuggestions } from './format';
 import { useLayout } from './layout';
 import { applyIphoneViewport, IPHONE_TABS, isIos } from './plataforma';
+import { acompanharAAreaVisivel } from './areaVisivel';
 import type { Send, Tab, View } from './types';
 import { useColegaDaLigacao } from './video/chatDaLigacao';
 import { soVozDoApp, videoDoApp } from './video/estado';
@@ -260,6 +261,8 @@ function App() {
         // bordas da tela e fica sem o zoom.
         if (iphone && !noIphone.current) {
           applyIphoneViewport();
+          // (iPhone 1.0) A janela na área visível (com o teclado aberto, acima dele).
+          acompanharAAreaVisivel();
           chatCliente.modoIphone();
           // (iPhone 1.0) As reuniões e o mapa não sobem no iPhone.
           reunioesCliente.desligar();
@@ -888,6 +891,7 @@ function App() {
       onVoltar={o.onVoltar}
       onMembros={o.onMembros ?? (() => {})}
       onReuniao={abaDasReunioes ? entrarPelaConversa : undefined}
+      noIphone={ios}
     />
   );
 
