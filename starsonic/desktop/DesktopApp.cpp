@@ -162,6 +162,13 @@ CommandPlatform PlatformOf(const Command& command) {
         case CommandKind::SendDiagnostics:
         case CommandKind::ViewRecents:
         case CommandKind::CancelLogin:
+        // O chat (0.2.0; no iPhone, a partir das telas novas da 1.0).
+        case CommandKind::ChatKey:
+        case CommandKind::ChatLink:
+        case CommandKind::ChatUnlink:
+        case CommandKind::ChatNotify:
+        case CommandKind::ChatBadge:
+        case CommandKind::ChatDownload:
             break;
     }
     return CommandPlatform::Both;
