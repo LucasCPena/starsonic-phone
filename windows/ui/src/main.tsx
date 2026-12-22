@@ -49,7 +49,9 @@
 // (iPhone 1.0) O chat no iPhone (spec das telas novas do iPhone, 6.2): o primeiro estado do iPhone liga o modo iPhone do
 // cliente do chat (o modoIphone, antes do primeiro atualizar). A aba Chat é a quarta, também fora do chat: aí ela mostra
 // o convite (chat/telas/Convite.tsx), cujo "Ligar ao chat" abre Configurações → Chat da empresa (a vista chatEmpresa,
-// screens/ChatDaEmpresa.tsx), como o item dela nas Configurações.
+// screens/ChatDaEmpresa.tsx), como o item dela nas Configurações. No mesmo primeiro estado, o cliente das reuniões e o do
+// mapa são desligados de vez (o desligar: eles não sobem no iPhone e nunca pedem nada). O `abrir` com a tela "chat" (o
+// toque no aviso do chat) vale como no Windows: a conversa, ou a aba Chat.
 import { render, type JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { createBridge } from './bridge';
@@ -244,6 +246,9 @@ function App() {
         if (iphone && !noIphone.current) {
           applyIphoneViewport();
           chatCliente.modoIphone();
+          // (iPhone 1.0) As reuniões e o mapa não sobem no iPhone.
+          reunioesCliente.desligar();
+          mapaCliente.desligar();
         }
         noIphone.current = iphone;
         saidas.current = { toque: msg.state.audio.toque, altoFalante: msg.state.audio.altoFalante };
@@ -267,10 +272,10 @@ function App() {
           msg.vez > atual.vez ? { vez: msg.vez, contatos: mesmaAgenda(atual.contatos, msg.contatos) ? atual.contatos : msg.contatos } : atual,
         );
       } else if (msg.type === 'abrir') {
-        // (iPhone) O toque no aviso da perdida. (0.2.0, Windows) O clique no aviso do chat: a conversa dele (a lista ainda
-        // chegando mostra a aba Chat até ela), ou, com a conversa 0, a aba Chat.
+        // (iPhone) O toque no aviso da perdida. (0.2.0, Windows; iPhone 1.0) O clique no aviso do chat: a conversa dele (a
+        // lista ainda chegando mostra a aba Chat até ela), ou, com a conversa 0, a aba Chat.
         if (noIphone.current && msg.tela === 'recentes') setView({ kind: 'tab', tab: 'recentes' });
-        else if (!noIphone.current && msg.tela === 'chat') {
+        else if (msg.tela === 'chat') {
           setView(msg.conversa > 0 ? { kind: 'chatConversa', conversa: msg.conversa, back: ABA_CHAT } : ABA_CHAT);
         } else if (!noIphone.current && msg.tela === 'reunioes') {
           // (Reuniões) O clique fora dos botões do aviso do pedido: a aba Reuniões, se ela existe (a tecla Ctrl + 6 tem

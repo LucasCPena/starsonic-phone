@@ -35,6 +35,8 @@
 //   `ouvindoNoNavegador` da vista diz quando a reunião do navegador pode continuar ouvindo a pessoa: a última tentativa
 //   de pausar uma reunião em que o computador está falhou, ou a dúvida (o servidor avisou que ia desligar e, na volta,
 //   não conhece mais o computador na reunião: a pessoa pode ter saído, ou a página continua nela sem a pausa).
+// - (iPhone 1.0) No iPhone as reuniões não sobem: o desligar (de mão única) deixa a sessão do chat, para os relógios e
+//   nenhum pedido sai mais.
 // Nada de uma reunião vai ao console.
 import type { Bridge } from '../bridge';
 import { ehChave, ErroChat } from '../chat/api';
@@ -202,14 +204,18 @@ export class ReunioesCliente {
    */
   private readonly deixadas = new Set<string>();
   private v: VistaReunioes;
+  /** Os cancelar das assinaturas do chat (a vista e a sessão), para o desligar. */
+  private readonly saidas: Array<() => void>;
+  /** (iPhone 1.0) Desligado de vez (o desligar): nenhum pedido sai mais. */
+  private desligado = false;
 
   constructor(o: { chat: ChatCliente; bridge: Bridge; base: string }) {
     this.chat = o.chat;
     this.bridge = o.bridge;
     this.v = this.montar();
     // O `conectado` depende do chat estar pronto e conectado.
-    o.chat.assinar(() => this.publicar());
-    o.chat.assinarSessao({
+    const daVista = o.chat.assinar(() => this.publicar());
+    const daSessao = o.chat.assinarSessao({
       evento: (e) => this.evento(e),
       conectou: () => {
         this.falhas = 0;
@@ -220,6 +226,20 @@ export class ReunioesCliente {
       desligando: () => this.desligando(),
       parou: (situacao) => this.parou(situacao),
     });
+    this.saidas = [daVista, daSessao];
+  }
+
+  /**
+   * (iPhone 1.0) As reuniões não sobem no iPhone (spec das telas novas, 6.2): o main.tsx chama o desligar no primeiro
+   * estado do modo iPhone. O cliente deixa a vista e a sessão do chat, os relógios param e nenhum pedido sai mais dele
+   * (a leitura da lista e a conferência; os outros pedidos são de telas que o iPhone não tem). De mão única, como o
+   * modo iPhone.
+   */
+  desligar(): void {
+    if (this.desligado) return;
+    this.desligado = true;
+    for (const sair of this.saidas) sair();
+    this.parou('desligado');
   }
 
   vista(): VistaReunioes {
@@ -405,6 +425,7 @@ export class ReunioesCliente {
   }
 
   private async ler(): Promise<void> {
+    if (this.desligado) return;
     const vez = this.vez;
     const n = ++this.leitura;
     clearTimeout(this.relogio);
@@ -809,7 +830,7 @@ export class ReunioesCliente {
   /** Pede o participantes de uma reunião em que o computador está (um pedido por reunião de cada vez). */
   private async conferir(codigo: string): Promise<void> {
     const a = this.abertas.get(codigo);
-    if (!a?.dentro || this.conferindo.has(codigo)) return;
+    if (this.desligado || !a?.dentro || this.conferindo.has(codigo)) return;
     const vez = this.vez;
     const epoca = a.epoca;
     this.conferindo.add(codigo);

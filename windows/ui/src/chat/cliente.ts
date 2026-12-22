@@ -34,6 +34,9 @@
 // - (Task 7) Os arquivos: o enviarArquivos vai para os envios (um Pendente por arquivo, e o texto por último); as
 //   miniaturas são da conversa aberta (aberta.ts); e o arquivo de uma foto (a foto grande) é um pedido da tela, como os
 //   da Task 5.
+// - (iPhone 1.0) O modo iPhone (o modoIphone, de mão única): o aparelho se liga como celular; o 401 (e o `fora`) manda
+//   também o chatUnlink, uma vez por saída, e o estado desligado leva ao `desligado` (o convite da aba Chat); e o estado
+//   do ramal não é contado ao chat (o avisoDoRamal não sabe da conta nem do canal).
 // - (Reuniões) O `pedir` e o `assinarSessao` abrem a sessão ao cliente das reuniões (reunioes/cliente.ts): um pedido
 //   como a pessoa da vez, e os eventos das reuniões, cada conexão dos eventos e cada parada. Os eventos das reuniões
 //   não entram na lista de conversas.
@@ -279,13 +282,15 @@ export class ChatCliente {
   atualizar(p: { chat: ChatSummary | undefined; conta: Conta | null }): void {
     this.resumo = p.chat;
     this.conta = p.conta;
-    this.avisoDoRamal.conta(p.conta && { id: p.conta.id, ramal: p.conta.ramal, estado: p.conta.estado });
+    // (iPhone 1.0) O iPhone não conta o estado do ramal ao chat.
+    if (!this.iphone) this.avisoDoRamal.conta(p.conta && { id: p.conta.id, ramal: p.conta.ramal, estado: p.conta.estado });
     this.reavaliar();
   }
 
   /**
    * (iPhone 1.0) O modo iPhone, de mão única: o main.tsx o liga no primeiro estado com `plataforma: "ios"`, antes do
-   * primeiro atualizar. Com ele, o aparelho se liga como celular.
+   * primeiro atualizar. Com ele, o aparelho se liga como celular, a chave que não vale mais é esquecida (o chatUnlink do
+   * sairDoChat) e o estado do ramal não é contado ao chat.
    */
   modoIphone(): void {
     this.iphone = true;
@@ -590,8 +595,9 @@ export class ChatCliente {
         void this.reler(vez, api);
         this.aberta?.conectou();
         for (const a of [...this.assinantes]) a.conectou();
-        // A cada abertura do canal, o chat ouve como está o ramal (ele esquece quando o canal cai).
-        if (this.ramalDaVez !== null) {
+        // A cada abertura do canal, o chat ouve como está o ramal (ele esquece quando o canal cai). (iPhone 1.0) O iPhone
+        // não conta.
+        if (this.ramalDaVez !== null && !this.iphone) {
           this.avisoDoRamal.canalAbriu(this.ramalDaVez, (estado, segundos) => api.dizerRamal(estado, segundos));
         }
       }),
@@ -621,10 +627,16 @@ export class ChatCliente {
     this.avisoDaVolta = null;
   }
 
-  /** A chave não vale mais (o 401, o fora, o 4001): tudo para, até ligar de novo ou desligar. */
+  /**
+   * A chave não vale mais (o 401, o fora, o 4001): tudo para, até ligar de novo ou desligar. (iPhone 1.0) O iPhone
+   * esquece a ligação: o chatUnlink, uma vez por saída (os pedidos que voltam com o 401 depois do primeiro não mandam de
+   * novo), e o estado desligado que o núcleo manda leva ao `desligado`.
+   */
   private sairDoChat(): void {
+    const saiuAgora = this.v.situacao !== 'fora';
     this.fora = true;
     this.trocar('fora');
+    if (this.iphone && saiuAgora) this.bridge.send({ cmd: 'chatUnlink' });
   }
 
   /**

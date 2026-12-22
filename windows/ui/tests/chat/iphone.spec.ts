@@ -1,19 +1,22 @@
 // O chat no modo iPhone (spec das telas novas do iPhone, 4.1, 4.2 e 6.2), contra o servidor do chat de teste e a ponte
 // falsa no modo iPhone: a aba Chat (a quarta), o convite fora do chat, a tela Chat da empresa (o código, a ligação como
 // celular e os erros do Android) e o item dela nas Configurações. Os erros do Ligar ao chat vêm do page.route: um
-// código errado de verdade conta no limite do servidor (10 por hora do endereço), e os testes nunca mandam um. Os
-// comportamentos rodam num tamanho só (o 390×844); as telas nos três tamanhos ficam no ios.spec.ts e no ios-toque.spec.ts.
+// código errado de verdade conta no limite do servidor (10 por hora do endereço), e os testes nunca mandam um. (Task 2)
+// O cliente do chat no iPhone: a lista, a conversa e o envio como no PC, sem o estado do ramal, as reuniões e o mapa; o
+// `abrir` do chat; e o iPhone tirado do chat (o 401 e o `fora`), que esquece a ligação. Os comportamentos rodam num
+// tamanho só (o 390×844); as telas nos três tamanhos ficam no ios.spec.ts e no ios-toque.spec.ts.
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { comandos, depoisDoQueChegou, verTextos } from '../helpers';
+import { comandos, depoisDoQueChegou, empurrar, verTextos } from '../helpers';
 import { abrirIos, noIphone, TAMANHOS_IPHONE } from '../ios-helpers';
-import { chatDentro } from './abrir';
-import { ApiDeTeste, baseDoChat, ligarCelular, novaEmpresa } from './servidor';
+import { abrirNoChat, chatDentro, esperarOsEventos } from './abrir';
+import { ApiDeTeste, baseDoChat, empresaComPessoas, ligarCelular, novaEmpresa } from './servidor';
 
 const IPHONE = TAMANHOS_IPHONE[1];
 // O CSP da página só deixa falar com o endereço do chat de verdade; o servidor de teste fica no 127.0.0.1:4180.
 test.use({ bypassCSP: true, ...noIphone(IPHONE) });
 
 const RECEPCAO = { ramal: '2001', nome: 'Recepção' };
+const ANA = { ramal: '2003', nome: 'Ana Souza' };
 const CODIGO_ERRADO = 'Esse código não existe. Confira o código que a Starsonic passou.';
 
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Seções' });
@@ -27,6 +30,26 @@ async function abrirConfiguracoes(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('menuitem', { name: 'Configurações' }).click();
   await expect(page.getByRole('heading', { name: 'Configurações' })).toBeVisible();
+}
+
+/**
+ * (Task 2) A Ana num PC e a Recepção (2001) num iPhone ligado como celular, já entrada no chat, com uma dupla entre as
+ * duas e uma mensagem da Ana; a página ainda fechada.
+ */
+async function anaEOIphone(mensagem: string) {
+  const { codigo, pessoas } = await empresaComPessoas('ACME Comércio Ltda', [ANA]);
+  const [ana] = pessoas;
+  const { chave } = await ligarCelular(codigo, 'iPhone');
+  const iphone = new ApiDeTeste(chave);
+  const recepcao = await iphone.entrar(RECEPCAO.ramal, RECEPCAO.nome);
+  const dupla = await ana.api.criarDupla(recepcao.id);
+  await ana.api.enviarTexto(dupla, mensagem);
+  return { ana, chave, iphone, dupla };
+}
+
+/** (Task 2) O iPhone ligado ao chat com a chave, na aba Chat (a página conta os WebSockets, para o esperarOsEventos). */
+async function abrirOIphoneNoChat(page: Page, chave: string): Promise<void> {
+  await abrirNoChat(page, { chave, ...RECEPCAO, extra: { plataforma: 'ios' } });
 }
 
 /** O iPhone fora do chat, na tela Chat da empresa (pelo convite da aba Chat). */
@@ -147,4 +170,82 @@ test('Configurações shows the Chat da empresa item with the company', async ({
   await abrirIos(page, 'chat', IPHONE, { parametros: { chat: baseDoChat(), chave, ...RECEPCAO } });
   await abrirConfiguracoes(page);
   await expect(itemDoChat(page).locator('.row-sub')).toHaveText(['Ligado ao chat da ACME Comércio Ltda.']);
+});
+
+test('the iPhone chat lists, opens and sends like the PC, without the ramal state, the meetings or the map', async ({ page }) => {
+  const { ana, chave, dupla } = await anaEOIphone('Bom dia do PC');
+  const pedidos: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().startsWith(baseDoChat())) pedidos.push(`${r.method()} ${new URL(r.url()).pathname}`);
+  });
+  await abrirOIphoneNoChat(page, chave);
+  await esperarOsEventos(page);
+  await expect(abaChat(page).locator('.tab-numero')).toHaveText('1');
+  await expect(abaChat(page)).toHaveAccessibleName('Chat, 1 mensagem não lida');
+  const linha = page.locator('.chat-linha');
+  await expect(linha.locator('.chat-nome')).toHaveText(['Ana Souza']);
+  await expect(linha.locator('.chat-previa')).toHaveText(['Bom dia do PC']);
+  await linha.click();
+  const conversa = page.getByRole('log', { name: 'Mensagens com Ana Souza' });
+  await expect(conversa.locator('.balao-outro .balao-texto')).toHaveText(['Bom dia do PC']);
+  await page.getByRole('textbox', { name: 'Mensagem para Ana Souza' }).fill('Oi do iPhone');
+  await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+  // Chegou ao servidor: a hora no lugar do "Enviando…", e a Ana tem as duas.
+  await expect(conversa.locator('.balao-meu .balao-hora')).toHaveText([/^\d\d:\d\d$/]);
+  await expect.poll(async () => (await ana.api.mensagens(dupla)).map((m) => m.texto)).toEqual(['Bom dia do PC', 'Oi do iPhone']);
+  // Lida no iPhone (a janela na frente): o número some.
+  await expect(abaChat(page).locator('.tab-numero')).toHaveCount(0);
+  expect(pedidos).toContain('GET /api/v1/conversas');
+  // Nem as reuniões, nem o mapa, nem o estado do ramal: nenhum pedido deles saiu da página.
+  expect(pedidos.filter((p) => /^\w+ \/api\/v1\/(reunioes|localizacao|computadores\/eu\/ramal)/.test(p))).toEqual([]);
+});
+
+test('a chat abrir on the iPhone opens the conversation, or the Chat tab with conversa 0', async ({ page }) => {
+  const { chave, dupla } = await anaEOIphone('Pode me mandar a proposta?');
+  await abrirOIphoneNoChat(page, chave);
+  await expect(page.locator('.chat-linha')).toHaveCount(1);
+  const conversa = page.getByRole('log', { name: 'Mensagens com Ana Souza' });
+  // Dos Recentes.
+  await nav(page).locator('.tab-recentes').click();
+  await expect(page.getByRole('main', { name: 'Recentes' })).toBeVisible();
+  await empurrar(page, { v: 1, type: 'abrir', tela: 'chat', conversa: dupla });
+  await expect(conversa.locator('.balao-texto')).toHaveText(['Pode me mandar a proposta?']);
+  // Das Configurações.
+  await page.getByRole('button', { name: 'Voltar para as conversas', exact: true }).click();
+  await abrirConfiguracoes(page);
+  await empurrar(page, { v: 1, type: 'abrir', tela: 'chat', conversa: dupla });
+  await expect(conversa).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Configurações' })).toHaveCount(0);
+  // A conversa 0: a aba Chat.
+  await empurrar(page, { v: 1, type: 'abrir', tela: 'chat', conversa: 0 });
+  await expect(page.getByRole('main', { name: 'Chat' })).toBeVisible();
+  await expect(conversa).toHaveCount(0);
+  await expect(abaChat(page)).toHaveAttribute('aria-current', 'page');
+  // Uma conversa que a lista não tem: também a aba Chat.
+  await nav(page).locator('.tab-recentes').click();
+  await empurrar(page, { v: 1, type: 'abrir', tela: 'chat', conversa: dupla + 1000 });
+  await expect(page.getByRole('main', { name: 'Chat' })).toBeVisible();
+  await expect(page.locator('.chat-linha')).toHaveCount(1);
+});
+
+test('the iPhone removed from the chat forgets the link and shows the invite, also from an open conversation', async ({ page }) => {
+  const { chave, iphone } = await anaEOIphone('Bom dia do PC');
+  await abrirOIphoneNoChat(page, chave);
+  await page.locator('.chat-linha').click();
+  const conversa = page.getByRole('log', { name: 'Mensagens com Ana Souza' });
+  await expect(conversa.locator('.balao-texto')).toHaveText(['Bom dia do PC']);
+  await esperarOsEventos(page);
+  // O servidor não aceita mais a chave do iPhone (o DELETE com a mesma chave).
+  await iphone.desligar();
+  await expect.poll(async () => (await comandos(page)).filter((c) => c.cmd === 'chatUnlink').length).toBe(1);
+  const aba = page.getByRole('main', { name: 'Chat' });
+  await expect(aba.getByText('Ligue este iPhone ao chat da empresa para conversar com os colegas.', { exact: true })).toBeVisible();
+  await expect(abaChat(page)).toHaveAttribute('aria-current', 'page');
+  await expect(conversa).toHaveCount(0);
+  await expect(page.getByText(/saiu do chat/)).toHaveCount(0);
+  await abrirConfiguracoes(page);
+  await expect(itemDoChat(page).locator('.row-sub')).toHaveText(['Este iPhone não está ligado ao chat.']);
+  // Um chatUnlink só, por mais pedidos que tenham voltado com o 401.
+  await depoisDoQueChegou(page);
+  expect((await comandos(page)).filter((c) => c.cmd === 'chatUnlink')).toHaveLength(1);
 });

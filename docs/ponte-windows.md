@@ -1440,6 +1440,16 @@ registro da conta põe nele o par `servidor|ramal` (o `chat.contaConectada`). As
 {"v":1,"cmd":"chatClearNotices","conversa":7}
 ```
 
+**A interface no iPhone:**
+
+- liga o iPhone como celular: o `POST /api/v1/computadores` da tela Chat da empresa leva o `tipo` `celular` e o
+  `computador` do estado;
+- o 401 (de qualquer pedido ou do bilhete, e o evento `fora`) manda o `chatUnlink`, uma vez por saída: o núcleo esquece
+  a chave, e o estado desligado mostra o convite da aba Chat;
+- o iPhone não diz o estado do ramal (o `PUT /api/v1/computadores/eu/ramal`), e as reuniões e o mapa não sobem nele:
+  nenhum pedido deles sai do iPhone;
+- o `abrir` do chat leva à conversa, ou à aba Chat com a `conversa` 0 ou uma que a lista não tem, como no Windows.
+
 ### A lista da empresa no iPhone
 
 Desde o iPhone 1.0, a lista da empresa do iPhone é a do servidor do chat (a planilha que a administração do chat
