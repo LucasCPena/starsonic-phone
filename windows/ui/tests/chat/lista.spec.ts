@@ -2,7 +2,7 @@
 // com o número de não lidas, as linhas (as iniciais ou o ícone do grupo, a prévia, a hora e as não lidas, a mais nova
 // primeiro), a mensagem que chega com a página aberta, a busca, a primeira vez e o "+", a conta que nunca se conectou
 // aqui, o computador tirado do chat, o computador novo da mesma pessoa, a troca de conta (Review Focus 1), o Ctrl+5, o
-// modo iPhone, o CSP e a acessibilidade nos dois temas. Cada teste cria a própria empresa.
+// CSP e a acessibilidade nos dois temas (o modo iPhone fica no iphone.spec.ts). Cada teste cria a própria empresa.
 import { expect, test, type APIResponse, type Page, type Route } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { createServer, type AddressInfo, type Socket } from 'node:net';
@@ -565,20 +565,6 @@ test('a click on a chat notice (abrir) opens the Chat tab', async ({ page }) => 
   await empurrar(page, { v: 1, type: 'abrir', tela: 'chat', conversa: 0 });
   await expect(abaChat(page)).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('main', { name: 'Chat' })).toBeVisible();
-});
-
-test('in iPhone mode there is no Chat tab', async ({ page }) => {
-  const { pessoas } = await empresaComPessoas(EMPRESA, [RECEPCAO]);
-  const pedidos: string[] = [];
-  page.on('request', (r) => {
-    if (r.url().startsWith(baseDoChat())) pedidos.push(r.url());
-  });
-  await abrirNoChat(page, { chave: pessoas[0].chave, ...RECEPCAO, extra: { plataforma: 'ios' } });
-  await expect(nav(page).locator('button.tab')).toHaveText(['Teclado', 'Recentes', 'Contatos']);
-  await expect(abaChat(page)).toHaveCount(0);
-  await depoisDoQueChegou(page);
-  expect((await comandos(page)).filter((c) => String(c.cmd).startsWith('chat'))).toEqual([]);
-  expect(pedidos).toEqual([]);
 });
 
 test('the page CSP lets the app reach only the chat server', () => {

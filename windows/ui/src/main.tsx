@@ -46,12 +46,27 @@
 // `salaEmCima`, só no Windows) toma o lugar da tela da ligação na janela normal (sala/TelaDaSala.tsx). Com você fora dela
 // (a ligação de fora atendida, ou a sala de volta ainda em espera: o `foraDaSala`), a faixa "Você está fora da sala"
 // (sala/FaixaForaDaSala.tsx) fica entre a barra da ligação e a tela; com a sala embaixo, a tela é a de uma ligação, sem o Chat.
+// (iPhone 1.0) O chat no iPhone (spec das telas novas do iPhone, 6.2): o primeiro estado do iPhone liga o modo iPhone do
+// cliente do chat (o modoIphone, antes do primeiro atualizar). A aba Chat é a quarta, também fora do chat: aí ela mostra
+// o convite (chat/telas/Convite.tsx), cujo "Ligar ao chat" abre Configurações → Chat da empresa (a vista chatEmpresa,
+// screens/ChatDaEmpresa.tsx), como o item dela nas Configurações. No mesmo primeiro estado, o cliente das reuniões e o do
+// mapa são desligados de vez (o desligar: eles não sobem no iPhone e nunca pedem nada). O `abrir` com a tela "chat" (o
+// toque no aviso do chat) vale como no Windows: a conversa, ou a aba Chat. (Task 4) O ListaDaEmpresaCliente
+// (chat/listaDaEmpresa.ts) é criado com os outros clientes e só o iPhone o atualiza (o `chat.ligado` e a
+// `empresa.versao`): ele confere a lista da empresa no servidor do chat e manda a nova no companyList; a tela Chat da
+// empresa mostra a hora da última leitura boa. (Task 6) A localização (localizacao/): a explicação toma a tela principal
+// (sem o cabeçalho e sem as abas) quando a pessoa manda a posição e ainda não a viu, só numa aba e sem ligação (nunca
+// por cima das Configurações, de uma tela do chat ou da ligação); depois dela, o aviso do primeiro que falta fica
+// embaixo do cabeçalho das abas, e a tela Chat da empresa ganha a seção "Para a localização".
 import { render, type JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { prepararAListaDaEmpresa } from './agenda-com-a-empresa';
 import { createBridge } from './bridge';
 import { ChatCliente } from './chat/cliente';
 import { enderecoDoChat } from './chat/endereco';
+import { ListaDaEmpresaCliente, useLidaDaLista } from './chat/listaDaEmpresa';
 import { Conversa } from './chat/telas/Conversa';
+import { Convite } from './chat/telas/Convite';
 import { Lista } from './chat/telas/Lista';
 import { Membros } from './chat/telas/Membros';
 import { NovaConversa } from './chat/telas/NovaConversa';
@@ -83,6 +98,10 @@ import { Admin } from './screens/Admin';
 import { Agenda } from './screens/Agenda';
 import { AtalhoForm } from './screens/AtalhoForm';
 import { Atalhos, FOCO_TITULO } from './screens/Atalhos';
+import { ChatDaEmpresa } from './screens/ChatDaEmpresa';
+import { Aviso as AvisoDaLocalizacao } from './localizacao/Aviso';
+import { Explicacao } from './localizacao/Explicacao';
+import { mandaAPosicao, primeiroAviso } from './localizacao/regras';
 import { Configuracoes } from './screens/Configuracoes';
 import { ContatoForm } from './screens/ContatoForm';
 import { Contatos } from './screens/Contatos';
@@ -101,6 +120,7 @@ import type { AgendaContact, AgendaSummary, AppState, CompanyContact } from './s
 import { accountDot, accountTitle, agendaSuggestions } from './format';
 import { useLayout } from './layout';
 import { applyIphoneViewport, IPHONE_TABS, isIos } from './plataforma';
+import { acompanharAAreaVisivel } from './areaVisivel';
 import type { Send, Tab, View } from './types';
 import { useColegaDaLigacao } from './video/chatDaLigacao';
 import { soVozDoApp, videoDoApp } from './video/estado';
@@ -113,6 +133,8 @@ const bridge = createBridge();
 const chatCliente = new ChatCliente({ bridge, base: enderecoDoChat() });
 const reunioesCliente = new ReunioesCliente({ chat: chatCliente, bridge, base: enderecoDoChat() });
 const mapaCliente = new MapaCliente({ chat: chatCliente, base: enderecoDoChat() });
+// (iPhone 1.0) Parado até o primeiro `atualizar` com o chat ligado: só o iPhone o atualiza.
+const listaDaEmpresaCliente = new ListaDaEmpresaCliente({ chat: chatCliente, bridge, base: enderecoDoChat() });
 const reuniaoNoApp = new ReuniaoNoApp({ reunioes: reunioesCliente, chat: chatCliente, bridge, base: enderecoDoChat() });
 const videoDaPagina = criarVideoDaPagina(bridge, 'principal');
 // (0.2.0, R39) Um arquivo arrastado para a janela nunca navega, em lugar nenhum dela: sem isto, o WebView2 abriria o
@@ -160,6 +182,8 @@ function mesmaAgenda(a: AgendaContact[], b: AgendaContact[]): boolean {
 
 /** (iPhone) Um estado do iPhone sem o `agenda` (fora do contrato): a aba fica como sem a permissão. */
 const SEM_AGENDA: AgendaSummary = { permissao: 'pendente', vez: 0, quantos: 0 };
+/** (iPhone 1.0) A lista da empresa da tela da ligação do iPhone: nenhuma. */
+const SEM_LISTA_DA_EMPRESA: CompanyContact[] = [];
 
 function initialView(): View {
   const v = bridge.initialView;
@@ -213,6 +237,9 @@ function App() {
   const sugestoesDaAgenda = useMemo(() => agendaSuggestions(daAgenda.contatos), [daAgenda.contatos]);
   // O diálogo da área do administrador (o Ctrl + P).
   const [adminLogin, setAdminLogin] = useState(false);
+  // (iPhone 1.0) A pessoa (a chave da conta) que tocou no Continuar da explicação da localização e esperou 5 s sem o
+  // estado com a `explicada` (o núcleo não gravou a marca): para ela, a explicação sai até o app abrir de novo.
+  const [passouDaExplicacao, setPassouDaExplicacao] = useState<string | null>(null);
   const [numero, setNumero] = useState('');
   const tecladoVez = useRef(0);
   // As saídas de som de agora (o `ring` vem logo depois do estado): o Toque e o alto-falante da ligação.
@@ -235,7 +262,15 @@ function App() {
         const iphone = isIos(msg.state);
         // (iPhone) No primeiro estado do modo iPhone, antes de a primeira tela dele ser desenhada, a página vai até as
         // bordas da tela e fica sem o zoom.
-        if (iphone && !noIphone.current) applyIphoneViewport();
+        if (iphone && !noIphone.current) {
+          applyIphoneViewport();
+          // (iPhone 1.0) A janela na área visível (com o teclado aberto, acima dele).
+          acompanharAAreaVisivel();
+          chatCliente.modoIphone();
+          // (iPhone 1.0) As reuniões e o mapa não sobem no iPhone.
+          reunioesCliente.desligar();
+          mapaCliente.desligar();
+        }
         noIphone.current = iphone;
         saidas.current = { toque: msg.state.audio.toque, altoFalante: msg.state.audio.altoFalante };
         setState(msg.state);
@@ -252,16 +287,19 @@ function App() {
         setDaEmpresa((atual) =>
           msg.vez > atual.vez ? { vez: msg.vez, contatos: mesmaLista(atual.contatos, msg.contatos) ? atual.contatos : msg.contatos } : atual,
         );
+        // (iPhone 1.0) A lista fica pronta para a aba Contatos (a ordem de até 10.000 contatos) quando chega, e não quando a
+        // aba abre.
+        if (noIphone.current) prepararAListaDaEmpresa(msg.contatos);
       } else if (msg.type === 'agenda') {
         // (iPhone) Uma lista mais velha que chega atrasada não vale.
         setDaAgenda((atual) =>
           msg.vez > atual.vez ? { vez: msg.vez, contatos: mesmaAgenda(atual.contatos, msg.contatos) ? atual.contatos : msg.contatos } : atual,
         );
       } else if (msg.type === 'abrir') {
-        // (iPhone) O toque no aviso da perdida. (0.2.0, Windows) O clique no aviso do chat: a conversa dele (a lista ainda
-        // chegando mostra a aba Chat até ela), ou, com a conversa 0, a aba Chat.
+        // (iPhone) O toque no aviso da perdida. (0.2.0, Windows; iPhone 1.0) O clique no aviso do chat: a conversa dele (a
+        // lista ainda chegando mostra a aba Chat até ela), ou, com a conversa 0, a aba Chat.
         if (noIphone.current && msg.tela === 'recentes') setView({ kind: 'tab', tab: 'recentes' });
-        else if (!noIphone.current && msg.tela === 'chat') {
+        else if (msg.tela === 'chat') {
           setView(msg.conversa > 0 ? { kind: 'chatConversa', conversa: msg.conversa, back: ABA_CHAT } : ABA_CHAT);
         } else if (!noIphone.current && msg.tela === 'reunioes') {
           // (Reuniões) O clique fora dos botões do aviso do pedido: a aba Reuniões, se ela existe (a tecla Ctrl + 6 tem
@@ -308,6 +346,13 @@ function App() {
     contaEmUso?.nome,
     contaEmUso?.status,
   ]);
+  // (iPhone 1.0) A lista da empresa do servidor do chat: o chat ligado e a versão da lista que o núcleo tem. Depois do
+  // atualizar do chat (a conferência pede a chave a ele).
+  const versaoDaLista = state?.empresa.versao ?? '';
+  useLayoutEffect(() => {
+    if (ios) listaDaEmpresaCliente.atualizar({ ligado: resumoDoChat?.ligado === true, versao: versaoDaLista });
+  }, [ios, resumoDoChat?.ligado, versaoDaLista]);
+  const lidaDaLista = useLidaDaLista(listaDaEmpresaCliente);
 
   // As reuniões: a aba só existe com o chat ligado e depois de uma leitura que deu certo (vistaReunioes.aba). Com ela
   // na vista (a aba aberta, sem ligação nem tela por cima), o cliente lê a lista na hora e a cada 30 s.
@@ -821,6 +866,9 @@ function App() {
 
   // As sugestões do número (o Teclado, o Transferir e a Nova ligação): no iPhone, as da agenda, no lugar dos `contatos`.
   const sugestoes = ios ? sugestoesDaAgenda : state.contatos;
+  // (iPhone 1.0) A tela da ligação do iPhone fica sem a lista da empresa (as sugestões só da agenda, como o Teclado e o
+  // Android).
+  const daEmpresaDaLigacao = ios ? SEM_LISTA_DA_EMPRESA : daEmpresa.contatos;
   const toastEl = <Toast texto={reuniaoCobre ? null : (toast?.texto ?? null)} vez={toast?.vez ?? 0} />;
   // A pergunta da atualização e o diálogo do administrador nunca cobrem a tela da ligação.
   const avisos = (
@@ -846,6 +894,7 @@ function App() {
       onVoltar={o.onVoltar}
       onMembros={o.onMembros ?? (() => {})}
       onReuniao={abaDasReunioes ? entrarPelaConversa : undefined}
+      noIphone={ios}
     />
   );
 
@@ -905,7 +954,7 @@ function App() {
             send={send}
             chat={chat}
             contatos={sugestoes}
-            daEmpresa={daEmpresa.contatos}
+            daEmpresa={daEmpresaDaLigacao}
           />
           {toastEl}
         </div>
@@ -942,7 +991,7 @@ function App() {
           {barraDaLigacao}
           {faixaDeFora}
           <AvisoOuvindo ouvindo={vistaReunioes.ouvindoNoNavegador} fora />
-          <TelaDaSala key={sala.id} state={state} ligacao={l} sala={sala} contatos={sugestoes} daEmpresa={daEmpresa.contatos} send={send} />
+          <TelaDaSala key={sala.id} state={state} ligacao={l} sala={sala} contatos={sugestoes} daEmpresa={daEmpresaDaLigacao} send={send} />
           {toastEl}
         </div>
       );
@@ -955,7 +1004,7 @@ function App() {
           state={state}
           ligacao={l}
           contatos={sugestoes}
-          daEmpresa={daEmpresa.contatos}
+          daEmpresa={daEmpresaDaLigacao}
           send={send}
           chat={salaEmbaixo(l, sala) ? null : colegaDaLigacao && { abrir: abrirOChat }}
           ouvindoNoNavegador={vistaReunioes.ouvindoNoNavegador}
@@ -1007,9 +1056,15 @@ function App() {
           onBack={voltarAoTeclado}
           onEditAccount={(contaId) => setView({ kind: 'conta', contaId, back: view })}
           onAddAccount={() => setView({ kind: 'conta', back: view })}
+          onChatDaEmpresa={ios ? () => setView({ kind: 'chatEmpresa', back: view }) : undefined}
         />
       );
       break;
+    case 'chatEmpresa': {
+      const daVista = view;
+      conteudo = <ChatDaEmpresa state={state} cliente={chatCliente} lida={lidaDaLista} send={send} onBack={() => setView(daVista.back)} />;
+      break;
+    }
     case 'sobre':
       conteudo = <Sobre versao={state.versao} send={send} onBack={voltarAoTeclado} ios={ios} onLicencas={() => setView({ kind: 'licencas', back: view })} />;
       break;
@@ -1144,10 +1199,33 @@ function App() {
   const abas = ios ? IPHONE_TABS : abasDoWindows(state.chat?.ligado === true, vistaReunioes.aba, vistaMapa.aba);
   const tab = view.kind === 'tab' && abas.includes(view.tab) ? view.tab : telaDoChat(view) && abas.includes('chat') ? 'chat' : 'teclado';
   const conta = state.conta;
+  // (iPhone 1.0) A localização: a explicação no lugar da tela principal (numa aba, sem ligação), uma vez por pessoa
+  // (a chave da conta: a de outra pessoa começa de novo, com o Continuar ligado); depois dela, o aviso do que falta.
+  const localizacao = ios ? state.localizacao : undefined;
+  const mandaAqui = localizacao !== undefined && mandaAPosicao(state);
+  const pessoaDaExplicacao = `${conta?.id ?? ''}|${conta?.ramal ?? ''}`;
+  const explicacaoDevida = localizacao !== undefined && mandaAqui && !localizacao.explicada && passouDaExplicacao !== pessoaDaExplicacao;
+  if (localizacao && explicacaoDevida && view.kind === 'tab' && !state.ligacao) {
+    return comVista(
+      <div class="win" data-layout={layout} data-plataforma={plataforma}>
+        {barra()}
+        <Explicacao
+          key={pessoaDaExplicacao}
+          empresa={state.chat?.empresa ?? ''}
+          expediente={localizacao.expediente}
+          send={send}
+          onPassou={() => setPassouDaExplicacao(pessoaDaExplicacao)}
+        />
+        {avisos}
+      </div>
+    );
+  }
+  const avisoDaLocalizacao = localizacao && mandaAqui && localizacao.explicada ? primeiroAviso(localizacao) : null;
   return comVista(
     <div class="win" data-layout={layout} data-plataforma={plataforma}>
       {barra()}
       {conta && <Header state={state} conta={conta} send={send} navigate={setView} current={view} layout={layout} />}
+      {avisoDaLocalizacao && <AvisoDaLocalizacao qual={avisoDaLocalizacao} send={send} />}
       <main class="main" aria-label={TABS.find((t) => t.tab === tab)!.label}>
         {tab === 'teclado' && (
           <Teclado
@@ -1186,7 +1264,13 @@ function App() {
         {/* (iPhone) A agenda do iPhone, só para ver e ligar. */}
         {tab === 'contatos' &&
           (ios ? (
-            <Agenda agenda={state.agenda ?? SEM_AGENDA} contatos={daAgenda.contatos} send={send} />
+            <Agenda
+              agenda={state.agenda ?? SEM_AGENDA}
+              contatos={daAgenda.contatos}
+              daEmpresa={daEmpresa.contatos}
+              comLista={state.empresa.situacao === 'ok'}
+              send={send}
+            />
           ) : (
             <Contatos
               contatos={state.contatos}
@@ -1200,16 +1284,20 @@ function App() {
           ))}
         {/* (0.2.0) A busca e o menu da lista são da pessoa: com outra pessoa (a troca de conta), a lista começa de
         novo; a chave não muda quando o chat acaba de entrar (de nenhuma pessoa para a primeira). */}
-        {tab === 'chat' && (
-          <Lista
-            key={chaveDaLista}
-            vista={vistaChat}
-            onNovaConversa={() => setView({ kind: 'chatNova', back: view })}
-            onNovoGrupo={() => setView({ kind: 'chatNovoGrupo', back: view })}
-            onAbrir={abrirConversa}
-            onFecharAviso={() => chatCliente.dispensarComputadorNovo()}
-          />
-        )}
+        {/* (iPhone 1.0) Fora do chat (também tirado dele, o `fora`), o convite no lugar da lista. */}
+        {tab === 'chat' &&
+          (ios && (state.chat?.ligado !== true || vistaChat.situacao === 'fora') ? (
+            <Convite onLigar={() => setView({ kind: 'chatEmpresa', back: { kind: 'tab', tab: 'chat' } })} />
+          ) : (
+            <Lista
+              key={chaveDaLista}
+              vista={vistaChat}
+              onNovaConversa={() => setView({ kind: 'chatNova', back: view })}
+              onNovoGrupo={() => setView({ kind: 'chatNovoGrupo', back: view })}
+              onAbrir={abrirConversa}
+              onFecharAviso={() => chatCliente.dispensarComputadorNovo()}
+            />
+          ))}
         {tab === 'reunioes' && (
           <AbaReunioes
             vista={vistaReunioes}

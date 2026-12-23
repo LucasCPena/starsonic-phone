@@ -12,6 +12,8 @@
 // - Os eventos: `motorista` troca o motorista pelo `pessoa.id` (e põe no fim um que não estava); `motoristaSaiu` o
 //   tira; `localizacao` relê os dois (também o do PC que acabou de perder a marca).
 // - A parada da sessão (a pessoa trocou, o chat desligou) esquece tudo e esconde a aba.
+// - (iPhone 1.0) No iPhone o mapa não sobe: o desligar (de mão única) deixa a sessão do chat, para o relógio e nenhum
+//   pedido sai mais.
 // - A posição só existe na memória da vista: nunca vai ao console, a um registro, a uma mensagem de erro nem a um
 //   arquivo. O código do app não escreve nada no console, nem na `imagem` (o Chromium, num 503, escreve o endereço da
 //   imagem, com o z, o x e o y, no console do DevTools; o app não escreve isso, e o hospedeiro não captura esse console).
@@ -56,12 +58,16 @@ export class MapaCliente {
 
   /** O intervalo da pergunta repetida (5 minutos; só os testes o mudam). */
   private readonly perguntaMs: number;
+  /** O cancelar da assinatura da sessão do chat (o desligar). */
+  private readonly sairDaSessao: () => void;
+  /** (iPhone 1.0) Desligado de vez (o desligar): nenhum pedido sai mais. */
+  private desligado = false;
 
   constructor(o: { chat: ChatCliente; base: string; perguntaMs?: number }) {
     this.chat = o.chat;
     this.perguntaMs = o.perguntaMs ?? PERGUNTA_DE_NOVO_MS;
     this.v = this.montar();
-    o.chat.assinarSessao({
+    this.sairDaSessao = o.chat.assinarSessao({
       evento: (e) => this.evento(e),
       conectou: () => {
         this.falhas = 0;
@@ -69,6 +75,18 @@ export class MapaCliente {
       },
       parou: () => this.parou(),
     });
+  }
+
+  /**
+   * (iPhone 1.0) O mapa não sobe no iPhone (spec das telas novas, 6.2): o main.tsx chama o desligar no primeiro estado
+   * do modo iPhone. O cliente deixa a sessão do chat, o relógio para e nenhum pedido sai mais. De mão única, como o modo
+   * iPhone.
+   */
+  desligar(): void {
+    if (this.desligado) return;
+    this.desligado = true;
+    this.sairDaSessao();
+    this.parou();
   }
 
   vista(): VistaMapa {
@@ -152,6 +170,7 @@ export class MapaCliente {
 
   /** Lê a localização (a aba) e, com a aba, a lista dos motoristas. */
   private async ler(): Promise<void> {
+    if (this.desligado) return;
     const vez = this.vez;
     const n = ++this.leitura;
     clearTimeout(this.relogio);

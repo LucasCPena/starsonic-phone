@@ -75,6 +75,8 @@ function lerEvento(dados: unknown): Evento | null {
       return numero(e.pessoa) ? (e as Evento) : null;
     case 'localizacao':
       return { tipo: 'localizacao' };
+    case 'listaDeContatos':
+      return texto(e.versao) ? { tipo: 'listaDeContatos', versao: e.versao } : null;
     default:
       return null;
   }

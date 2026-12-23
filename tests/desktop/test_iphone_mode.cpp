@@ -1600,6 +1600,18 @@ TEST_CASE("the six chat commands work on the iPhone") {
     CHECK(h.logs == std::vector<std::string>{"chat: chatDownload ignorado (sem a chave)"});
 }
 
+TEST_CASE("a chatLink that cannot be saved on the iPhone shows the iPhone text") {
+    // O texto do Android ("este computador" nao vale no iPhone; spec das telas novas, 16).
+    Harness h(Platform::IPhone);
+    h.StartRegistered();
+    h.files.failWrites = true;
+    h.Send(ChatLinkCommand());
+    h.files.failWrites = false;
+    CHECK(h.Toasts() == std::vector<std::string>{"N\xc3\xa3o deu para ligar ao chat. Tente de novo."});
+    CHECK(h.State()["chat"]["ligado"] == false);
+    CHECK(h.Logged("chat.json: a chave do chat nao foi gravada"));
+}
+
 TEST_CASE("chatDownload acao on the iPhone and on Windows") {
     Harness h(Platform::IPhone);
     h.StartRegistered();

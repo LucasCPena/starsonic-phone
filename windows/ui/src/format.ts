@@ -178,6 +178,15 @@ export function contactNumberLine(numero: string): string {
 /** (iPhone) A ordem alfabética do português: os acentos só desempatam, e a caixa não conta (a do Android). */
 const ORDEM_DO_PORTUGUES = new Intl.Collator('pt-BR', { sensitivity: 'accent' });
 
+/**
+ * (iPhone) A ordem da aba Contatos: o grupo "#" primeiro, depois as letras e, no grupo, a ordem do português. (iPhone 1.0)
+ * A mesma para as linhas da lista da empresa (agenda-com-a-empresa.ts).
+ */
+export function agendaOrder(a: { letra: string; nome: string }, b: { letra: string; nome: string }): number {
+  if (a.letra !== b.letra) return a.letra === '#' ? -1 : b.letra === '#' ? 1 : a.letra < b.letra ? -1 : 1;
+  return ORDEM_DO_PORTUGUES.compare(a.nome, b.nome);
+}
+
 /** (iPhone) O nome de um contato da agenda na tela: o nome, ou (num contato sem nome) o primeiro número. */
 export function agendaName(contato: AgendaContact): string {
   return contato.nome.trim() || (contato.numeros[0] ?? '');
@@ -231,10 +240,7 @@ function agendaPronta(contatos: AgendaContact[]): NaAgenda[] {
     const nome = agendaName(contato);
     lista.push({ contato, letra: groupLetter(nome), nome, nomeBusca: fold(contato.nome), digitos });
   }
-  lista.sort((a, b) => {
-    if (a.letra !== b.letra) return a.letra === '#' ? -1 : b.letra === '#' ? 1 : a.letra < b.letra ? -1 : 1;
-    return ORDEM_DO_PORTUGUES.compare(a.nome, b.nome);
-  });
+  lista.sort(agendaOrder);
   AGENDAS_PRONTAS.set(contatos, lista);
   return lista;
 }

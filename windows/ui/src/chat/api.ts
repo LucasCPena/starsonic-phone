@@ -8,7 +8,7 @@
 import type { EstadoDoRamal } from './ramal';
 import type { Reuniao, Participante, Pedido } from '../reunioes/tipos';
 import { ehListaDeMotoristas, type ListaDeMotoristas, type Localizacao } from '../mapa/tipos';
-import type { Arquivo, Conversa, Membro, Mensagem, Pessoa } from './tipos';
+import type { Arquivo, Conversa, ListaDaEmpresa, Membro, Mensagem, Pessoa } from './tipos';
 
 /** As mensagens vêm em páginas de 50 (o máximo do protocolo). */
 const POR_PAGINA = 50;
@@ -92,6 +92,36 @@ export interface ApiChat {
   retomarMotorista(id: number): Promise<void>;
   /** GET /mapa/{z}/{x}/{y}.png: a imagem do mapa (um PNG); o `sinal` desiste do pedido (vira o ErroChat `rede`). */
   imagemDoMapa(z: number, x: number, y: number, sinal: AbortSignal): Promise<Blob>;
+  /**
+   * (iPhone 1.0) GET /empresa/contatos: a lista da empresa (seção 14), sem o If-None-Match (o CORS do servidor não o
+   * deixa passar, nem deixa ler o ETag). Um 200 fora da regra do companyList (docs/ponte-windows.md) é o ErroChat 500.
+   */
+  listaDaEmpresa(): Promise<ListaDaEmpresa>;
+}
+
+/** (iPhone 1.0) A versão da lista: "" (sem lista) ou 32 de [0-9a-f]. */
+const VERSAO_DA_LISTA = /^(?:[0-9a-f]{32})?$/;
+/** (iPhone 1.0) Os contatos de uma lista, no máximo (o limite do companyList). */
+const MAX_CONTATOS_DA_LISTA = 10_000;
+
+/** (iPhone 1.0) O corpo do GET /empresa/contatos na regra do companyList. */
+function ehListaDaEmpresa(v: unknown): v is ListaDaEmpresa {
+  if (typeof v !== 'object' || v === null) return false;
+  const r = v as Record<string, unknown>;
+  return (
+    typeof r.versao === 'string' &&
+    VERSAO_DA_LISTA.test(r.versao) &&
+    typeof r.lidaEm === 'number' &&
+    Number.isSafeInteger(r.lidaEm) &&
+    r.lidaEm >= 0 &&
+    Array.isArray(r.contatos) &&
+    r.contatos.length <= MAX_CONTATOS_DA_LISTA &&
+    r.contatos.every((c: unknown) => {
+      if (typeof c !== 'object' || c === null) return false;
+      const x = c as Record<string, unknown>;
+      return typeof x.nome === 'string' && typeof x.numero === 'string' && (x.obs === undefined || typeof x.obs === 'string');
+    })
+  );
 }
 
 /** O ErroChat de uma resposta fora dos 2xx, com o `erro` do corpo (`servidor` sem ele: o corpo de um proxy). */
@@ -281,9 +311,18 @@ async function pedirBytes(
   }
 }
 
-/** Liga o computador à empresa do código (o POST /api/v1/computadores, sem chave). A chave aparece só aqui. */
-export async function ligarComputador(base: string, codigo: string, computador: string): Promise<{ chave: string; empresa: string }> {
-  const r = (await pedir(base, null, 'POST', '/computadores', { codigo, computador })) as { chave?: unknown; empresa?: { nome?: unknown } } | null;
+/**
+ * Liga o computador à empresa do código (o POST /api/v1/computadores, sem chave). A chave aparece só aqui. (iPhone 1.0)
+ * O `tipo` `celular` liga o aparelho como celular (docs/chat-protocolo.md, seção 13); sem ele, o corpo é o de sempre.
+ */
+export async function ligarComputador(
+  base: string,
+  codigo: string,
+  computador: string,
+  tipo?: 'celular',
+): Promise<{ chave: string; empresa: string }> {
+  const corpo = tipo ? { codigo, computador, tipo } : { codigo, computador };
+  const r = (await pedir(base, null, 'POST', '/computadores', corpo)) as { chave?: unknown; empresa?: { nome?: unknown } } | null;
   const chave = r?.chave;
   const empresa = r?.empresa?.nome;
   if (typeof chave !== 'string' || typeof empresa !== 'string') throw new ErroChat(500, 'servidor');
@@ -413,6 +452,13 @@ export function criarApi(base: string, chave: string): ApiChat {
     },
     imagemDoMapa(z, x, y, sinal) {
       return pedirBytes(base, chave, 'GET', `/mapa/${z}/${x}/${y}.png`, undefined, sinal);
+    },
+    async listaDaEmpresa() {
+      const r = await p('GET', '/empresa/contatos');
+      if (!ehListaDaEmpresa(r)) throw new ErroChat(500, 'servidor');
+      // Só os campos da regra (um campo a mais do servidor não vai ao núcleo).
+      const contatos = r.contatos.map((c) => (c.obs === undefined ? { nome: c.nome, numero: c.numero } : { nome: c.nome, numero: c.numero, obs: c.obs }));
+      return { versao: r.versao, lidaEm: r.lidaEm, contatos };
     },
   };
 }

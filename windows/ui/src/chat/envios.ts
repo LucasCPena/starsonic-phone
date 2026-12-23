@@ -19,6 +19,9 @@
 //   uma falha dele para os que esperam depois dele, que ficam "Não enviada". O "Tentar de novo" num item o põe de volta
 //   a esperar, com os que não foram depois dele; no da vez que ainda está indo, ele recomeça por ele. Enviares
 //   separados não esperam um pelo outro.
+// - (iPhone 1.0) O `preparar` do contexto (no iPhone, a foto sem o lugar) prepara o arquivo uma vez por envio, antes
+//   do primeiro upload: o que sobe é o preparado, com o tipo dele. Um `preparar` que falha (o arquivo que não se lê) é
+//   a falha da tentativa ("Não enviada"), e o "Tentar de novo" prepara de novo.
 import { ehChave, ErroChat, type ApiChat } from './api';
 import { ehFoto } from './formato';
 import { fazerMiniatura } from './miniatura';
@@ -58,11 +61,18 @@ export interface ContextoDosEnvios {
   chegou(m: Mensagem): void;
   /** O 401: o computador saiu do chat. */
   sairDoChat(): void;
+  /**
+   * (iPhone 1.0) O arquivo que sobe, preparado uma vez por envio, antes do primeiro upload (no iPhone, a foto sem o
+   * lugar, com o tipo que os bytes mostram). Sem ele (o Windows), sobe o arquivo como está.
+   */
+  preparar?: (dados: File) => Promise<{ dados: Blob; tipo: string }>;
 }
 
 /** (Task 7) O que o envio de um arquivo já fez: o "Tentar de novo" manda só o que falta. */
 interface EnvioDeArquivo {
   dados: File;
+  /** (iPhone 1.0) O arquivo preparado (o `preparar` do contexto), depois da primeira vez; null: falta preparar. */
+  preparado: { dados: Blob; tipo: string } | null;
   /** O arquivo no servidor, depois do upload; null: falta o upload. */
   id: string | null;
   /** A miniatura já foi, ou não há o que mandar (não é uma foto, ou a foto não abre): só falta a mensagem. */
@@ -129,7 +139,7 @@ export class Envios {
         estado: 'enviando',
         progresso: 0,
       };
-      this.arquivos.set(p.idLocal, { dados, id: null, miniatura: false, cancelar: null, descartado: false });
+      this.arquivos.set(p.idLocal, { dados, preparado: null, id: null, miniatura: false, cancelar: null, descartado: false });
       return p;
     });
     if (texto.trim()) novos.push(novoTexto(conversa, texto));
@@ -267,24 +277,31 @@ export class Envios {
   /**
    * (Task 7) Um envio de arquivo, do que falta: o upload (com o progresso), a miniatura de uma foto (a que falha não
    * segura a mensagem) e o POST da mensagem com o arquivo. Cada passo só começa se a tentativa ainda é a de agora (e o
-   * envio ainda está aqui); a resposta da mensagem vale como a do texto.
+   * envio ainda está aqui); a resposta da mensagem vale como a do texto. (iPhone 1.0) Antes do primeiro upload, o
+   * `preparar` do contexto, uma vez: o upload e a miniatura usam o preparado.
    */
   private async mandarArquivo(p: Pendente, envio: EnvioDeArquivo, tentativa: number): Promise<void> {
     const vale = () => !this.solto && this.arquivos.get(p.idLocal) === envio && this.tentativas.get(p.idLocal)?.tentativa === tentativa;
     let id = envio.id;
     try {
+      if (id === null && this.ctx.preparar && envio.preparado === null) {
+        const preparado = await this.ctx.preparar(envio.dados);
+        if (!vale()) return;
+        envio.preparado = preparado;
+      }
       if (id === null) {
         // Uma tentativa de antes que ainda manda o arquivo desiste: o upload recomeça aqui.
         envio.cancelar?.abort();
         const cancelar = new AbortController();
         envio.cancelar = cancelar;
-        const tipo = p.arquivo?.tipo ?? 'application/octet-stream';
+        const dados = envio.preparado?.dados ?? envio.dados;
+        const tipo = envio.preparado?.tipo ?? p.arquivo?.tipo ?? 'application/octet-stream';
         const andou = (fracao: number) => {
           if (vale()) this.andou(p.idLocal, tentativa, fracao);
         };
         let arquivo: Arquivo;
         try {
-          arquivo = await this.ctx.comLimite(() => this.ctx.api.enviarArquivo(envio.dados, envio.dados.name, tipo, andou, cancelar.signal));
+          arquivo = await this.ctx.comLimite(() => this.ctx.api.enviarArquivo(dados, envio.dados.name, tipo, andou, cancelar.signal));
         } finally {
           if (envio.cancelar === cancelar) envio.cancelar = null;
         }
@@ -296,7 +313,7 @@ export class Envios {
         this.andou(p.idLocal, tentativa, 1);
       }
       if (!envio.miniatura) {
-        const jpeg = await fazerMiniatura(envio.dados);
+        const jpeg = await fazerMiniatura(envio.preparado?.dados ?? envio.dados);
         if (!vale()) return;
         // A foto que não abre fica sem miniatura (o quadro no balão); a que o servidor não recebeu fica para a próxima.
         envio.miniatura = jpeg === null || (await this.mandouAMiniatura(id, jpeg));

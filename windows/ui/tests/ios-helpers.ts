@@ -2,9 +2,10 @@
 // do iPhone com a área segura de cada um, abrir um cenário da ponte falsa no modo iPhone (?plataforma=ios), conferir que
 // nada fica embaixo do entalhe ou da barra de baixo, a área do toque de 44×44 px dos alvos pequenos, e as fotos que vão
 // ao responsável. O Chromium não tem o entalhe: a área segura vem das variáveis --safe-* (o app.css as define com o
-// env(safe-area-inset-*)), postas no style do :root.
+// env(safe-area-inset-*)), postas no style do :root. (iPhone 1.0) A lista da empresa de exemplo e a lista que chega ou
+// sai como o núcleo a manda (a contatosEmpresa e o estado com a `empresa`).
 import { expect, type Locator, type Page } from '@playwright/test';
-import type { AgendaPermission } from '../src/state';
+import type { AgendaPermission, CompanyContact } from '../src/state';
 import { capturar } from './helpers';
 
 export { semViolacoesSerias } from './helpers';
@@ -43,13 +44,15 @@ export function noIphone(tamanho: TamanhoIphone) {
 /**
  * Abre o cenário da ponte falsa no modo iPhone, no viewport do tamanho com o toque e o modo móvel, e põe a área segura
  * do tamanho nas variáveis --safe-* do style do :root. `agenda`: a permissão dos contatos (sem ela, concedida);
- * `abrir`: um `abrir` pedido antes do `ready` (o app aberto pelo aviso da perdida), que vem no `ready`.
+ * `abrir`: um `abrir` pedido antes do `ready` (o app aberto pelo aviso da perdida), que vem no `ready`. (iPhone 1.0)
+ * `parametros`: mais parâmetros da URL, os da ponte falsa (a `chave`, o `ramal`, o `nome`) e o `chat` do endereço do
+ * servidor do chat de teste.
  */
 export async function abrirIos(
   page: Page,
   cenario: string,
   tamanho: TamanhoIphone,
-  opcoes: { agenda?: AgendaPermission; abrir?: 'recentes' } = {},
+  opcoes: { agenda?: AgendaPermission; abrir?: 'recentes'; parametros?: Record<string, string> } = {},
 ): Promise<void> {
   expect(page.viewportSize(), 'o viewport do tamanho: o describe usa o test.use(noIphone(tamanho))').toEqual({
     width: tamanho.largura,
@@ -57,7 +60,8 @@ export async function abrirIos(
   });
   const agenda = opcoes.agenda ? `&agenda=${opcoes.agenda}` : '';
   const abrir = opcoes.abrir ? `&abrir=${opcoes.abrir}` : '';
-  await page.goto(`/index.html?fake=${cenario}&plataforma=ios${agenda}${abrir}`);
+  const mais = opcoes.parametros ? `&${new URLSearchParams(opcoes.parametros)}` : '';
+  await page.goto(`/index.html?fake=${cenario}&plataforma=ios${agenda}${abrir}${mais}`);
   await expect(page.locator('body[data-pronto]')).toHaveCount(1);
   expect(await page.evaluate(() => navigator.maxTouchPoints), 'o toque: o describe usa o test.use(noIphone(tamanho))').toBeGreaterThan(0);
   await page.evaluate(({ topo, base }) => {
@@ -249,4 +253,43 @@ export async function alvosDeToque(raiz: Locator): Promise<Array<[nome: string, 
 /** A foto da tela (o `capturar` de sempre), em test-results/capturas/ios-<nome>-<largura>x<altura>-<tema>.png. */
 export async function capturarIos(page: Page, nome: string, tamanho: TamanhoIphone, tema: string): Promise<void> {
   await capturar(page, `ios-${nome}-${tamanho.largura}x${tamanho.altura}`, tema);
+}
+
+/**
+ * (iPhone 1.0) A lista da empresa de exemplo (a do servidor do chat), na ordem da planilha: a Ana Souza é a mesma da agenda
+ * de exemplo (o ramal 2003 é um número dela); o Élcio Matos tem o nome de um da agenda, com outro número.
+ */
+export const LISTA_DA_EMPRESA_DE_EXEMPLO: CompanyContact[] = [
+  { nome: 'Ana Souza', numero: '2003', observacao: 'Comercial' },
+  { nome: 'Helena Costa', numero: '11911112222', observacao: 'Financeiro' },
+  { nome: 'Igor Mendes', numero: '11933334444', observacao: '' },
+  { nome: 'Bruno Lima', numero: '3005', observacao: '' },
+  { nome: 'Élcio Matos', numero: '3010', observacao: 'Compras' },
+];
+
+/**
+ * (iPhone 1.0) O núcleo com uma lista da empresa nova (o companyList aceito): a contatosEmpresa com a `vez` seguinte e o
+ * estado com a `empresa` "ok" (a versão de teste, a hora e a contagem), numa avaliação só da página.
+ */
+export async function novaListaDaEmpresa(page: Page, contatos: CompanyContact[]): Promise<void> {
+  await page.evaluate((contatos) => {
+    const fake = (window as unknown as { __fake: { state(): Record<string, any>; push(m: unknown): void } }).__fake;
+    const s = fake.state();
+    const vez = s.empresa.vez + 1;
+    fake.push({ v: 1, type: 'contatosEmpresa', vez, contatos });
+    const empresa = { ...s.empresa, situacao: 'ok', erro: '', atualizadaEm: Date.now(), quantos: contatos.length, vez, versao: '0123456789abcdef0123456789abcdef' };
+    fake.push({ v: 1, type: 'state', state: { ...s, empresa } });
+  }, contatos);
+}
+
+/** (iPhone 1.0) A lista da empresa sai (o chatUnlink, a versão ""): a contatosEmpresa vazia e a `empresa` sem lista. */
+export async function semListaDaEmpresa(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const fake = (window as unknown as { __fake: { state(): Record<string, any>; push(m: unknown): void } }).__fake;
+    const s = fake.state();
+    const vez = s.empresa.vez + 1;
+    fake.push({ v: 1, type: 'contatosEmpresa', vez, contatos: [] });
+    const empresa = { ...s.empresa, situacao: 'nenhuma', erro: '', atualizadaEm: 0, quantos: 0, vez, versao: '' };
+    fake.push({ v: 1, type: 'state', state: { ...s, empresa } });
+  });
 }

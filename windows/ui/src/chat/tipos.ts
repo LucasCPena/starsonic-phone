@@ -65,4 +65,19 @@ export type Evento =
   /** Os eventos das reuniões (seção 11): só quem assinou a sessão (assinarSessao) os recebe. */
   | EventoDaReuniao
   /** Os eventos do mapa (seção 13): só quem assinou a sessão (assinarSessao) os recebe. */
-  | EventoDoMapa;
+  | EventoDoMapa
+  /** (iPhone 1.0) O aviso de que a lista da empresa mudou (seção 14): só quem assinou a sessão o recebe. */
+  | EventoDaLista;
+
+/** (iPhone 1.0) O aviso de que a lista da empresa mudou (docs/chat-protocolo.md, seção 14): a versão de agora. */
+export type EventoDaLista = { tipo: 'listaDeContatos'; versao: string };
+
+/**
+ * (iPhone 1.0) A lista da empresa do servidor (docs/chat-protocolo.md, seção 14): a `versao` ("" sem lista), a hora da
+ * última leitura boa e os contatos na ordem da planilha (o `obs` só quando a observação não é vazia).
+ */
+export interface ListaDaEmpresa {
+  versao: string;
+  lidaEm: number;
+  contatos: Array<{ nome: string; numero: string; obs?: string }>;
+}

@@ -1558,12 +1558,19 @@ html.aviso-doc, .aviso-doc body { width: 100%; height: 100%; margin: 0; overflow
 /* A janela inteira fica dentro da área segura. Embaixo fica a superfície, a cor da navegação; na ligação, o gradiente
    da tela passa por baixo das duas faixas. */
 .win[data-plataforma="ios"] { padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
-/* O cabeçalho escuro de cima (o .brand ou a barra do Voltar) passa por baixo da barra de status, como num app do
-   iPhone: o gradiente e o brilho começam no alto da tela, e a caixa dele, com o que tem dentro, fica na área segura. */
-.win[data-plataforma="ios"] :is(.brand, .bar) { background: none; }
-.win[data-plataforma="ios"] .bar { position: relative; z-index: 2; }
-.win[data-plataforma="ios"] :is(.brand, .bar)::before { content: ""; position: absolute; inset: calc(-1 * var(--safe-top)) 0 0; z-index: -1;
-  background: var(--gradient-hero); }
+/* (iPhone 1.0) A janela fica na área visível do iPhone (areaVisivel.ts): com o teclado aberto, com a altura da parte
+   acima dele e no lugar dela (o iPhone rola a área visível para mostrar o campo), e o campo de escrever do chat fica
+   logo acima do teclado; embaixo, sem a área segura da barra de voltar ao início, que o teclado cobre. Antes das
+   medidas, a tela toda. */
+.win[data-plataforma="ios"] { height: var(--altura-visivel, 100%); top: var(--topo-visivel, 0px); }
+html[data-teclado] .win[data-plataforma="ios"] { padding-bottom: 0; }
+/* O cabeçalho escuro de cima (o .brand, a barra do Voltar ou, iPhone 1.0, o alto da conversa) passa por baixo da barra
+   de status, como num app do iPhone: o gradiente e o brilho começam no alto da tela, e a caixa dele, com o que tem
+   dentro, fica na área segura. */
+.win[data-plataforma="ios"] :is(.brand, .bar, .conversa-topo) { background: none; }
+.win[data-plataforma="ios"] :is(.bar, .conversa-topo) { position: relative; z-index: 2; }
+.win[data-plataforma="ios"] :is(.brand, .bar, .conversa-topo)::before { content: ""; position: absolute; inset: calc(-1 * var(--safe-top)) 0 0;
+  z-index: -1; background: var(--gradient-hero); }
 .win[data-plataforma="ios"] .brand-glow { top: calc(-1 * var(--safe-top)); }
 /* O toque, sem o que é do navegador: o menu do toque longo, a seleção de texto, o realce do toque e o zoom de dois
    toques. Nos campos, a seleção e o menu do toque longo voltam (o Colar do iPhone, no Servidor, no Ramal e na Senha). */
@@ -1592,7 +1599,41 @@ html.aviso-doc, .aviso-doc body { width: 100%; height: 100%; margin: 0; overflow
    da tela: por isso, só na lista grande. A contenção corta o que passa da linha: o overflow-clip-margin deixa inteiro o
    contorno do foco dos botões (3 px, a 2 px deles). Sem o content-visibility (iOS 16 e 17), a classe não vai: a lista
    vai em pedaços (Agenda.tsx). */
-.win[data-plataforma="ios"] .agenda-grande li.row { content-visibility: auto; contain-intrinsic-size: auto 59px; overflow-clip-margin: 6px; }
+.win[data-plataforma="ios"] .agenda-grande ul.bloco { content-visibility: auto; overflow-clip-margin: 6px; }
+/* (iPhone 1.0) A última linha de um bloco que não é o último do grupo continua com a linha de baixo. */
+.win[data-plataforma="ios"] .agenda-grande ul.bloco:not(:last-child) > .row:last-child { border-bottom: 1px solid var(--border); }
+/* (iPhone 1.0) O telefone do botão redondo das linhas da aba Contatos do iPhone (o IconPhone, numa máscara do CSS): sem
+   um <svg> em cada uma das milhares de linhas da agenda e da lista da empresa. */
+.row-ligar::before { content: ""; width: 16px; height: 16px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z'/%3E%3C/svg%3E") center / 16px 16px no-repeat; }
+/* (iPhone 1.0) A explicação da localização (o ExplainScreen do Android): a tela toda, sem o cabeçalho e sem as abas, dentro
+   da área segura (a do .win); o Continuar fixo no fim, e o texto rola em cima dele quando não cabe (o iPhone menor). */
+.explicacao { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 18px; padding: 34px 22px 22px; }
+.explicacao-texto { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; }
+.explicacao-texto:focus-visible { outline-offset: 4px; border-radius: 4px; }
+.explicacao-titulo { margin: 0; font-size: 24px; font-weight: 800; line-height: 1.25; letter-spacing: -0.01em; color: var(--text-strong); }
+.explicacao-itens { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 18px; }
+.explicacao-item { display: flex; gap: 10px; font-size: 15px; line-height: 1.5; color: var(--text); }
+.explicacao-item .ic { margin-top: 3px; color: var(--icon); }
+.explicacao-pedido { margin: 0; font-size: 14px; line-height: 1.55; color: var(--text-muted); }
+.explicacao-continuar { flex: none; height: 52px; }
+/* (iPhone 1.0) O aviso da localização embaixo do cabeçalho (o WarningBanner do Android): o amarelo do aviso, o triângulo, o
+   texto e o "Abrir Ajustes" (o link do tema), com a área de toque de 44 px. */
+.aviso-localizacao { flex: none; display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 18px; background: rgba(255, 183, 3, 0.14);
+  font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--text); }
+.aviso-localizacao-texto { flex: 1; min-width: 0; margin: 0; padding: 6px 0; }
+.aviso-localizacao-ajustes { flex: none; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent;
+  font: 700 13px/1.2 var(--font-sans); color: var(--accent-text); cursor: pointer; }
+/* (iPhone 1.0) A seção "Para a localização" da tela Chat da empresa: o Abrir Ajustes compacto, ou o sinal de feito verde. */
+.para-a-localizacao { display: flex; flex-direction: column; gap: 14px; margin-top: 4px; }
+.para-a-localizacao-ajustes { flex: none; height: 44px; padding: 0 16px; font-size: 13.5px; }
+.para-a-localizacao-permitida { flex: none; width: 44px; height: 44px; display: grid; place-items: center; color: var(--status-online); }
+/* (iPhone 1.0) Sem a permissão dos contatos, com a lista da empresa: o aviso do Todos numa linha em cima da lista, com o
+   Permitir azul compacto ao lado do texto (o PermissionLine do Android). */
+.agenda-permissao { display: flex; align-items: center; gap: 12px; flex: none; padding: 2px 2px 4px; }
+.agenda-permissao p { margin: 0; flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.45; }
+.agenda-permissao .btn { flex: none; height: 44px; padding: 0 18px; font-size: 14px; }
 /* Os outros alvos pequenos das telas do iPhone com a área do toque de 44×44 px, sem mudar o desenho, como os do
    cabeçalho: um ::after transparente no meio de cada um, do tamanho dele ou dos 44 px, o que for maior (o
    ios-toque.spec.ts mede todo alvo de cada tela). São o Voltar das barras (32 px no Compacto, 36 no Normal), a linha e o
@@ -1617,6 +1658,24 @@ html.aviso-doc, .aviso-doc body { width: 100%; height: 100%; margin: 0; overflow
 @media (max-height: 719.5px) {
   .win[data-plataforma="ios"] .suggest, .win[data-plataforma="ios"] .teclado-meio > .suggestions { min-height: 44px; }
 }
+/* (iPhone 1.0) As telas do chat com a área do toque de 44×44 px, como as outras: um ::after transparente no meio de cada
+   alvo pequeno, do tamanho dele ou dos 44 px. São o "+" da lista (38 px), o "×" da faixa (28 px), o Voltar (32 ou 36 px),
+   o Ligar e o Ligar com vídeo (40 px) do alto da conversa, o clipe (40 px), o Enviar (42 px), o "×" de um anexo (26 px), o
+   "Tentar de novo" de um envio que não saiu, e o Tirar (32 px de altura) e o Pôr pessoas (36 px) dos membros. As buscas
+   da lista (40 px) e do novo grupo (38 px) e o campo de escrever (42 px) crescem até os 44 px, e o clipe e o Enviar
+   continuam no meio da linha do campo. Os anexos rolam por dentro (até 10): a caixa deles ganha a folga da área do "×"
+   (sem mudar o lugar deles), e as linhas deles ficam a 12 px uma da outra, para as áreas não se cobrirem. */
+.win[data-plataforma="ios"] :is(.chat-mais, .faixa-fechar, .conversa-topo .icon-btn, .conversa-ligar, .escrever-anexar, .escrever-enviar,
+  .anexo-tirar, .balao-tentar, .membros-tirar, .membros-por) { position: relative; }
+.win[data-plataforma="ios"] :is(.chat-mais, .faixa-fechar, .conversa-topo .icon-btn, .conversa-ligar, .escrever-anexar, .escrever-enviar,
+  .anexo-tirar, .balao-tentar, .membros-tirar, .membros-por)::after { content: ""; position: absolute; top: 50%; left: 50%;
+  width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
+.win[data-plataforma="ios"] :is(.chat .chat-busca, .escolher .chat-busca) { height: 44px; }
+.win[data-plataforma="ios"] .escrever-campo { min-height: 44px; max-height: calc(5 * 14px * 1.45 + 24px); padding-top: 11px; padding-bottom: 11px;
+  border-radius: 22px; }
+.win[data-plataforma="ios"] .escrever-anexar { margin-bottom: 2px; }
+.win[data-plataforma="ios"] .escrever-enviar { margin-bottom: 1px; }
+.win[data-plataforma="ios"] .anexos { padding: 6px 9px; margin: -6px -9px; row-gap: 12px; max-height: 120px; }
 /* Os diálogos (o Confirm, a escolha do número) no meio da área segura, e nunca maiores que ela: um alto rola por dentro. */
 .win[data-plataforma="ios"] dialog:modal { inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   max-height: calc(100% - var(--safe-top) - var(--safe-bottom) - 2em); }
@@ -1630,8 +1689,16 @@ html.aviso-doc, .aviso-doc body { width: 100%; height: 100%; margin: 0; overflow
 /* O Sobre: a linha "Avisos de licença" inteira é o botão, com a seta, como uma linha dos Ajustes do iPhone. Na linha do
    telefone, o Ligar e o WhatsApp ficam na linha do número, e o horário embaixo dela, na largura toda (ao lado dos dois
    botões, ele quebrava em três linhas). */
-.about-avisos { width: 100%; border: 0; border-radius: 10px; background: transparent; font: inherit; color: inherit;
+.about-avisos, .set-abre { width: 100%; border: 0; border-radius: 10px; background: transparent; font: inherit; color: inherit;
   text-align: left; }
+/* (iPhone 1.0) Configurações → Chat da empresa (ChatDaEmpresa.tsx), a tela do Android: o texto forte de 14,5 px, a ajuda
+   de 13 px e, fora do chat, o Ligar ao chat no fim da tela (sem espaço, logo depois dos campos, e a tela rola). */
+.chat-empresa { gap: 14px; }
+.chat-empresa-form { flex: 1 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.chat-empresa-linhas { display: flex; flex-direction: column; gap: 4px; }
+.chat-empresa-linha { margin: 0; font-size: 14.5px; line-height: 1.4; color: var(--text-strong); }
+.chat-empresa-ajuda { margin: 0; font-size: 13px; line-height: 1.4; color: var(--text-muted); }
+.chat-empresa-ligar { margin-top: auto; height: 48px; font-size: 15px; }
 .win[data-plataforma="ios"] .about-telefone { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; row-gap: 2px; }
 .win[data-plataforma="ios"] .about-telefone .row-main { display: contents; }
 .win[data-plataforma="ios"] .about-telefone .tile { grid-column: 1; grid-row: 1 / span 2; }

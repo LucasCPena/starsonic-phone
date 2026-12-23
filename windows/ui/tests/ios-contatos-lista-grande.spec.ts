@@ -13,7 +13,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { AgendaContact } from '../src/state';
 import { esperarComando } from './helpers';
-import { abrirIos, noIphone, TAMANHOS_IPHONE } from './ios-helpers';
+import { abrirIos, noIphone, novaListaDaEmpresa, TAMANHOS_IPHONE } from './ios-helpers';
 
 const TAMANHO = TAMANHOS_IPHONE[1];
 test.use({ ...noIphone(TAMANHO), trace: 'off' });
@@ -66,12 +66,16 @@ function emSeguida(titulos: string[]): string[] {
   return primeiras.filter((p, i) => i === 0 || p !== primeiras[i - 1]);
 }
 
-/** O content-visibility calculado de cada linha da lista, e quantas linhas têm cada valor. */
+/**
+ * O content-visibility que vale para cada linha da lista (o dela, ou o do bloco de linhas em que ela está: desde o iPhone
+ * 1.0, a lista grande os põe nos blocos de 100), e quantas linhas têm cada valor.
+ */
 function contencao(page: Page): Promise<Record<string, number>> {
   return page.locator('main li.row').evaluateAll((linhas) => {
     const valores: Record<string, number> = {};
     for (const l of linhas) {
-      const v = getComputedStyle(l).contentVisibility;
+      const dela = getComputedStyle(l).contentVisibility;
+      const v = dela !== 'visible' ? dela : getComputedStyle(l.parentElement!).contentVisibility;
       valores[v] = (valores[v] ?? 0) + 1;
     }
     return valores;
@@ -154,6 +158,23 @@ function abrirMedindo(page: Page, linhas: number): Promise<number> {
     }
     return performance.now() - t0;
   }, linhas);
+}
+
+/** (iPhone 1.0) Toca no filtro e mede, dentro da página, até a lista ter `linhas` linhas. */
+function filtrarMedindo(page: Page, filtro: string, linhas: number): Promise<number> {
+  return page.evaluate(
+    async ({ filtro, linhas }) => {
+      const botao = [...document.querySelectorAll<HTMLButtonElement>('main .filters button')].find((b) => b.textContent === filtro)!;
+      const t0 = performance.now();
+      botao.click();
+      while (document.querySelectorAll('main li.row').length !== linhas) {
+        if (performance.now() - t0 > 10_000) throw new Error(`${filtro}: ${document.querySelectorAll('main li.row').length} linhas`);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      return performance.now() - t0;
+    },
+    { filtro, linhas },
+  );
 }
 
 /** Escreve na busca e mede, dentro da página, até a lista ter `linhas` linhas. */
@@ -477,4 +498,37 @@ test.describe('without content-visibility (iOS 16 and 17)', () => {
     expect(naTela).not.toContain('Íris 0007');
     expect(emSeguida(await grupo(page, 'A'))).toEqual(['Aarão', 'Álvaro', 'ana', 'Ângela']);
   });
+});
+
+test('10,000 company contacts with a big agenda open and filter within 1 s', async ({ page }) => {
+  // (iPhone 1.0, Review Focus 5) 3.000 contatos na agenda e 10.000 na lista da empresa, um deles repetido da agenda (o
+  // mesmo nome e os mesmos dígitos de um número: no Todos, fica o da agenda).
+  await abrirIos(page, 'principal', TAMANHO);
+  const agenda = Array.from({ length: 3000 }, (_, i) => ({ nome: `Pessoa ${String(i).padStart(4, '0')}`, numeros: [`(11) 9${String(i).padStart(4, '0')}-0000`] }));
+  const empresa = Array.from({ length: 10_000 }, (_, i) => ({
+    nome: i === 5000 ? 'Pessoa 0007' : `Colega ${String(i).padStart(5, '0')}`,
+    numero: i === 5000 ? '11900070000' : String(30_000 + i),
+    observacao: i % 3 === 0 ? 'Comercial' : '',
+  }));
+  await novaAgenda(page, agenda);
+  await novaListaDaEmpresa(page, empresa);
+  const todos = 3000 + 10_000 - 1;
+
+  // A aba abre no Todos em até 1 s; o Empresa e o Todos trocam, cada um em até 1 s.
+  const msAbrir = await abrirMedindo(page, todos);
+  expect(msAbrir, `a aba abriu em ${Math.round(msAbrir)} ms`).toBeLessThan(1000);
+  await expect(page.locator('main .agenda')).toHaveClass(/\bagenda-grande\b/);
+  const msEmpresa = await filtrarMedindo(page, 'Empresa', 10_000);
+  expect(msEmpresa, `o Empresa em ${Math.round(msEmpresa)} ms`).toBeLessThan(1000);
+  const msTodos = await filtrarMedindo(page, 'Todos', todos);
+  expect(msTodos, `o Todos em ${Math.round(msTodos)} ms`).toBeLessThan(1000);
+
+  // O repetido sai do Todos: a Pessoa 0007 aparece uma vez, a da agenda (sem a etiqueta); no Empresa, a da lista.
+  const daPessoa7 = () =>
+    page.locator('main li.row').evaluateAll((linhas) =>
+      linhas.filter((l) => l.querySelector('.row-title')?.textContent === 'Pessoa 0007').map((l) => l.querySelector('.etiqueta') !== null),
+    );
+  expect(await daPessoa7()).toEqual([false]);
+  await filtrarMedindo(page, 'Empresa', 10_000);
+  expect(await daPessoa7()).toEqual([true]);
 });

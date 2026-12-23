@@ -3,7 +3,9 @@
 // `ramal` e o `nome` são os da conta em uso. O `extra` vai como mais parâmetros (o `plataforma=ios`, o `computador`).
 // (Task 6) A página conta os WebSockets abertos (o esperarOsEventos espera os eventos do chat no ar), o
 // abrirAConversa abre uma conversa pela linha dela na lista, e o pararORelogio deixa o relógio só com o runFor.
-import { expect, type Page } from '@playwright/test';
+// (iPhone 1.0) O eventosPelaRota derruba os eventos e os deixa voltar, o semSorteio põe cada espera na da tabela, e o
+// eventosNoAr conta os WebSockets abertos agora.
+import { expect, type Page, type WebSocketRoute } from '@playwright/test';
 import { baseDoChat } from './servidor';
 
 /** As páginas que já contam os WebSockets abertos (o script vale para cada abertura da página). */
@@ -98,4 +100,44 @@ export function exato(texto: string): RegExp {
 /** Abre a conversa pela linha dela na lista da aba Chat (o nome como a lista mostra). */
 export async function abrirAConversa(page: Page, nome: string): Promise<void> {
   await page.locator('.chat-linha').filter({ has: page.locator('.chat-nome', { hasText: exato(nome) }) }).click();
+}
+
+/** (iPhone 1.0) Os WebSockets da página abertos agora (o window.__eventosNoAr do abrirNoChat). */
+export const eventosNoAr = (page: Page): Promise<number> =>
+  page.evaluate(() => (window as unknown as { __eventosNoAr?: number }).__eventosNoAr ?? 0);
+
+/**
+ * (iPhone 1.0) O fator aleatório das esperas em 1 (0,5 + 0,5): a primeira nova tentativa dos eventos sai 1 s depois da
+ * queda. Vai antes de a página abrir.
+ */
+export async function semSorteio(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    Math.random = () => 0.5;
+  });
+}
+
+/**
+ * (iPhone 1.0) Os eventos pela rota (antes de a página abrir): cada WebSocket passa até o servidor de verdade, até o
+ * derrubar, que fecha os que estão no ar e recusa os próximos, até o voltar.
+ */
+export async function eventosPelaRota(page: Page): Promise<{ derrubar(): Promise<void>; voltar(): void }> {
+  let cair = false;
+  const noAr: WebSocketRoute[] = [];
+  await page.routeWebSocket(/\/api\/v1\/eventos\?/, async (ws) => {
+    if (cair) {
+      await ws.close();
+      return;
+    }
+    ws.connectToServer();
+    noAr.push(ws);
+  });
+  return {
+    async derrubar() {
+      cair = true;
+      for (const ws of noAr.splice(0)) await ws.close();
+    },
+    voltar() {
+      cair = false;
+    },
+  };
 }

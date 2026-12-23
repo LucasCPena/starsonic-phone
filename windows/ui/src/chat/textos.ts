@@ -1,6 +1,7 @@
 // Os textos do chat, letra por letra: os da seção 10 da spec (docs/superpowers/specs/2026-11-04-starsonic-phone-chat-
 // design.md) e os da lista "Os textos novos" do plano da etapa 2. A hora e a prévia da lista, o título e o texto do
 // aviso do Windows e (Task 7) o tamanho e o tipo de um arquivo ficam no formato.ts.
+import { contactCount, readTime } from '../format';
 import type { AvisoDeGrupo, Membro, Pessoa } from './tipos';
 
 export const CHAT = 'Chat';
@@ -149,6 +150,20 @@ export function baixarAFoto(nome: string): string {
   return `Baixar ${nome}`;
 }
 
+/** (iPhone 1.0) A foto grande do iPhone: o Compartilhar e o Salvar (nas Fotos), no lugar do Baixar. */
+export const SALVAR = 'Salvar';
+export const COMPARTILHAR = 'Compartilhar';
+
+/** (iPhone 1.0) O "Salvar" da foto grande do iPhone: "Salvar nota-fiscal.jpg nas Fotos". */
+export function salvarAFoto(nome: string): string {
+  return `Salvar ${nome} nas Fotos`;
+}
+
+/** (iPhone 1.0) O "Compartilhar" da foto grande do iPhone: "Compartilhar nota-fiscal.jpg". */
+export function compartilharAFoto(nome: string): string {
+  return `Compartilhar ${nome}`;
+}
+
 /** O texto de um aviso de grupo; quem fez ou o alvo sou eu: "Você" no começo, "você" no meio. */
 export function textoDoAvisoDeGrupo(aviso: AvisoDeGrupo, euId: number): string {
   const quem = aviso.quem.id === euId ? VOCE : nomeDaPessoa(aviso.quem);
@@ -247,4 +262,33 @@ export function muitasTentativas(esperarSegundos: number): string {
   return minutos === 1
     ? 'Muitas tentativas. Tente de novo daqui a 1 minuto.'
     : `Muitas tentativas. Tente de novo daqui a ${minutos} minutos.`;
+}
+
+// (iPhone 1.0) A ligação ao chat no iPhone: os textos do Android (settings/CompanyChatScreen.kt, chat/ChatLinker.kt,
+// SettingsFormat.kt e chat/telas/ChatTab.kt), com "este iPhone" no lugar de "este celular" (spec das telas novas, 16).
+export const LIGUE_ESTE_IPHONE = 'Ligue este iPhone ao chat da empresa para conversar com os colegas.';
+export const CHAT_DA_EMPRESA = 'Chat da empresa';
+export const LIGUE_ESTE_IPHONE_COM_O_CODIGO = 'Ligue este iPhone ao chat da sua empresa com o código que a Starsonic passou.';
+export const CODIGO_NAO_FICA_NO_IPHONE = 'O código não fica guardado no iPhone. Para tirar o iPhone do chat, fale com a Starsonic.';
+export const PARA_TIRAR_O_IPHONE = 'Para tirar o iPhone do chat, fale com a Starsonic.';
+export const ESTE_IPHONE_NAO_ESTA_LIGADO = 'Este iPhone não está ligado ao chat.';
+export const CODIGO_ERRADO = 'Esse código não existe. Confira o código que a Starsonic passou.';
+export const TENTATIVAS_ERRADAS = 'Muitas tentativas erradas. Espere uma hora e tente de novo.';
+export const SEM_INTERNET_TENTE = 'Sem internet. Confira a conexão e tente de novo.';
+export const NAO_DEU_PARA_LIGAR = 'Não deu para ligar ao chat. Tente de novo.';
+/** O placeholder do campo do código (o formato que a Starsonic passa). */
+export const FORMATO_DO_CODIGO = 'STAR-XXXX-XXXX';
+
+/** "Ligado ao chat da <empresa>.", com um ponto só no fim (uma empresa que já acaba em ponto não ganha outro). */
+export function ligadoAoChatDa(empresa: string): string {
+  const linha = `Ligado ao chat da ${empresa}`;
+  return linha.endsWith('.') ? linha : `${linha}.`;
+}
+
+/**
+ * (iPhone 1.0) A linha da lista da empresa na tela Chat da empresa (a do Android, settings/SettingsFormat.kt): "Lista da
+ * empresa: 2 contatos · atualizada às 14:32" (de outro dia, "atualizada em 21/12 às 14:32").
+ */
+export function linhaDaLista(quantos: number, lidaEm: number, agora?: number): string {
+  return `Lista da empresa: ${contactCount(quantos)} · atualizada ${readTime(lidaEm, agora)}`;
 }

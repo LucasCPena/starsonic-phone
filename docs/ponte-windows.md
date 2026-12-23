@@ -699,7 +699,8 @@ download dos arquivos.
 
 - `Arquivo expirado`: o download respondeu 410 (o executável manda pelo `DesktopApp::Notify`).
 - `Não foi possível baixar o arquivo.`: qualquer outro erro do download (também pelo `Notify`).
-- `Não foi possível ligar este computador ao chat.`: o `chatLink` não gravou.
+- `Não foi possível ligar este computador ao chat.`: o `chatLink` não gravou. No iPhone, o texto do Android: `Não deu
+  para ligar ao chat. Tente de novo.`.
 
 ## A sala de vídeo (0.4.0)
 
@@ -1439,15 +1440,48 @@ registro da conta põe nele o par `servidor|ramal` (o `chat.contaConectada`). As
 {"v":1,"cmd":"chatClearNotices","conversa":7}
 ```
 
+**A interface no iPhone:**
+
+- liga o iPhone como celular: o `POST /api/v1/computadores` da tela Chat da empresa leva o `tipo` `celular` e o
+  `computador` do estado;
+- o 401 (de qualquer pedido ou do bilhete, e o evento `fora`) manda o `chatUnlink`, uma vez por saída: o núcleo esquece
+  a chave, e o estado desligado mostra o convite da aba Chat;
+- o iPhone não diz o estado do ramal (o `PUT /api/v1/computadores/eu/ramal`), e as reuniões e o mapa não sobem nele:
+  nenhum pedido deles sai do iPhone;
+- o `abrir` do chat leva à conversa, ou à aba Chat com a `conversa` 0 ou uma que a lista não tem, como no Windows;
+- o `chatNotify` só sai com o app na frente e a conversa fechada (o do computador novo, só com o app na frente), e nunca
+  depois de uma queda dos eventos: o que chegou com o app fora da tela, ou durante a queda, quem avisa é a Apple;
+- o `chatClearNotices` sai, com o app na frente, para cada conversa lida (as não lidas em 0) com uma última mensagem
+  mais nova que a da última vez: a conversa lida aqui ou em outro aparelho e, na primeira lista, cada conversa já lida,
+  uma vez. Fora da frente, fica para a próxima `janela` na frente. A pessoa que sai (a troca de pessoa, o Sair, a saída
+  do chat) manda a `conversa` 0, e outra pessoa que entra (depois da troca ou de um Sair) manda de novo: no meio, o
+  servidor ainda mandava a este iPhone as mensagens da pessoa de antes. A abertura do app e a mesma pessoa que entra de
+  novo não mandam;
+- o toque num arquivo manda o `chatDownload` sem a `acao` (o `abrir` de fábrica: a pré-visualização do iPhone), e a foto
+  grande tem o Compartilhar e o Salvar no lugar do Baixar (a `acao` `compartilhar` e a `salvarNasFotos`);
+- o return do teclado pula linha, e só o Enviar envia (como no Android);
+- a conversa abre sem o foco no campo (o teclado não sobe sozinho), o toque no Enviar não tira o foco dele, e o foco
+  só volta ao campo (depois do Enviar e do "×" de um anexo) se ele o tinha;
+- a janela fica na área visível do iPhone (o `window.visualViewport`, a cada `resize` e `scroll` dele): com o teclado
+  aberto, o campo de escrever fica logo acima do teclado.
+
 ### A lista da empresa no iPhone
 
 Desde o iPhone 1.0, a lista da empresa do iPhone é a do servidor do chat (a planilha que a administração do chat
 guarda), e não a planilha do Windows (o `setCompanyList` e o `refreshCompanyList` continuam recusados no iPhone).
 
-- **De onde vem:** a interface baixa o `GET /api/v1/empresa/contatos` (`docs/chat-protocolo.md`, seção 14), com o
-  `If-None-Match` da `empresa.versao`, e manda a resposta 200 inteira no `companyList`. A 304 e uma falha de rede não
-  mandam nada: a lista fica como está. A 200 com a `versao` `""` (a empresa sem lista) manda o `companyList` com a
-  `versao` `""`, e a lista sai.
+- **De onde vem:** a interface baixa o `GET /api/v1/empresa/contatos` (`docs/chat-protocolo.md`, seção 14) sem o
+  `If-None-Match`: o CORS do servidor não deixa a página mandá-lo, nem ler o `ETag` e o `Lista-Lida-Em`. Ela compara a
+  `versao` do corpo com a `empresa.versao` e manda a resposta 200 inteira no `companyList` só com uma versão diferente;
+  com a mesma, nada vai (só a hora da leitura, na tela Chat da empresa, muda). Uma falha de rede não manda nada: a lista
+  fica como está. A 200 com a `versao` `""` (a empresa sem lista) manda o `companyList` com a `versao` `""`, e a lista
+  sai.
+- **Quando a interface confere,** sempre com o chat ligado: logo depois de ligar ao chat (também na abertura do app);
+  com o app de volta à frente (a `janela`), se a última conferência começou há 15 minutos ou mais; com o evento
+  `listaDeContatos` de uma versão diferente da última que o servidor deu; e na conexão dos eventos, se a última
+  conferência falhou (sem rede, um 5xx ou a resposta fora da regra do `companyList`). Uma conferência por vez. O 404 (um
+  servidor sem a lista) e o 429 esperam a próxima conferência.
+- **O 401** da lista é o da chave: a interface manda o `chatUnlink`, como no 401 do chat.
 - **A chave:** o `companyList` leva a chave do chat com que a interface baixou a lista. A lista baixada com a chave de
   antes (o `chatUnlink` e o `chatLink` no meio do download) é ignorada (`comando ignorado: companyList: outra
   ligacao`): ela é da empresa de antes.
@@ -1561,6 +1595,21 @@ quatro. As faltas ficam (são do iPhone).
   a entrada dar certo. O `409 pessoa` entra de novo. O `401 chave` faz o que o `chatUnlink` faz: o `chat.json` perde a
   chave, a lista da empresa sai, e a localização para.
 - **O Sair** para tudo (o GPS, a vigia e as consultas); o Entrar depois dele recomeça.
+
+**Na interface** (o modo iPhone da `windows/ui`):
+
+- **A explicação** toma a tela principal (sem o cabeçalho e sem as abas) quando a pessoa manda a posição (o chat
+  ligado, `ligada` e `manda`) e ainda não a viu (`explicada` `false`), só numa aba e sem ligação: nunca por cima das
+  Configurações, de uma tela do chat ou da ligação, e volta quando a pessoa volta a uma aba. O Continuar manda o
+  `locationExplained` uma vez. Sem o estado com a `explicada` em 5 s (o núcleo não gravou a marca), ela sai mesmo
+  assim para essa pessoa, até o app abrir de novo. Outra pessoa (o `explicada` que volta a `false`) a vê de novo.
+- **O aviso** fica embaixo do cabeçalho das abas, depois da explicação, com o primeiro que falta, nesta ordem: a
+  localização do iPhone desligada, a precisa e o "Sempre". O "Abrir Ajustes" manda o `locationSettings`.
+- **A seção "Para a localização"** vem no fim da tela Chat da empresa, depois da explicação: a "Localização precisa" e a
+  "Localização \"Sempre\"", cada uma com o "Abrir Ajustes" enquanto falta, ou o sinal de feito ("Permitida").
+- **A linha do expediente,** a segunda do Chat da empresa (o item das Configurações e a tela), só com `ligada` e
+  `manda`: "Localização pausada pela empresa." com a pausa, ou "Localização no expediente: <expediente>." com o texto
+  do expediente.
 
 **O diagnóstico** leva só estas linhas, cada uma quando muda: `localizacao: ligada no expediente`,
 `localizacao: parada (<motivo>)` (com `desligada na empresa`, `sem a marca`, `pausada`, `fora do expediente`,

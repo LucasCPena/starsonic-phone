@@ -31,7 +31,30 @@ export interface AgendaSummary {
   quantos: number;
 }
 
-/** (0.2.0, só no Windows) O chat deste computador no estado. A chave nunca vem aqui: só na mensagem `chatChave`. */
+/**
+ * (iPhone 1.0) A localização de quem dirige, no estado (docs/ponte-windows.md, "A localização no iPhone"): quem decide é
+ * o núcleo; a interface mostra a linha do expediente, a explicação, o aviso e a seção "Para a localização".
+ */
+export interface LocationSummary {
+  /** A empresa ligou a localização. */
+  ligada: boolean;
+  /** A pessoa da conta em uso tem a marca "Manda a localização". */
+  manda: boolean;
+  /** O gerente pausou a pessoa. */
+  pausada: boolean;
+  /** O expediente da empresa, para ler ("de segunda a sexta, das 8:00 às 18:00"); "" sem ele. */
+  expediente: string;
+  /** O GPS está ligado agora. */
+  localizando: boolean;
+  faltaPrecisa: boolean;
+  faltaSempre: boolean;
+  /** Os serviços de localização do iPhone estão desligados. */
+  desligadaNoIphone: boolean;
+  /** A pessoa da conta em uso já viu a explicação nesta ligação ao chat. */
+  explicada: boolean;
+}
+
+/** (0.2.0; desde o iPhone 1.0, também no iPhone) O chat no estado. A chave nunca vem aqui: só na mensagem `chatChave`. */
 export interface ChatSummary {
   /** Há uma chave guardada: o computador está ligado ao chat. */
   ligado: boolean;
@@ -257,6 +280,8 @@ export interface CompanyList {
   quantos: number;
   /** Sobe a cada lista nova: é a `vez` da última contatosEmpresa. */
   vez: number;
+  /** (iPhone 1.0; só no iPhone) A versão da lista do servidor do chat ("" sem lista). */
+  versao?: string;
 }
 
 export interface AudioDevice {
@@ -362,7 +387,7 @@ export interface AppState {
   config: { bipeFim: boolean; bipeTecla?: boolean };
   /** (rc.4) */
   empresa: CompanyList;
-  /** (0.2.0) Só no Windows: o estado do iPhone vem sem o campo. */
+  /** (0.2.0) O chat (desde o iPhone 1.0, também no iPhone). */
   chat?: ChatSummary;
   /** (reuniões, só no Windows) O pedido para entrar que o aviso do canto mostra: só enquanto há um. */
   reuniao?: { pedido: PedidoDoAviso; escondida: boolean };
@@ -373,6 +398,8 @@ export interface AppState {
   agenda?: AgendaSummary;
   /** A saída de som de agora: "iPhone", "Viva-voz" ou o nome do fone; "" sem saber. */
   rotaAudio?: string;
+  /** (iPhone 1.0) A localização de quem dirige. */
+  localizacao?: LocationSummary;
 }
 
 /** O `assunto`: o texto; "" numa reunião sem assunto; null quando o app não sabe. */
@@ -408,6 +435,12 @@ export type IncomingMessage =
   /** (reuniões) A sessão do Windows está bloqueada ou desconectada (o mesmo valor que pausa a câmera do motor): quando
    *  muda, e no `ready` da janela principal, depois do estado. */
   | { v: number; type: 'sessao'; bloqueada: boolean };
+
+/**
+ * (iPhone 1.0) O que o iPhone faz com um arquivo do chat (o `chatDownload`): `abrir` (o de fábrica: a pré-visualização
+ * do iPhone), `salvarNasFotos` (a foto grande) ou `compartilhar`. No Windows, só o `abrir`.
+ */
+export type AcaoDoArquivo = 'abrir' | 'salvarNasFotos' | 'compartilhar';
 
 /** Interface → C++ (sem o `v`, que a ponte acrescenta). */
 export type Command =
@@ -491,15 +524,29 @@ export type Command =
   | { cmd: 'allowContacts' }
   | { cmd: 'audioRoute' }
   | { cmd: 'keyTone'; tecla: string }
-  /** (0.2.0; o iPhone recusa) O chat: pedir a chave (a resposta vem na `chatChave`), ligar e desligar o computador, o
-   *  aviso do Windows (`conversa` 0: o clique abre a aba Chat), o número no ícone da barra de tarefas e o download de
-   *  um arquivo com a chave guardada. Os limites são do docs/ponte-windows.md ("Os comandos do chat"). */
+  /** (iPhone 1.0; só do iPhone) O Continuar da explicação da localização e o "Abrir Ajustes" dos avisos dela. */
+  | { cmd: 'locationExplained' }
+  | { cmd: 'locationSettings' }
+  /** (0.2.0; desde o iPhone 1.0, também no iPhone) O chat: pedir a chave (a resposta vem na `chatChave`), ligar e
+   *  desligar o computador, o aviso do Windows (`conversa` 0: o clique abre a aba Chat), o número no ícone da barra de
+   *  tarefas e o download de um arquivo com a chave guardada. Os limites são do docs/ponte-windows.md ("Os comandos do
+   *  chat"). (iPhone 1.0; só do iPhone) Tirar as notificações do chat de uma conversa (`conversa` 0: todas). */
   | { cmd: 'chatKey' }
   | { cmd: 'chatLink'; chave: string; empresa: string }
   | { cmd: 'chatUnlink' }
   | { cmd: 'chatNotify'; conversa: number; titulo: string; texto: string }
   | { cmd: 'chatBadge'; n: number }
-  | { cmd: 'chatDownload'; arquivo: string; nome: string }
+  | { cmd: 'chatDownload'; arquivo: string; nome: string; acao?: AcaoDoArquivo }
+  | { cmd: 'chatClearNotices'; conversa: number }
+  /** (iPhone 1.0; só do iPhone) A lista da empresa baixada do servidor do chat, com a chave com que foi baixada (a
+   *  `versao` "" tira a lista). Os limites são do docs/ponte-windows.md ("A lista da empresa no iPhone"). */
+  | {
+      cmd: 'companyList';
+      chave: string;
+      versao: string;
+      lidaEm: number;
+      contatos: Array<{ nome: string; numero: string; obs?: string }>;
+    }
   /** (reuniões; o iPhone recusa) Abrir a reunião no navegador (o passe é opcional), o pedido que o aviso mostra
    *  (sem o `pedido`, nenhum), a resposta da página do aviso e o clique fora dos botões do aviso. */
   | { cmd: 'reuniaoNavegador'; codigo: string; passe?: string }

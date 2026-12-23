@@ -19,11 +19,15 @@
 //   grande): sem o Ligar e o Ligar com vídeo do alto, e o Voltar volta para a ligação. O Ligar e o Ligar com vídeo
 //   ignoram o segundo clique de um clique duplo (o semSegundoClique; o chat só existe no Windows): no fim da ligação, a
 //   conversa fica sem a faixa, e o Ligar sobe para baixo do Desligar dela; o segundo clique do Desligar ligaria de volta.
+// - (iPhone 1.0) No modo iPhone, o Escrever não põe o foco no campo ao abrir (o teclado não sobe sozinho), o toque num
+//   arquivo pede ao núcleo a pré-visualização do iPhone (o chatDownload sem a `acao`: o `abrir` de fábrica), e a foto
+//   grande tem o Compartilhar e o Salvar (nas Fotos), no lugar do Baixar.
 // Os nomes e as mensagens vão sempre como texto.
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { dayGroup } from '../../format';
 import { IconBack, IconPhone, IconSemRede, IconVideo } from '../../icons';
 import { semSegundoClique } from '../../plataforma';
+import type { AcaoDoArquivo } from '../../state';
 import type { Send } from '../../types';
 import { ligarComVideoPara, VOLTAR_PARA_A_LIGACAO } from '../../video/textos';
 import type { ChatCliente, ConversaAberta, VistaChat } from '../cliente';
@@ -77,6 +81,8 @@ interface Props {
   onMembros(): void;
   /** (Reuniões) O clique num link de reunião do chat: a aba Reuniões e o Entrar. Sem ele, o link é só texto. */
   onReuniao?(codigo: string): void;
+  /** (iPhone 1.0) No modo iPhone: o Escrever sem o foco ao abrir, e a foto grande com o Compartilhar e o Salvar. */
+  noIphone?: boolean;
 }
 
 /** O drag tem arquivos (e não um texto, que fica com o navegador). */
@@ -122,6 +128,7 @@ export function Conversa({
   onVoltar,
   onMembros,
   onReuniao,
+  noIphone = false,
 }: Props) {
   const id = conversa.id;
   useLayoutEffect(() => {
@@ -208,8 +215,10 @@ export function Conversa({
   };
   const tentarDeNovo = (idLocal: string) => cliente.tentarDeNovo(idLocal);
 
-  // (Task 7) O download pelo núcleo, com o nome que a pessoa viu no balão; a foto grande.
-  const baixar = (a: Arquivo) => send({ cmd: 'chatDownload', arquivo: a.id, nome: semDirecao(a.nome) || NOME_VAZIO });
+  // (Task 7) O download pelo núcleo, com o nome que a pessoa viu no balão; a foto grande. (iPhone 1.0) A `acao` só da
+  // foto grande do iPhone (o Salvar e o Compartilhar).
+  const baixar = (a: Arquivo, acao?: AcaoDoArquivo) =>
+    send({ cmd: 'chatDownload', arquivo: a.id, nome: semDirecao(a.nome) || NOME_VAZIO, ...(acao && { acao }) });
   const [foto, setFoto] = useState<Arquivo | null>(null);
 
   const grupo = conversa.tipo === 'grupo';
@@ -354,6 +363,7 @@ export function Conversa({
           onAnexar={anexar}
           onTirar={tirar}
           onEnviar={enviar}
+          noIphone={noIphone}
         />
       )}
       {foto && (
@@ -364,6 +374,9 @@ export function Conversa({
           avisar={avisar}
           onBaixar={() => baixar(foto)}
           onFechar={() => setFoto(null)}
+          noIphone={noIphone}
+          onSalvar={() => baixar(foto, 'salvarNasFotos')}
+          onCompartilhar={() => baixar(foto, 'compartilhar')}
         />
       )}
     </div>

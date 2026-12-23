@@ -23,8 +23,8 @@ export function semSegundoClique(noWindows: boolean, acao: () => void): (e: Mous
   };
 }
 
-/** As abas do iPhone: sem os Atalhos (fora da 1.0). */
-export const IPHONE_TABS: Tab[] = ['teclado', 'recentes', 'contatos'];
+/** As abas do iPhone: sem os Atalhos (fora da 1.0), e (iPhone 1.0) com o Chat em quarto, também fora do chat (o convite). */
+export const IPHONE_TABS: Tab[] = ['teclado', 'recentes', 'contatos', 'chat'];
 
 /**
  * O viewport do iPhone: a página vai até as bordas da tela (a área segura fica com o app.css, pelo
