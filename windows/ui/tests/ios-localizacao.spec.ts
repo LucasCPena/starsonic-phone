@@ -146,11 +146,15 @@ test.describe('a localização no iPhone', () => {
     // O núcleo que não grava a marca (o iPhone sem espaço): o estado com a `explicada` não vem.
     await page.evaluate(() => (window as unknown as { __fake: { segurar(): void } }).__fake.segurar());
     const continuar = page.getByRole('button', { name: 'Continuar', exact: true });
+    // O relógio parado desde antes do toque (nenhum quadro é desenhado até o teste avançar o tempo, como num aparelho
+    // lento): os 5 s contam do toque, e não de um quadro depois dele.
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 10));
     await continuar.click();
     await expect(continuar).toBeDisabled();
     // Depois de 5 s sem a `explicada`, a explicação sai mesmo assim, e o Teclado volta.
     await page.clock.fastForward(5_100);
     await expect(explicacao(page)).toHaveCount(0);
+    await page.clock.resume();
     await expect(page.getByRole('main', { name: 'Teclado' })).toBeVisible();
     await expect(nav(page)).toBeVisible();
     // Um estado de depois, ainda sem a `explicada`, não a traz de volta para a mesma pessoa.
