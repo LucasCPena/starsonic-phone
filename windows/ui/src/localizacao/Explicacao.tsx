@@ -6,7 +6,7 @@
 // permissão em dois passos) e fica desligado depois do primeiro toque, até o estado com o `explicada` tirar a explicação
 // da tela. Sem esse estado em 5 s (o núcleo não gravou a marca: o iPhone sem espaço), ela sai mesmo assim (o
 // `onPassou`): a tela principal nunca fica presa atrás de um botão desligado.
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { IconClock, IconClose, IconExit, IconLock, IconMapa } from '../icons';
 import type { Send } from '../types';
 import { A_SUA_EMPRESA_LIGOU, CONTINUAR, itensDaExplicacao, PEDIDO_DAS_PERMISSOES } from './textos';
@@ -27,11 +27,10 @@ interface Props {
 
 export function Explicacao({ empresa, expediente, send, onPassou }: Props) {
   const [continuou, setContinuou] = useState(false);
-  useEffect(() => {
-    if (!continuou) return;
-    const espera = setTimeout(onPassou, ESPERA_DA_MARCA_MS);
-    return () => clearTimeout(espera);
-  }, [continuou]);
+  // A espera conta do toque (ela começa no clique, e não num efeito depois do quadro seguinte) e sai com a explicação:
+  // a que vence depois de a explicação sair (o estado com a `explicada`) não deixa marca para uma ligação nova.
+  const espera = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(espera.current), []);
   return (
     <main class="explicacao" aria-labelledby={ID_DO_TITULO}>
       {/* O texto rola pelo teclado também (o tabIndex), quando não cabe em cima do Continuar. */}
@@ -59,6 +58,7 @@ export function Explicacao({ empresa, expediente, send, onPassou }: Props) {
         onClick={() => {
           setContinuou(true);
           send({ cmd: 'locationExplained' });
+          espera.current = setTimeout(onPassou, ESPERA_DA_MARCA_MS);
         }}
       >
         {CONTINUAR}
