@@ -1710,8 +1710,12 @@ página é o mesmo do Windows: o que muda é só quem a hospeda.
   o `SetNetworkPath`). Só o caminho `unsatisfied` é sem rede: a conta fica "sem internet" (o `NoNetwork`). O
   `requiresConnection` (uma VPN sob demanda) conta como rede, e o `NoDns` nunca vem do iPhone. O `IPhoneApp` decide o
   resto: compara os endereços locais (o `getifaddrs`, sem o loopback e sem os link-local) com os da última vez e refaz
-  os transportes do motor (o `HandleIpChange`) quando o caminho volta ou quando os endereços mudam. Um aviso do sistema
-  sem mudança de endereço não refaz os transportes (importa no meio de uma ligação).
+  os transportes do motor (o `HandleIpChange`) quando o caminho volta, quando os endereços mudam e, sem ligação, a cada
+  aviso do sistema (o aviso de antes pode ter vindo antes do DNS da rede nova, e o `HandleIpChange` dele deixou o motor
+  sem servidor de DNS). No meio de uma ligação, um aviso sem mudança de endereço não refaz os transportes.
+- **A volta do segundo plano:** a cena que volta para a frente depois de ter ido para o segundo plano (o
+  `sceneWillEnterForeground`) pede ao núcleo um registro novo: sem ligação e com o caminho servindo, ele refaz os
+  transportes (o iOS pode ter deixado o socket do motor sem uso enquanto o app dormia, e o registro pode ter vencido).
 - **Os dados:** a pasta `Starsonic` da Application Support do app, com a proteção "até o primeiro desbloqueio" (as
   contas, os Recentes, as configurações e o diagnóstico). A senha fica cifrada pelo `SecretCipher` do núcleo, com a
   chave no Keychain (AES-GCM de 256 bits, que abre depois do primeiro desbloqueio, só neste aparelho e sem ir para o
