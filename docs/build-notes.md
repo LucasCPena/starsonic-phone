@@ -181,7 +181,7 @@ O primeiro argumento é o sistema da máquina (`ubuntu-24.04`, `ubuntu-26.04` ou
 
 ## O app do iPhone (Mac)
 
-O app do iPhone (`ios/`, spec do iPhone 6.2 e 9) é compilado no Mac, com o Xcode do `build/deps.lock` (`ios.xcode`, o 26.3: o mais novo que roda no macOS Sequoia do Mac da Starsonic). No GitHub, o workflow `ios` faz o mesmo no `macos-26`, sem assinatura com uma conta da Apple e sem segredos.
+O app do iPhone (`ios/`, spec do iPhone 6.2 e 9) é compilado no Mac, com o Xcode do `build/deps.lock` (`ios.xcode`, o 26.3: o mais novo que roda no macOS Sequoia do Mac da Starsonic). No GitHub, o workflow `ios` faz o mesmo nos Macs do GitHub (o `macos-26-intel` para as bibliotecas e os testes, e o `macos-26` para o build do simulador arm64), sem assinatura com uma conta da Apple e sem segredos.
 
 ### Como compilar
 
@@ -204,3 +204,29 @@ No CI, o job `bibliotecas` do `ios.yml` guarda o `ios/Dependencias` num cache, c
 - **Um `.a` só por fatia.** O `libtool -static` junta o `libbaresip.a` (com os objetos dos módulos dentro, como no Linux), a `libre.a`, a `libg722.a` e a `libopus.a`. Os dois `sdp.c.o` do `libbaresip.a` (o do baresip e o do opus) ficam; o aviso de nome repetido do `libtool` é esperado.
 - **A conferência dos módulos.** Os módulos do iPhone são os do Linux (`baresip.modules`) e o `audiounit` (`ios.modules`), o áudio com o cancelamento de eco do próprio iPhone. O script passa o `nm -gU` de cada fatia ao `build/ios/deps_ios.py conferir-modulos`, que reprova a falta de um módulo e a sobra de um que não está no `deps.lock` (o `g722`, sob a LGPL da spandsp, nunca entra). O motor só carrega o `audiounit` no plano das ligações, junto com a sessão de áudio.
 - **Nada do Homebrew.** O build roda com o `PKG_CONFIG_LIBDIR` e o `PKG_CONFIG_PATH` numa pasta vazia, e com o `-DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON`: as bibliotecas do Mac (as do Homebrew do runner, por exemplo) não entram no build do iPhone. O Opus, a libre e a libg722 vão ao baresip pelo caminho do prefixo da fatia.
+- **Sem o `MACOSX_BUNDLE`.** O CMake liga o `MACOSX_BUNDLE` sozinho quando o sistema é o iOS; com ele, o `install` do executável do baresip (que o script nem compila) pede um destino de pacote, e o configure para. O `build-deps.sh` passa o `-DCMAKE_MACOSX_BUNDLE=OFF` aos quatro projetos.
+
+### O projeto do Xcode e os testes
+
+O projeto sai do `ios/project.yml` pelo XcodeGen do `deps.lock` (`ios.ferramentas.xcodegen`): o `ios/StarsonicPhone.xcodeproj` gerado fica fora do Git, e o texto se revisa como o resto do código.
+
+```bash
+bash build/ios/gerar-projeto.sh   # gera o ios/StarsonicPhone.xcodeproj (de novo a cada mudança do project.yml)
+bash build/ios/testar.sh          # gera o projeto, escolhe o simulador e roda o XCTest
+```
+
+Depois do `gerar-projeto.sh`, o projeto abre no Xcode (`ios/StarsonicPhone.xcodeproj`), com o esquema `StarsonicPhone`. Os três alvos:
+- `StarsonicCore`: o C++ de sempre (`starsonic/core` e `starsonic/desktop`), do `starsonic/phone` só o que o motor com o baresip usa (sem o PJSIP), o `starsonic/phone/baresip`, o C++ do iPhone (`starsonic/iphone`) e o miniz, contra o `ios/Dependencias`;
+- `StarsonicPhone`: o app em Swift. A fase "Interface (windows/ui)" (`build/ios/copiar-interface.sh`) roda o `npm run build` da `windows/ui` com o Node do `deps.lock` (o `npm ci` só quando o `package-lock.json` muda) e copia o `dist/` para a pasta `ui/` do pacote. O `branding/perfil.ini` vai inteiro no pacote;
+- `StarsonicPhoneTests`: o XCTest, dentro do app, no simulador.
+
+O `testar.sh` escolhe, entre os simuladores que o Xcode da vez aceita (`xcodebuild -showdestinations`, só os disponíveis), o iPhone com o iOS mais novo, na arquitetura da máquina no empate (`build/ios/escolher_simulador.py`); o `STARSONIC_DESTINO` troca a escolha. O resultado fica em `build-ios/resultado.xcresult`, e as capturas que os testes guardam, em `build-ios/capturas`. O `testar.sh` avisa quando o Xcode da máquina não é o do `deps.lock`, e sai com o código 3 quando ele não tem um simulador de iPhone.
+
+### Ajustes do projeto
+
+- **O Xcode 26.3, também no GitHub.** É o do Mac da Starsonic (o mais novo que roda no macOS Sequoia). O job `app` do `ios.yml` roda os testes com ele num Mac Intel do GitHub (o `macos-26-intel`), no simulador x86_64: o do Mac Intel da Starsonic. Se a imagem do GitHub não tiver um simulador que ele aceite (o `testar.sh` sai com o 3), os testes rodam no Xcode padrão da imagem, com um aviso no resumo do run. O job `app-arm64` compila o app para o simulador arm64 (o dos Macs com Apple Silicon), sem rodar os testes, num Mac arm64 (o `macos-26`). As bibliotecas e os testes ficam no Intel porque os Macs arm64 do GitHub às vezes ficam sem vaga por muito tempo (o job cai com "not acquired"). O dia em que a imagem tirar o 26.3, o `escolher-xcode.sh` falha com a lista dos Xcode que existem, e o `deps.lock` muda.
+- **Os testes não sobem o núcleo do app.** O XCTest roda dentro do app, e o laço da libre é um por processo: com o XCTest (o `XCTestConfigurationFilePath` no ambiente), o app só mostra a abertura, e cada teste sobe e desce o núcleo dele, um teste por vez (o esquema não roda testes em paralelo).
+- **A assinatura.** No simulador, o Xcode só assina para rodar ali (a identidade `-`, sem conta e sem certificado), o que o Keychain do simulador pede; o GitHub não usa nenhuma conta da Apple. Num iPhone de verdade, o time da conta da Apple vai no `ios/Config/Local.xcconfig` (fora do Git, ao lado do `Base.xcconfig`): `DEVELOPMENT_TEAM = <o time>`.
+- **O identificador com o Apple ID grátis.** O identificador de um app é único entre todas as contas da Apple: instalado com um Apple ID grátis (o "Personal Team"), o `br.com.starsonic.phone` ficaria preso a ele, e a conta paga da Starsonic não conseguiria cadastrá-lo. Por isso, com o Apple ID grátis, o `Local.xcconfig` leva também `PRODUCT_BUNDLE_IDENTIFIER = br.com.starsonic.phone.teste`.
+- **O libc++ no link.** O app só tem Swift, e o C++ vem do `StarsonicCore`: o link leva o `-lc++`.
+- **A fase da interface fora da caixa de areia.** O `ENABLE_USER_SCRIPT_SANDBOXING` fica desligado no app: a fase lê a `windows/ui` e o `node_modules` dela, fora das entradas que o Xcode conhece.
