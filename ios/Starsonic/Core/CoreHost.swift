@@ -55,6 +55,12 @@ final class CoreHost: NSObject, SSCoreDelegate {
         core.setNetworkPathUsable(usable)
     }
 
+    /// O app que volta do segundo plano: sem ligação, o núcleo refaz os transportes e registra de novo (o iOS pode ter
+    /// deixado o socket do motor sem uso enquanto o app dormia).
+    func returnToForeground() {
+        core.returnToForeground()
+    }
+
     func coreDidPost(_ json: String) {
         DispatchQueue.main.async { [weak self] in
             self?.page?.deliver(json)

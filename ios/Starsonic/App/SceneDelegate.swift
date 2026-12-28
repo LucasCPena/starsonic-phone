@@ -26,6 +26,19 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.window = window
     }
 
+    /// A cena foi para o segundo plano (o iOS pode suspender o app): a volta pede ao núcleo um registro novo.
+    private var wasInBackground = false
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        wasInBackground = true
+    }
+
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        guard wasInBackground else { return }
+        wasInBackground = false
+        coreHost?.returnToForeground()
+    }
+
     func sceneDidBecomeActive(_ scene: UIScene) {
         coreHost?.setInFront(true)
     }

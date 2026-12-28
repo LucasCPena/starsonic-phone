@@ -131,6 +131,10 @@ private:
     if (_app) _app->SetInFront(inFront);
 }
 
+- (void)returnToForeground {
+    if (_app) _app->ReturnToForeground();
+}
+
 - (void)log:(NSString*)line {
     const std::optional<std::string> text = ToUtf8(line);
     if (_app && text) _app->Log(*text);

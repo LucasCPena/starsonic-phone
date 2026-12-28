@@ -83,6 +83,21 @@ final class RegistrarTests: XCTestCase {
         XCTAssertFalse(accounts.contains(registrar.password), "a senha legível no contas.json")
     }
 
+    func testReturningToTheForegroundRegistersAgain() throws {
+        let registrar = try registrarEnvironment()
+        let page = RecordingPage()
+        let host = try makeHost(port: registrar.port, page: page)
+        try logIn(host, password: registrar.password)
+        XCTAssertTrue(waitUntil(timeout: 15) { page.states().contains(where: Self.connected) })
+        host.returnToForeground()
+        let diagnostics = URL(fileURLWithPath: host.core.diagnosticsPath)
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            let text = (try? String(contentsOf: diagnostics, encoding: .utf8)) ?? ""
+            return text.contains("rede: o app voltou para a frente; os transportes do motor sao refeitos")
+        }, "a volta do segundo plano não chegou ao núcleo")
+        XCTAssertTrue(waitUntil(timeout: 15) { page.states().last.map(Self.connected) ?? false })
+    }
+
     func testSairGoesBackToEntrar() throws {
         let registrar = try registrarEnvironment()
         let page = RecordingPage()

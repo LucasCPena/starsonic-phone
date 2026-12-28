@@ -35,6 +35,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)handleCommand:(NSString *)json;
 - (void)setNetworkPathUsable:(BOOL)usable;
 - (void)setInFront:(BOOL)inFront;
+/// A cena que volta para a frente depois de ter saído dela: sem ligação, os transportes do motor são refeitos.
+- (void)returnToForeground;
 - (void)log:(NSString *)line;
 - (void)shutdown;
 @property (nonatomic, readonly) NSString *diagnosticsPath;
