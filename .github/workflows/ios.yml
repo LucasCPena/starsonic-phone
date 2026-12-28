@@ -43,7 +43,7 @@ concurrency:
 jobs:
   bibliotecas:
     name: Bibliotecas do iPhone (XCFramework)
-    runs-on: macos-26
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -80,10 +80,12 @@ jobs:
           path: ${{ runner.temp }}/ios-deps/logs
           if-no-files-found: ignore
 
+  # Os testes rodam num Mac Intel do GitHub, no simulador x86_64: o do Mac Intel da Starsonic. Os Macs arm64 do GitHub
+  # ficam às vezes sem vaga ("not acquired") por muito tempo.
   app:
     name: App no simulador (XCTest)
     needs: bibliotecas
-    runs-on: macos-26
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -124,7 +126,9 @@ jobs:
           fi
           exit "$codigo"
 
+      # Também quando um teste falha (o app foi montado): a marca vale para qualquer build.
       - name: Marca (nada de MicroSIP no app)
+        if: ${{ !cancelled() }}
         run: |
           app=build-ios/DerivedData/Build/Products/Debug-iphonesimulator/StarsonicPhone.app
           python3 build/check_branding.py --repo . --app-novo "$app/StarsonicPhone" --ui "$app/ui"
@@ -145,10 +149,10 @@ jobs:
           path: build-ios/resultado.xcresult
           if-no-files-found: ignore
 
-  # O Mac da Starsonic é Intel: o simulador dele é x86_64. Aqui só o build, para o link com a fatia x86_64 do
-  # XCFramework não quebrar sem ninguém ver (os testes rodam no job app, em arm64).
-  app-intel:
-    name: App no simulador Intel (só o build)
+  # O simulador arm64 (o dos Macs com Apple Silicon, como o próximo Mac da Starsonic): aqui só o build, para o link com
+  # a fatia arm64 do XCFramework não quebrar sem ninguém ver (os testes rodam no job app, em x86_64).
+  app-arm64:
+    name: App no simulador arm64 (só o build)
     needs: bibliotecas
     runs-on: macos-26
     steps:
@@ -176,8 +180,8 @@ jobs:
           path: ~/.npm
           key: npm-ios-${{ hashFiles('windows/ui/package-lock.json') }}
 
-      - name: Build para o simulador x86_64
+      - name: Build para o simulador arm64
         run: |
           bash build/ios/gerar-projeto.sh
           xcodebuild build -project ios/StarsonicPhone.xcodeproj -scheme StarsonicPhone -sdk iphonesimulator \
-            -arch x86_64 -derivedDataPath build-ios/DerivedData-intel
+            -arch arm64 -derivedDataPath build-ios/DerivedData-arm64
