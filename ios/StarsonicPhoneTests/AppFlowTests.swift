@@ -35,11 +35,20 @@ final class AppFlowTests: XCTestCase {
                                 opener: RecordingOpener())
         self.host = host
         host.start()
-        let controller = WebViewController(link: host)
-        host.page = controller
+        // Como as cenas montam, com dois repasses que só anotam: os comandos da página e as mensagens do núcleo.
+        let link = ForwardingLink(host: host)
+        let controller = WebViewController(link: link)
+        let page = ForwardingPage(target: controller)
+        host.page = page
         window = TestWindow.show(controller)
 
-        XCTAssertTrue(waitUntil(timeout: 30) { controller.isReady }, "a página não ficou pronta")
+        if !waitUntil(timeout: 30, { controller.isReady }) {
+            let comandos = link.sent.prefix(3).joined(separator: " ")
+            let mensagens = "\(page.delivered.count), a primeira: \(page.delivered.first?.prefix(160) ?? "nenhuma")"
+            XCTFail("a página não ficou pronta. Comandos da página: \(comandos.isEmpty ? "nenhum" : comandos) | "
+                    + "mensagens do núcleo: \(mensagens) | \(diagnostics(of: controller.webView))")
+            return
+        }
         XCTAssertEqual(evaluate(controller.webView, "document.querySelector('.win')?.dataset.plataforma ?? null") as? String,
                        "ios")
         let text = evaluate(controller.webView, "document.body.innerText") as? String ?? ""
@@ -52,5 +61,61 @@ final class AppFlowTests: XCTestCase {
         attachment.name = "tela-entrar-iphone"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    /// Leva os comandos da página ao núcleo, anotando cada um.
+    private final class ForwardingLink: CoreLink {
+        private(set) var sent: [String] = []
+        private let host: CoreHost
+
+        init(host: CoreHost) {
+            self.host = host
+        }
+
+        func send(_ json: String) {
+            sent.append(json)
+            host.send(json)
+        }
+    }
+
+    /// Leva as mensagens do núcleo à página, anotando cada uma.
+    private final class ForwardingPage: PageSink {
+        private(set) var delivered: [String] = []
+        private weak var target: PageSink?
+
+        init(target: PageSink) {
+            self.target = target
+        }
+
+        func deliver(_ json: String) {
+            delivered.append(json)
+            target?.deliver(json)
+        }
+    }
+
+    /// O que a página tem quando ela não fica pronta: o estado do documento, a origem, a ponte, os scripts e os recursos
+    /// que ela pediu; depois, de novo com a página recarregada sob um script que anota as recusas do CSP e os erros.
+    private func diagnostics(of webView: WKWebView) -> String {
+        let probe = """
+        JSON.stringify({estado: document.readyState, endereco: location.href, origem: location.origin,
+          seguro: window.isSecureContext, ponte: typeof window.chrome?.webview?.postMessage,
+          scripts: [...document.scripts].map((s) => s.src), app: document.getElementById('app')?.innerHTML.length ?? -1,
+          recursos: performance.getEntriesByType('resource').map((r) => r.name), anotado: window.__diagnostico ?? null})
+        """
+        let first = evaluate(webView, probe) as? String ?? "nada"
+        let recorder = """
+        window.__diagnostico = [];
+        document.addEventListener('securitypolicyviolation', (e) =>
+          window.__diagnostico.push('csp ' + e.violatedDirective + ' ' + e.blockedURI));
+        window.addEventListener('error', (e) =>
+          window.__diagnostico.push('erro ' + e.message + ' ' + (e.filename || '') + ':' + (e.lineno || '')), true);
+        window.addEventListener('unhandledrejection', (e) => window.__diagnostico.push('promessa ' + String(e.reason)));
+        """
+        webView.configuration.userContentController.addUserScript(
+            WKUserScript(source: recorder, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        webView.reload()
+        RunLoop.main.run(until: Date().addingTimeInterval(10))
+        let second = evaluate(webView, probe) as? String ?? "nada"
+        return "antes: \(first) | depois de recarregar: \(second)"
     }
 }
