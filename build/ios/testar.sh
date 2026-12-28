@@ -19,19 +19,38 @@ atual="$(primeira_linha xcodebuild -version)"
 [ "$atual" = "$esperado" ] || echo "testar: aviso: o Xcode desta máquina é o $atual; o do build/deps.lock é o $esperado" >&2
 
 bash build/ios/gerar-projeto.sh
+rm -rf build-ios/resultado.xcresult build-ios/capturas
+mkdir -p build-ios
 
 DESTINO="${STARSONIC_DESTINO:-}"
 if [ -z "$DESTINO" ]; then
-    destinos="$(xcodebuild -project ios/StarsonicPhone.xcodeproj -scheme StarsonicPhone -showdestinations 2> /dev/null || true)"
-    if ! DESTINO="$(printf '%s\n' "$destinos" | python3 -I build/ios/escolher_simulador.py)"; then
-        echo "testar: nenhum simulador de iPhone para o $atual" >&2
+    # O serviço dos simuladores (o CoreSimulator) às vezes ainda está subindo no Mac do GitHub, e o -showdestinations
+    # vem sem nenhum: o simctl espera por ele, e o -showdestinations tenta de novo antes de desistir. Sem nenhum, o que
+    # os dois viram vai para o log.
+    xcrun simctl list devices available > build-ios/simuladores.txt 2>&1 || true
+    destinos=""
+    for tentativa in 1 2 3; do
+        destinos="$(xcodebuild -project ios/StarsonicPhone.xcodeproj -scheme StarsonicPhone -showdestinations \
+            2> build-ios/destinos-erro.txt || true)"
+        if DESTINO="$(printf '%s\n' "$destinos" | python3 -I build/ios/escolher_simulador.py)"; then
+            break
+        fi
+        DESTINO=""
+        [ "$tentativa" = 3 ] || sleep 15
+    done
+    if [ -z "$DESTINO" ]; then
+        {
+            echo "testar: nenhum simulador de iPhone para o $atual"
+            echo "testar: o -showdestinations deu:"
+            printf '%s\n' "$destinos"
+            cat build-ios/destinos-erro.txt
+            echo "testar: o simctl deu:"
+            cat build-ios/simuladores.txt
+        } >&2
         exit 3
     fi
 fi
 echo "testar: destino $DESTINO"
-
-rm -rf build-ios/resultado.xcresult build-ios/capturas
-mkdir -p build-ios
 
 # O registrador falso, com o ramal 2001, numa porta livre do 127.0.0.1 (o simulador usa a rede do Mac) e com uma
 # senha sorteada agora. A porta de controle é a última que ele abre: com a linha dela no log, ele está pronto.

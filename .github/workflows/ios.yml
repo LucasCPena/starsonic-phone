@@ -99,11 +99,12 @@ jobs:
           key: ios-deps-v1-${{ hashFiles('build/deps.lock', 'build/ios/build-deps.sh', 'build/ios/comum.sh', 'build/ios/deps_ios.py', 'build/ios/ferramentas.sh') }}
           fail-on-cache-miss: true
 
+      # Uma por arquitetura do Mac: o Node é um para o Intel e outro para o arm64.
       - name: Ferramentas do Mac (CMake, XcodeGen e Node)
         uses: actions/cache@v4
         with:
           path: ~/Library/Caches/starsonic-ferramentas
-          key: ferramentas-v1-${{ hashFiles('build/deps.lock') }}
+          key: ferramentas-v1-${{ runner.arch }}-${{ hashFiles('build/deps.lock') }}
 
       - name: Cache do npm
         uses: actions/cache@v4
@@ -171,11 +172,12 @@ jobs:
           key: ios-deps-v1-${{ hashFiles('build/deps.lock', 'build/ios/build-deps.sh', 'build/ios/comum.sh', 'build/ios/deps_ios.py', 'build/ios/ferramentas.sh') }}
           fail-on-cache-miss: true
 
+      # Uma por arquitetura do Mac: o Node é um para o Intel e outro para o arm64.
       - name: Ferramentas do Mac (CMake, XcodeGen e Node)
         uses: actions/cache@v4
         with:
           path: ~/Library/Caches/starsonic-ferramentas
-          key: ferramentas-v1-${{ hashFiles('build/deps.lock') }}
+          key: ferramentas-v1-${{ runner.arch }}-${{ hashFiles('build/deps.lock') }}
 
       - name: Cache do npm
         uses: actions/cache@v4
