@@ -97,12 +97,30 @@ void IPhoneApp::Start() {
 
 void IPhoneApp::HandleCommand(const std::string& json) { app_->HandleCommand(json); }
 
+void IPhoneApp::ReturnToForeground() {
+    // Sem ligacao e com o caminho servindo (ou ainda sem nenhum aviso dele): o iOS pode ter deixado o socket do motor
+    // sem uso enquanto o app dormia, e o registro pode ter vencido no servidor. Com uma ligacao, nada.
+    const bool idle = engine_->CallCount() == 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (shutdown_ || !started_ || usable_ == false || !idle) return;
+        ++inFlight_;
+    }
+    log_("rede: o app voltou para a frente; os transportes do motor sao refeitos");
+    engine_->HandleIpChange();
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (--inFlight_ == 0) idle_.notify_all();
+}
+
 void IPhoneApp::SetNetworkPath(bool usable) {
     std::vector<std::string> current;
     if (usable) current = config_.localAddresses ? config_.localAddresses() : LocalAddresses();
+    // Sem ligacao, refazer os transportes nao derruba nada (CallCount nunca espera pelo motor).
+    const bool idle = usable && engine_->CallCount() == 0;
     bool offline = false;
     bool online = false;
     bool ipChange = false;
+    bool sameAddresses = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (shutdown_) return;
@@ -119,6 +137,12 @@ void IPhoneApp::SetNetworkPath(bool usable) {
         } else if (current != addresses_) {
             addresses_ = current;   // o caminho que segue, com os enderecos que mudaram (o Wi-Fi para o 4G)
             ipChange = started_;
+        } else if (idle) {
+            // O caminho que segue com os mesmos enderecos, sem ligacao: registra de novo assim mesmo. O aviso anterior
+            // pode ter vindo antes do DNS da rede nova, e o HandleIpChange dele deixou a libre sem servidor de DNS
+            // (spec do iPhone, 15.10, item 3). Com uma ligacao, nada: refazer os transportes a derrubaria.
+            ipChange = started_;
+            sameAddresses = true;
         }
         if (offline || online || ipChange) ++inFlight_;
     }
@@ -132,7 +156,8 @@ void IPhoneApp::SetNetworkPath(bool usable) {
         app_->SetInternet(InternetState::Online);
     }
     if (ipChange) {
-        log_("rede: os enderecos locais mudaram; os transportes do motor sao refeitos");
+        log_(sameAddresses ? "rede: o caminho mudou com os mesmos enderecos; os transportes do motor sao refeitos"
+                           : "rede: os enderecos locais mudaram; os transportes do motor sao refeitos");
         engine_->HandleIpChange();
     }
     std::lock_guard<std::mutex> lock(mutex_);

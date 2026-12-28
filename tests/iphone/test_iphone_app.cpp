@@ -234,21 +234,74 @@ TEST_CASE("IPhoneApp shows no internet on an unusable path and registers again w
         5000));
 }
 
-TEST_CASE("IPhoneApp calls HandleIpChange only when the local addresses change") {
+// O ultimo estado mandado (o que vale agora).
+json LastState(Posts& posts) {
+    const std::vector<std::string> all = posts.All();
+    for (auto it = all.rbegin(); it != all.rend(); ++it) {
+        const json message = json::parse(*it, nullptr, false);
+        if (!message.is_discarded() && message.value("type", "") == "state") return message["state"];
+    }
+    return json();
+}
+
+// Uma ligacao do registrador (o RING), tocando no telefone.
+void Ringing(Rig& rig, const FakeRegistrar& registrar) {
+    REQUIRE(registrar.Control("RING 2001") == std::vector<std::string>{"OK"});
+    REQUIRE(WaitUntil([&] { return LastState(rig.posts)["ligacao"].is_object(); }, 10000));
+}
+
+// O registrador desiste da ligacao (o CANCEL), e o telefone fica sem ligacao.
+void HungUp(Rig& rig, const FakeRegistrar& registrar) {
+    REQUIRE(registrar.Control("HANGUP 2001") == std::vector<std::string>{"OK"});
+    REQUIRE(WaitUntil([&] { return LastState(rig.posts)["ligacao"].is_null(); }, 10000));
+}
+
+TEST_CASE("IPhoneApp registers again on every usable path update when no call is up") {
     FakeRegistrar registrar(kSenhaDeTeste);
     Rig rig;
     std::unique_ptr<IPhoneApp> app = LoggedIn(rig, registrar);
     int before = Accepted(registrar);
     REQUIRE(before >= 1);
-    app->SetNetworkPath(true);   // o primeiro caminho
+    app->SetNetworkPath(true);   // o primeiro caminho: o motor acabou de ler os enderecos ao subir
     std::this_thread::sleep_for(std::chrono::seconds(1));
     CHECK(Accepted(registrar) == before);
-    app->SetNetworkPath(true);   // os mesmos enderecos
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-    CHECK(Accepted(registrar) == before);
+    app->SetNetworkPath(true);   // os mesmos enderecos: o DNS da rede nova pode ter chegado so agora (15.10, item 3)
+    CHECK(WaitUntil([&] { return Accepted(registrar) > before; }, 5000));
+    before = Accepted(registrar);
     rig.SetAddresses({"pdp_ip0 10.1.0.3"});
     app->SetNetworkPath(true);   // o 4G no lugar do Wi-Fi
     CHECK(WaitUntil([&] { return Accepted(registrar) > before; }, 5000));
+}
+
+TEST_CASE("IPhoneApp keeps the transports on a path update with the same addresses during a call") {
+    FakeRegistrar registrar(kSenhaDeTeste);
+    Rig rig;
+    std::unique_ptr<IPhoneApp> app = LoggedIn(rig, registrar);
+    app->SetNetworkPath(true);   // o primeiro caminho
+    Ringing(rig, registrar);
+    const int before = Accepted(registrar);
+    app->SetNetworkPath(true);   // os mesmos enderecos, com a ligacao tocando
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    CHECK(Accepted(registrar) == before);
+    HungUp(rig, registrar);
+    app->SetNetworkPath(true);   // sem a ligacao, o mesmo aviso registra de novo
+    CHECK(WaitUntil([&] { return Accepted(registrar) > before; }, 5000));
+}
+
+TEST_CASE("IPhoneApp registers again when it returns from the background, but not during a call") {
+    FakeRegistrar registrar(kSenhaDeTeste);
+    Rig rig;
+    std::unique_ptr<IPhoneApp> app = LoggedIn(rig, registrar);
+    app->SetNetworkPath(true);   // o primeiro caminho
+    int before = Accepted(registrar);
+    app->ReturnToForeground();   // o iOS pode ter deixado o socket do motor sem uso enquanto o app dormia
+    CHECK(WaitUntil([&] { return Accepted(registrar) > before; }, 5000));
+    Ringing(rig, registrar);
+    before = Accepted(registrar);
+    app->ReturnToForeground();
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    CHECK(Accepted(registrar) == before);
+    HungUp(rig, registrar);
 }
 
 TEST_CASE("IPhoneApp tells the page when it is in front") {
@@ -270,6 +323,8 @@ TEST_CASE("IPhoneApp Shutdown can run twice and the destructor after it") {
     const auto start = std::chrono::steady_clock::now();
     app->Shutdown();
     app->Shutdown();
+    app->ReturnToForeground();   // depois do Shutdown: nada
+    app->SetNetworkPath(true);
     app.reset();
     CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
 }

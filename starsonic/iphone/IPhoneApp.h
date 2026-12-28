@@ -7,8 +7,9 @@
 //
 // A rede (SetNetworkPath): o hospedeiro so diz se o caminho do sistema serve (o NWPathMonitor). Sem caminho, a conta
 // fica "sem internet" (InternetState::NoNetwork); o NoDns nunca vem daqui. O HandleIpChange do motor (que refaz os
-// transportes nos enderecos de agora) roda quando o caminho volta, ou quando os enderecos locais mudam com o caminho
-// servindo: um aviso do sistema sem mudanca de endereco nao refaz os transportes (importa no meio de uma ligacao).
+// transportes nos enderecos de agora) roda quando o caminho volta, quando os enderecos locais mudam com o caminho
+// servindo e, sem ligacao, a cada aviso do sistema (a spec do iPhone, 15.2: o aviso de antes pode ter vindo antes do
+// DNS da rede nova). No meio de uma ligacao, um aviso sem mudanca de endereco nao refaz os transportes.
 #include <condition_variable>
 #include <functional>
 #include <memory>
@@ -56,6 +57,10 @@ public:
     void SetNetworkPath(bool usable);
     // O app na frente (a cena ativa) ou fora dela: o DesktopApp::SetWindowInFront.
     void SetInFront(bool inFront);
+    // O app que volta do segundo plano (a cena que volta para a frente depois de ter saido dela): sem ligacao e com o
+    // caminho servindo, refaz os transportes do motor e registra de novo (o iOS pode ter deixado o socket do motor sem
+    // uso enquanto o app dormia). Antes do Start, depois do Shutdown, sem caminho ou com uma ligacao: nada.
+    void ReturnToForeground();
     // Uma linha do hospedeiro no diagnostico.log (sem senhas).
     void Log(const std::string& line);
     // O DesktopApp::Shutdown, o Stop do agendador e o do motor, nessa ordem (o DesktopApp.h). De novo: nada.
