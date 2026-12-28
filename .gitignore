@@ -6,6 +6,7 @@
 /build-desktop-tests/
 /build-phone/
 /build-phone-baresip/
+/build-iphone-tests/
 /pj-linux/
 /baresip-linux/
 /out*/

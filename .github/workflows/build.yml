@@ -107,6 +107,14 @@ jobs:
           cmake --build build-phone-baresip -j 4
           ctest --test-dir build-phone-baresip --output-on-failure
 
+      # O C++ do app do iPhone (starsonic/iphone): o disco, o diagnóstico, o motor numa thread própria e o app inteiro,
+      # com o mesmo baresip, contra o registrador falso.
+      - name: Testes do C++ do iPhone
+        run: |
+          cmake -S tests/iphone -B build-iphone-tests -DBARESIP_PREFIX="$PWD/baresip-linux"
+          cmake --build build-iphone-tests -j 4
+          ctest --test-dir build-iphone-tests --output-on-failure
+
       # Os testes rodam sem o GITHUB_ACTIONS: os scripts que eles fazem falhar de propósito anotariam erros falsos num
       # job verde.
       - name: Testes dos scripts
