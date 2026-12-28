@@ -37,5 +37,7 @@ final class WebViewController: UIViewController, PageSink, WKNavigationDelegate,
 
     func deliver(_ json: String) {}
 
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {}
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {}
 }
