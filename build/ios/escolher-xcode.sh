@@ -16,6 +16,6 @@ if [ ! -d "$app" ]; then
     falhar "o Xcode $versao não está nesta máquina ($app); os que existem: ${existentes:-nenhum}"
 fi
 sudo xcode-select -s "$app"
-primeira="$(xcodebuild -version | head -n 1)"
+primeira="$(primeira_linha xcodebuild -version)"
 [ "$primeira" = "Xcode $versao" ] || falhar "o xcode-select escolheu $app, mas o xcodebuild diz: $primeira"
 echo "Xcode escolhido: $primeira ($app)"

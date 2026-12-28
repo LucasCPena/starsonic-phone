@@ -25,7 +25,7 @@ arquitetura_do_node() {
 # A ferramenta responde: o executável abre e diz a versão.
 conferir_executavel() {   # conferir_executavel NOME PASTA_BIN
     case "$1" in
-        cmake) "$2/cmake" --version | head -n 1 ;;
+        cmake) primeira_linha "$2/cmake" --version ;;
         xcodegen) "$2/xcodegen" --version ;;
         node) "$2/node" --version ;;
     esac

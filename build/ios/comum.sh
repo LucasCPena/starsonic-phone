@@ -23,6 +23,16 @@ falhar() {   # falhar TEXTO
     exit 1
 }
 
+# A primeira linha do que um programa escreve (ex.: primeira_linha xcodebuild -version, "Xcode 26.3"). Sem o
+# "| head -n 1": o head sai depois da primeira linha, e o programa que ainda escreve morre com o cano fechado (o
+# xcodebuild -version morria assim no Mac do GitHub, com "Broken pipe"). A saída vem inteira, e a primeira linha sai dela.
+primeira_linha() {   # primeira_linha COMANDO...
+    local saida linha=""
+    saida="$("$@")" || return $?
+    read -r linha <<<"$saida" || true
+    printf '%s\n' "$linha"
+}
+
 # Um valor do build/deps.lock pelo caminho de chaves (uma lista sai um item por linha). Ex.: valor_do_lock ios xcode
 valor_do_lock() {
     python3 -I "$RAIZ/build/ios/deps_ios.py" valor "$@"
