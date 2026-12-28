@@ -403,7 +403,7 @@ Num iPhone de verdade, antes de cada versão:
 Cada etapa termina com algo que dá para testar.
 
 1. **O motor com o baresip, no Linux:** passa nos testes da seção 11.2. Não precisa do Mac nem da Apple. Se der muito errado, a licença comercial do PJSIP volta a ser a saída. Feita em 30/10/2026 (seção 15).
-2. **O app no iPhone, com o app aberto:** entra, liga, recebe e faz todas as funções da seção 4. Instalado pelo Xcode num iPhone de teste, pode começar antes da conta paga da Apple. A parte 1, o modo iPhone da interface e do núcleo, no Linux, foi feita em 30/10/2026 (seção 16); a parte 2 é o app em Swift.
+2. **O app no iPhone, com o app aberto:** entra, liga, recebe e faz todas as funções da seção 4. Instalado pelo Xcode num iPhone de teste, pode começar antes da conta paga da Apple. A parte 1, o modo iPhone da interface e do núcleo, no Linux, foi feita em 30/10/2026 (seção 16); a parte 2 é o app em Swift, em três planos: a base do app (feita em 28/12/2026, seção 17), as ligações e o resto das telas.
 3. **O push:** a ligação com o app fechado (seção 7.4). Precisa da conta da Apple, do certificado e do manual da plataforma. O teste vai pelo TestFlight.
 4. **A publicação:** a revisão da Apple e a App Store.
 
@@ -666,3 +666,75 @@ Esta seção guarda:
   - o `desktop_tests`, com 322;
   - o `phone_tests` e o `call_controller_tests`.
 - **No CI do Windows,** a primeira abertura do WebView2 leva uns 18 s, e uma vez passou dos 30 s que o teste de fumaça espera. Na repetição, passou.
+
+## 17. Como ficou (etapa 2, parte 2: a base do app)
+
+A parte 2 da etapa 2 (o app em Swift) vem em três planos: a base do app, as ligações e o resto das telas. O primeiro, a base, terminou em 28/12/2026, pelo plano `docs/superpowers/plans/2026-12-28-iphone-base-do-app.md`, no ramo `iphone-base-do-app`. O app do iPhone existe e abre no simulador:
+
+- as bibliotecas das ligações (a libre, o baresip com os módulos, a libg722 e o Opus), num XCFramework com o aparelho (arm64) e o simulador (arm64 e x86_64), montado pelo `build/ios/build-deps.sh`;
+- o C++ do iPhone (`starsonic/iphone/`: o disco, o diagnóstico, o motor numa thread própria e o `IPhoneApp`), testado no Linux contra o registrador falso, e compilado no Xcode junto com o núcleo de sempre;
+- o projeto do Xcode (`ios/project.yml`, pelo XcodeGen), o hospedeiro em Swift (as cenas, o WKWebView com o `starsonic-app://app`, a ponte, o cifrador com a chave no Keychain, a pasta de dados e o monitor de rede) e o Objective-C++ que leva o núcleo ao Swift (`ios/Bridge/SSCore.mm`);
+- o workflow `ios`, nos Macs do GitHub: as bibliotecas (num cache), o XCTest no simulador x86_64 (o do Mac Intel da Starsonic), com o Entrar de verdade contra o registrador falso e a captura da tela Entrar, a marca e o build para o simulador arm64 (o dos Macs com Apple Silicon).
+
+O contrato do hospedeiro com a página é a seção "O hospedeiro do iPhone" do `docs/ponte-windows.md`. O Windows e o Android não mudam: só os filtros de caminho dos workflows `build` e `android`. O roteiro do aparelho é o `docs/teste-manual-ios.md`.
+
+### 17.1 As escolhas
+
+Cada uma com o que custa se estiver errada.
+
+1. **A parte 2 em três planos** (a base, as ligações e o resto das telas), e não num só. Cada plano termina com o app testado no simulador. Custo: nenhum; muda só a ordem do trabalho.
+2. **O projeto do Xcode sai de um texto** (`ios/project.yml`, pelo XcodeGen 2.49.1). O `.xcodeproj` gerado fica fora do Git. Custo: uma ferramenta a mais no Mac, que o script baixa e confere sozinho.
+3. **As ferramentas do Mac pelo script** (`build/ios/ferramentas.sh`): o CMake 4.5.2, o XcodeGen 2.49.1 e o Node 22.24.0, nas versões e nos SHA-256 do `build/deps.lock`. No Mac da Starsonic basta o Xcode 26.3. Custo: uns 140 MB baixados uma vez por Mac.
+4. **A cifra do SRTP é a da Apple** (a libre com o CommonCrypto, sem o OpenSSL). O `AES_CM_128_HMAC_SHA1_80` e o `_32` funcionam como no Linux; as suítes `AEAD_AES_*_GCM` não. Numa oferta com o GCM primeiro, o módulo `srtp` pula para a linha seguinte; uma oferta só com o GCM fica sem SRTP, o que o `srtp=opcional` do perfil aceita. Custo: o OpenSSL entra depois, num script a mais, se uma central só oferecer o GCM.
+5. **Um XCFramework só** (`StarsonicDeps.xcframework`, as quatro bibliotecas num `.a` por fatia), com os cabeçalhos ao lado (`ios/Dependencias/include`). O build confere os módulos de cada fatia contra o `build/deps.lock`. Custo: nenhum.
+6. **O C++ do iPhone em `starsonic/iphone/`, testado no Linux:** o ciclo no Linux leva um minuto, e o do GitHub, uns 15. O Swift só embrulha. Custo: uma camada a mais entre o Swift e o `DesktopApp`.
+7. **O caminho da rede:** o hospedeiro só diz se o caminho serve; o `IPhoneApp` compara os endereços locais e chama o `HandleIpChange` quando eles mudam ou quando o caminho volta. Custo: um Wi-Fi novo com o mesmo endereço do anterior não refaz os transportes; a renovação seguinte do registro o pega.
+8. **A chave do cifrador:** AES-GCM de 256 bits (o CryptoKit), no Keychain com o `AfterFirstUnlockThisDeviceOnly`. Ela só nasce com o `errSecItemNotFound`; qualquer outro erro devolve "não deu" e não cria outra. Custo: com o Keychain trancado, o app pede a senha de novo; ela não se perde.
+9. **O GitHub usa o Xcode 26.3,** o do Mac da Starsonic. Se a imagem não tiver um simulador para ele, os testes rodam no Xcode padrão da imagem, com um aviso no resumo do run. Os testes rodam no simulador x86_64 (o do Mac Intel), e um segundo job compila para o simulador arm64 (no plano, era o contrário; ver os Macs do GitHub, abaixo). Custo: o dia em que a imagem tirar o 26.3, o workflow falha com a lista dos Xcode que existem, e o `deps.lock` muda.
+10. **Nos testes do Xcode, o app não sobe o núcleo:** cada teste sobe e desce o dele (o laço da libre é um por processo). Custo: nenhum para quem usa.
+11. **A abertura e o ícone repetem o Android:** o símbolo sobre o `#070B18`, e o ícone do ícone adaptável (o símbolo a 66% sobre o `#383881`, em 1024×1024 sem transparência), as duas saídas do `branding/fontes/gerar_marca.py`. Custo: duas imagens geradas de novo.
+12. **O núcleo é do app, e a página é da cena.** Custo: nenhum; o iOS pode desconectar a cena em segundo plano, e ela volta sem derrubar o registro.
+
+As decisões tomadas durante a construção:
+
+- **Os caches do Windows e do Android, uma vez.** A chave `ios` no `build/deps.lock` muda as chaves dos caches que levam o `deps.lock` inteiro (as dependências do Windows, o `pj-linux` e o `android-deps` do Android e o `baresip-linux`). Custo: os builds seguintes do Windows (uns 13 min) e do Android refazem as dependências, e de novo a cada mudança da chave `ios`.
+- **O vídeo nunca chega ao motor do iPhone.** O `RoomAdd` e o `SetCamera` do `EngineRunner` devolvem a recusa na hora, sem chamar o motor, como o resto do vídeo, que o iPhone não tem. Custo: nenhum; o núcleo no iPhone recusa os pedidos de vídeo antes.
+- **O stub do TLS da libre.** A libre 4.12.0 sem o OpenSSL não compila o `src/tls/stub.c` no Apple (o `CMakeLists.txt` dela só põe o aes e o hmac da Apple), e o `ua.c` do baresip chama o `tls_add_certf` sempre: o link do app falhava assim que o motor entrou nele. O `build-deps.sh` põe o stub no `CMakeLists.txt` da libre (o `deps_ios.py stub-tls`, que falha alto se o arquivo mudar numa versão nova) e confere o `tls_add_certf` em cada fatia. O stub devolve "não implementado", e nada o chama: o motor abre só o UDP e o TCP (o `ua_init` sem o TLS), e o `tls_add_certf` só roda numa conta com certificado, que o app não cria. Custo: a cada versão nova da libre, conferir se o stub ainda é preciso.
+- **O `MACOSX_BUNDLE` desligado** nos quatro projetos do `build-deps.sh`: o CMake o liga sozinho no iOS, e o `install` do executável do baresip (que nem é compilado) parava o configure. Custo: nenhum.
+- **A primeira linha do `xcodebuild -version`** sai da saída inteira (a função `primeira_linha` do `build/ios/comum.sh`), sem o `| head -n 1`: com o cano fechado pelo `head`, o `xcodebuild` morria às vezes ("Broken pipe"). Custo: nenhum.
+- **Os Macs do GitHub.** Os Macs arm64 do GitHub ficaram sem vaga ("not acquired") duas vezes seguidas no meio do trabalho. As bibliotecas e os testes passaram para o `macos-26-intel`, no simulador x86_64 (o do Mac Intel da Starsonic), e o segundo job passou a compilar o simulador arm64 (o dos Macs com Apple Silicon) no `macos-26`. O cache das ferramentas do Mac ganhou a arquitetura na chave (o Node de um é o errado no outro). O `testar.sh` chama o `simctl` antes do `-showdestinations` e tenta de novo, porque o serviço dos simuladores às vezes ainda está subindo; sem simulador, ele sai com o código 3 e mostra o que o Xcode viu. Custo: os Macs Intel do GitHub acabam com o macOS 26; quando saírem, os testes voltam ao `macos-26`.
+- **A marca também quando um teste falha:** o `check_branding` roda em todo build montado. Custo: um build que nem montou mostra duas falhas.
+- **As portas do registrador falso** saem de um script próprio (`build/ios/portas_livres.py`), e não de um texto dentro do `$(...)`, que o bash 3.2 do macOS lê errado. Custo: nenhum.
+- **A área segura vem do hospedeiro.** No simulador do iOS 26.2, o `env(safe-area-inset-*)` da página ficou em 0 com o `viewport-fit=cover` (o WKWebView com o `safeAreaInsets` 62 e 34, e o cabeçalho embaixo do relógio): é o bug 301108 do WebKit. O hospedeiro põe o `safeAreaInsets` do UIKit nas variáveis `--safe-*` do `:root` (o app.css já as lê, e os testes do Playwright as trocam do mesmo jeito), antes de o logo sair; o `AppFlowTests` confere o padding da janela da página contra a área segura. Custo: nenhum; se o WebKit voltar a dar o env, o valor é o mesmo.
+- **A ponte só ouve o quadro principal:** uma mensagem de um quadro interno (o do chat, pelo `frame-src` do CSP) não vai ao núcleo, além da que não é texto. Custo: um quadro interno que precisasse mandar um comando ao núcleo não conseguiria; nenhum precisa.
+- **Os testes de 404 com um controle de 200:** cada teste do 404 do endereço do app confere também um arquivo que dá 200, para não passar num tratador que só responde 404. Custo: nenhum.
+- **A marca do iPhone pelo `gerar_marca.py ios`**, com o `STARSONIC_CHROMIUM` para apontar o Chromium que desenha as imagens. Sem argumento, ele faz o mesmo de antes. Custo: nenhum.
+
+### 17.2 O que o aparelho confere
+
+O simulador não troca de rede de verdade, não tem rede só IPv6 e não tem o Keychain trancado de um iPhone recém-ligado. Por isso, no iPhone (o `docs/teste-manual-ios.md`):
+
+- a instalação, a abertura sem tela branca, a tela só em pé e nada embaixo do entalhe;
+- o Entrar em UDP e em TCP, a conta gravada que registra de novo sem a senha depois de o app ser fechado, e o Sair;
+- os itens 1 a 3 da 15.10: a troca de rede de verdade (o Wi-Fi para o 4G e de volta, e o modo avião), a rede só IPv6 e a central pelo nome depois de uma troca;
+- o diagnóstico: a proteção da pasta (`dados: protecao NSFileProtectionCompleteUntilFirstUserAuthentication`), o User-Agent `Starsonic Phone iOS/1.0.0` e nenhuma senha;
+- a página que o iOS mata em segundo plano, e o Safari do Mac inspecionando a página do build Debug;
+- da 16.5, o que já vale: o toque nas bordas das áreas de 44 px no iOS 16.0 a 16.3, o `:hover` preso e os avisos de licença.
+
+### 17.3 O que os planos 2 e 3 ligam
+
+- **As ligações (plano 2):** o CallKit, a `AVAudioSession`, o `audiounit` carregado pelo motor junto com a sessão de áudio e o áudio só depois do `didActivate` do CallKit, o microfone e o pedido dele, a proximidade, a escolha de áudio (o `SetAudioRoute` e o `chooseAudioRoute`), os bipes (o `keyTone` e o `endBeep`), a perdida (o `missedCall`) e o `OpenRecents`. Também a "fonte de silêncio" da 15.5 e os itens 4 a 6 da 15.10. Até lá, o app registra, mas não faz nem recebe ligações.
+- **O resto das telas (plano 3):** a agenda (o `SetAgenda`, o `readAgenda` e o `allowContacts`), os avisos e os arquivos do chat, a localização (o `chatRequest`, o GPS e a vigia), o Enviar diagnóstico e os Ajustes do app.
+- **O push (etapa 3)** e a publicação (etapa 4).
+
+### 17.4 Para depois
+
+- **A revisão final do ramo inteiro** vem depois desta seção (17.5): os pontos menores que ela adiar entram aqui.
+- **Os testes da interface que às vezes falham no GitHub** (da etapa anterior, não deste plano): o `tests/chat/iphone-lista-da-empresa.spec.ts` ("the same version sends nothing and only moves the read time") e o `tests/ios-localizacao.spec.ts` ("the explanation lets the person through when the core does not confirm the Continuar") falharam uma vez cada em cerca de 1.900 casos, e passaram na repetição. Aqui, 120 rodadas do primeiro passaram.
+
+### 17.5 O processo
+
+- **Oito tarefas numa sessão só,** no ramo `iphone-base-do-app` (o `main` só recebe com a palavra do responsável), com os testes primeiro em cada uma: o vermelho visto antes do verde. O C++ do iPhone foi testado no Linux (o `iphone_tests`, com 24 casos, contra o registrador falso), e o Swift no Mac do GitHub (o XCTest, com 36 casos e o Entrar de verdade contra o registrador falso, mais o build do simulador arm64 e a marca).
+- **Os Macs do GitHub:** cada verificação levou de 15 minutos a uma hora, quase tudo na fila, e os arm64 ficaram sem vaga duas vezes. Para poupar idas e voltas, o verde de uma tarefa e o vermelho da seguinte foram juntos, no mesmo envio.
+- **Os consertos no caminho** (17.1): o configure do baresip com o `MACOSX_BUNDLE`, o `xcodebuild -version` com o cano fechado, o serviço dos simuladores que demora a subir, o Node no cache da outra arquitetura e o stub do TLS da libre.
+- **A revisão final do ramo inteiro,** por um revisor de fora, vem depois das oito tarefas; o que ela achou entra aqui.

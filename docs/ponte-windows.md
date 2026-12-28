@@ -1657,3 +1657,63 @@ O chat não está nesta lista desde o iPhone 1.0: ver "O chat no iPhone".
 com a linha `comando recusado no modo Windows: <nome>`, e o `openExternal` continua recusando o `tel:`. As entradas da
 localização (`SetLocationAccess`, `LocationFixArrived` e `LocationWake`) só deixam a linha
 `localizacao: recusada no modo Windows`.
+
+## O hospedeiro do iPhone
+
+O app do iPhone (ios/, spec do iPhone, seções 6.1 e 6.4; a base do app, etapa 2, parte 2, plano 1) mostra a `windows/ui`
+montada (a pasta `ui/` do pacote) num WKWebView e leva cada comando ao `DesktopApp` pelo `IPhoneApp`
+(`starsonic/iphone/IPhoneApp.h`), que o Objective-C++ do `ios/Bridge/SSCore.mm` embrulha para o Swift. O contrato da
+página é o mesmo do Windows: o que muda é só quem a hospeda.
+
+- **A origem:** a página vem de `starsonic-app://app` (o `index.html`; o `/` também vale o `index.html`), a origem que o
+  servidor do chat 0.6.0 já aceita. Quem serve é o `AppSchemeHandler` (`ios/Starsonic/Web/AppSchemeHandler.swift`),
+  com a resposta inteira, o `Content-Length` e o `Cache-Control: no-store`. Os tipos: `html`, `js`, `css` e `txt` com o
+  `charset=utf-8`; `json`, `svg`, `png`, `woff2`, `wav` e `ico`; o resto como `application/octet-stream`. **Nada fora da
+  pasta `ui`:** um caminho que, decodificado e padronizado, sai dela (`..`, também como `%2e%2e`), outro host, uma
+  pasta ou um arquivo que não existe dá 404, sem corpo. O app nunca serve o `Info.plist`, o `perfil.ini` ou outro
+  arquivo do pacote. A página é um contexto seguro (o `crypto.subtle` existe).
+- **A navegação:** no quadro principal, só o `starsonic-app://app`. Um link para fora é cancelado: os links de fora vão
+  pelo `openExternal` do núcleo (a lista do iPhone, com o `tel:` do suporte). Os quadros internos seguem o CSP da
+  página, e nenhuma janela nova abre.
+- **O objeto da ponte** (`ios/Starsonic/Web/BridgeScript.swift`, no começo do documento, só no quadro principal):
+  o `window.chrome.webview` com o `postMessage`, o `addEventListener` e o `removeEventListener`. O texto JSON vai nos
+  dois sentidos:
+  - o `postMessage(mensagem)` manda o `JSON.stringify(mensagem)` ao tratador `starsonic`, e o hospedeiro o passa ao
+    núcleo como está (o `HandleCommand`). Uma mensagem que não é texto, ou que vem de outro quadro, fica fora;
+  - o hospedeiro entrega cada mensagem do núcleo como texto, pelo `window.__starsonicRecebe(texto)`: cada ouvinte do
+    `message` recebe `{ data: texto }`, como o `event.data` do WebView2 que o `bridge.ts` lê. Um ouvinte que lança não
+    impede os outros;
+  - só o evento `message` existe: o `addEventListener` de outro tipo (o `sharedbufferreceived` do vídeo do Windows) não
+    guarda nada, e o ouvinte nunca roda.
+- **O pronto:** o script vigia o `body[data-pronto]` (o primeiro `state` desenhado) e avisa o hospedeiro pelo tratador
+  `starsonicPronto`. Até lá, o logo da abertura fica por cima e o WKWebView, escondido; depois, o logo sai.
+- **A área segura:** o hospedeiro põe a área segura do iPhone (o relógio e a ilha em cima, a barra de voltar ao início
+  embaixo; o `safeAreaInsets` do UIKit) nas variáveis `--safe-top`, `--safe-right`, `--safe-bottom` e `--safe-left` do
+  estilo do `:root`, que o app.css do modo iPhone usa. Ele as põe quando a página termina de carregar, quando a área
+  muda e antes de o logo sair (o pronto espera a resposta). Elas valeriam o `env(safe-area-inset-*)` com o
+  `viewport-fit=cover`, mas o WebKit do iOS 26 deixa o env em 0; o valor do UIKit vale sempre (o mesmo jeito dos testes
+  do Playwright, que trocam essas variáveis porque o Chromium não tem o entalhe).
+- **Uma mensagem antes da página:** o `deliver` que chega com a página ainda carregando (o `__starsonicRecebe` ainda
+  não existe) cai sem problema. O `ready` da página traz o estado inteiro.
+- **A página que o iOS mata:** com o processo da página morto em segundo plano, o logo volta por cima, a página carrega
+  de novo e manda o `ready` outra vez, que traz o estado inteiro. O registro e a ligação continuam no núcleo.
+- **As cenas:** o núcleo é do app (um por processo); a página é da cena. Cada cena que conecta ganha uma página nova,
+  que pede o estado com o `ready`. A cena ativa é a janela na frente (o `SetInFront(true)`, que dá o
+  `{"v":1,"type":"janela","frente":true}`); a cena que deixa de ficar ativa, o `SetInFront(false)`.
+- **Os ganchos ligados neste plano** (o `DesktopHooks`): o `post` (para a página da cena, na fila principal), o `log` e o
+  `openUrl` (o `UIApplication.open`, na fila principal; um endereço que não lê fica fora, com uma linha no
+  diagnóstico). O `log` escreve no `diagnostico.log` da pasta de dados, no formato do Windows: a data e a hora com os
+  milissegundos, uma linha por registro, sem senhas e sem contatos (o `LogRedaction`), e o arquivo passa a `.1` depois
+  de 1 MB. Os outros ganchos (o áudio, os bipes, a perdida, a agenda, os avisos e os arquivos do chat, a localização e
+  o Enviar diagnóstico) ficam para os planos 2 e 3; um gancho vazio não faz nada.
+- **A rede:** o hospedeiro só diz ao núcleo se o caminho do sistema serve (o `NWPathMonitor`, a cada troca de caminho:
+  o `SetNetworkPath`). Só o caminho `unsatisfied` é sem rede: a conta fica "sem internet" (o `NoNetwork`). O
+  `requiresConnection` (uma VPN sob demanda) conta como rede, e o `NoDns` nunca vem do iPhone. O `IPhoneApp` decide o
+  resto: compara os endereços locais (o `getifaddrs`, sem o loopback e sem os link-local) com os da última vez e refaz
+  os transportes do motor (o `HandleIpChange`) quando o caminho volta ou quando os endereços mudam. Um aviso do sistema
+  sem mudança de endereço não refaz os transportes (importa no meio de uma ligação).
+- **Os dados:** a pasta `Starsonic` da Application Support do app, com a proteção "até o primeiro desbloqueio" (as
+  contas, os Recentes, as configurações e o diagnóstico). A senha fica cifrada pelo `SecretCipher` do núcleo, com a
+  chave no Keychain (AES-GCM de 256 bits, que abre depois do primeiro desbloqueio, só neste aparelho e sem ir para o
+  backup). Com o Keychain trancado, o cifrador não abre e nunca cria outra chave: o app pede a senha de novo, e a
+  guardada volta a abrir depois do desbloqueio.
