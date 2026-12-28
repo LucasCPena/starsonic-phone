@@ -122,8 +122,9 @@ final class Box<Value> {
     }
 }
 
-/// O resultado de um JavaScript na página (nil: erro, `undefined` ou o prazo).
-func evaluate(_ webView: WKWebView, _ script: String, timeout: TimeInterval = 5) -> Any? {
+/// O resultado de um JavaScript na página (nil: erro, `undefined` ou o prazo). O prazo é largo: no Mac Intel do GitHub, o
+/// processo da página às vezes demora a responder.
+func evaluate(_ webView: WKWebView, _ script: String, timeout: TimeInterval = 15) -> Any? {
     let result = Box<Any?>(nil)
     let done = Box(false)
     webView.evaluateJavaScript(script) { value, _ in

@@ -5,7 +5,8 @@ import XCTest
 
 /// A ponte com a página de teste (Fixtures/ponte-teste) e um núcleo falso: o objeto com a forma do
 /// window.chrome.webview antes dos scripts da página, os comandos como texto, as mensagens como texto, a abertura, o
-/// processo da página que morre (Review Focus 3), o contexto seguro e a navegação para fora.
+/// processo da página que morre (Review Focus 3), o contexto seguro e a navegação para fora. Os prazos são largos: no
+/// Mac Intel do GitHub, a página às vezes leva mais de 10 s para abrir.
 final class BridgeTests: XCTestCase {
     private let link = FakeLink()
     private var controller: WebViewController?
@@ -34,7 +35,7 @@ final class BridgeTests: XCTestCase {
     /// A tela, depois de a página de teste mandar o `ready`.
     private func loadedPage() throws -> WebViewController {
         let controller = try XCTUnwrap(self.controller)
-        XCTAssertTrue(waitUntil(timeout: 10) { self.link.sent.contains(Self.ready) }, "a página não mandou o ready")
+        XCTAssertTrue(waitUntil(timeout: 30) { self.link.sent.contains(Self.ready) }, "a página não mandou o ready")
         return controller
     }
 
@@ -60,14 +61,14 @@ final class BridgeTests: XCTestCase {
     func testTheHostDeliversMessagesAsText() throws {
         let controller = try loadedPage()
         controller.deliver(Self.state)
-        XCTAssertTrue(waitUntil(timeout: 5) { self.echoes().contains(Self.state) })
+        XCTAssertTrue(waitUntil(timeout: 15) { self.echoes().contains(Self.state) })
         XCTAssertEqual(evaluate(controller.webView, "window.__recebidas[0].tipo") as? String, "string")
     }
 
     func testOnlyMessageListenersAreCalled() throws {
         let controller = try loadedPage()
         controller.deliver(Self.state)
-        XCTAssertTrue(waitUntil(timeout: 5) { self.echoes().contains(Self.state) })
+        XCTAssertTrue(waitUntil(timeout: 15) { self.echoes().contains(Self.state) })
         XCTAssertEqual((evaluate(controller.webView, "window.__chamadasDoBuffer") as? NSNumber)?.intValue, 0)
     }
 
@@ -80,7 +81,7 @@ final class BridgeTests: XCTestCase {
         XCTAssertFalse(controller.isReady)
 
         controller.deliver(Self.state)
-        XCTAssertTrue(waitUntil(timeout: 5) { controller.isReady })
+        XCTAssertTrue(waitUntil(timeout: 15) { controller.isReady })
         XCTAssertTrue(controller.splash.isHidden)
         XCTAssertEqual(controller.webView.alpha, 1)
         XCTAssertEqual(readyCalls, 1)
@@ -89,16 +90,16 @@ final class BridgeTests: XCTestCase {
     func testWebContentCrashReloadsBehindTheLogo() throws {
         let controller = try loadedPage()
         controller.deliver(Self.state)
-        XCTAssertTrue(waitUntil(timeout: 5) { controller.isReady })
+        XCTAssertTrue(waitUntil(timeout: 15) { controller.isReady })
 
         controller.webViewWebContentProcessDidTerminate(controller.webView)
         XCTAssertFalse(controller.splash.isHidden)
         XCTAssertFalse(controller.isReady)
-        XCTAssertTrue(waitUntil(timeout: 10) { self.link.sent.filter { $0 == Self.ready }.count == 2 },
+        XCTAssertTrue(waitUntil(timeout: 30) { self.link.sent.filter { $0 == Self.ready }.count == 2 },
                       "a página não carregou de novo")
 
         controller.deliver(Self.state)
-        XCTAssertTrue(waitUntil(timeout: 5) { controller.isReady })
+        XCTAssertTrue(waitUntil(timeout: 15) { controller.isReady })
         XCTAssertTrue(controller.splash.isHidden)
     }
 
