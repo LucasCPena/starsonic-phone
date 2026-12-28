@@ -250,11 +250,11 @@ TEST_CASE("failed parse leaves output untouched") {
     CHECK(profile.account.transport == Transport::Tcp);
 }
 
-TEST_CASE("CodecsToMicrosip maps names in order") {
+TEST_CASE("CodecsToAudioCodecs maps names in order") {
     const std::vector<std::wstring> codecs = {L"opus", L"G722", L"PCMA", L"PCMU", L"G729"};
-    CHECK(CodecsToMicrosip(codecs) == L"opus/48000/2 G722/16000/1 PCMA/8000/1 PCMU/8000/1 G729/8000/1");
+    CHECK(CodecsToAudioCodecs(codecs) == L"opus/48000/2 G722/16000/1 PCMA/8000/1 PCMU/8000/1 G729/8000/1");
     const std::vector<std::wstring> reversed = {L"PCMU", L"PCMA"};
-    CHECK(CodecsToMicrosip(reversed) == L"PCMU/8000/1 PCMA/8000/1");
+    CHECK(CodecsToAudioCodecs(reversed) == L"PCMU/8000/1 PCMA/8000/1");
 }
 
 TEST_CASE("real branding file is valid") {

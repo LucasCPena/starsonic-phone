@@ -54,6 +54,6 @@ struct ParseResult {
 // alterado.
 ParseResult ParseProfile(const std::wstring& text, Profile* out);
 // Nomes normalizados (opus, G722, PCMA, PCMU, G729) → lista de codecs do MicroSIP.
-std::wstring CodecsToMicrosip(const std::vector<std::wstring>& codecs);
+std::wstring CodecsToAudioCodecs(const std::vector<std::wstring>& codecs);
 
 }  // namespace starsonic

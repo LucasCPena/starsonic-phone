@@ -25,7 +25,7 @@ struct PjAccountSettings {
 PjAccountSettings ToPjAccount(const AccountFields& account);
 
 // Os nomes do pjsua (id do codec: nome/taxa/canais) na ordem do perfil, pela mesma tabela de
-// CodecsToMicrosip; nomes fora da tabela ficam de fora. Não olha o que o build do PJSIP traz.
+// CodecsToAudioCodecs; nomes fora da tabela ficam de fora. Não olha o que o build do PJSIP traz.
 std::vector<std::string> CodecIds(const std::vector<std::wstring>& profileCodecs);
 
 // Os servidores STUN do perfil (stun= em [geral]; vazio = sem STUN), como o MicroSIP os lê

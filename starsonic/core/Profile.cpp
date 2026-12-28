@@ -290,7 +290,7 @@ ParseResult ParseProfile(const std::wstring& text, Profile* out) {
     return parser.Run(text, out);
 }
 
-std::wstring CodecsToMicrosip(const std::vector<std::wstring>& codecs) {
+std::wstring CodecsToAudioCodecs(const std::vector<std::wstring>& codecs) {
     std::wstring out;
     for (const std::wstring& name : codecs) {
         for (const CodecName& codec : kCodecs) {

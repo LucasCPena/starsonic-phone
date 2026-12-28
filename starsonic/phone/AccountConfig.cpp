@@ -37,7 +37,7 @@ PjAccountSettings ToPjAccount(const AccountFields& account) {
 std::vector<std::string> CodecIds(const std::vector<std::wstring>& profileCodecs) {
     std::vector<std::string> ids;
     for (const std::wstring& name : profileCodecs) {
-        const std::wstring id = CodecsToMicrosip(std::vector<std::wstring>(1, name));
+        const std::wstring id = CodecsToAudioCodecs(std::vector<std::wstring>(1, name));
         if (!id.empty()) ids.push_back(WideToUtf8(id));
     }
     return ids;

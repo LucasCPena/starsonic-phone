@@ -183,7 +183,7 @@ bool EnforceAccount(AccountFields* account, const AccountProfile& profile) {
 }
 
 void EnforceGlobal(GlobalFields* globals, const GlobalProfile& profile) {
-    globals->audioCodecs = CodecsToMicrosip(profile.codecs);
+    globals->audioCodecs = CodecsToAudioCodecs(profile.codecs);
     globals->stun = profile.stun;
     globals->enableStun = !profile.stun.empty();
     globals->dtmfMethod = static_cast<int>(profile.dtmf);
