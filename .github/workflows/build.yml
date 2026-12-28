@@ -18,6 +18,12 @@ on:
       - 'video-servidor/**'
       - 'docs/video-*.md'
       - '.github/workflows/video*.yml'
+      # O app do iPhone (Swift e o projeto do Xcode) tem o próprio workflow (ios), num Mac; não compila o Windows. O
+      # C++ dele (starsonic/iphone) não está aqui: os testes dele rodam no core-tests.
+      - 'ios/**'
+      - 'build/ios/**'
+      - '.github/workflows/ios.yml'
+      - 'docs/teste-manual-ios.md'
   pull_request:
   workflow_dispatch:   # com versão: build de versão completo (com o código-fonte), sem publicar
     inputs:

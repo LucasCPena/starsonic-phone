@@ -18,3 +18,9 @@ __pycache__/
 *.jks
 *.keystore
 *.p12
+# O app do iPhone: as bibliotecas do build/ios/build-deps.sh, o projeto que o XcodeGen gera (o ios/project.yml é a
+# fonte), o que é de cada Mac (o time da Apple e o identificador de teste) e os builds e os resultados dos testes.
+/ios/Dependencias/
+/ios/StarsonicPhone.xcodeproj/
+/ios/Config/Local.xcconfig
+/build-ios/

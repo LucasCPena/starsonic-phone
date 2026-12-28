@@ -1,0 +1,81 @@
+name: ios
+
+# O app do iPhone (spec do iPhone, 9.3) num Mac do GitHub, grátis enquanto o repositório for público: as bibliotecas
+# das ligações num XCFramework (num cache), o app compilado para o simulador e os testes do XCTest. Nada é assinado
+# com uma conta da Apple e nenhum segredo é usado: no simulador, o Xcode só assina para rodar ali.
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'ios/**'
+      - 'build/ios/**'
+      - 'build/deps.lock'
+      - 'starsonic/**'
+      - 'branding/**'
+      - 'windows/ui/**'
+      - 'tests/smoke/fake_registrar.py'
+      - 'tests/python/test_*_ios.py'
+      - 'tests/python/test_branding_assets.py'
+      - 'build/check_branding.py'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'build/ios/**'
+      - 'build/deps.lock'
+      - 'starsonic/**'
+      - 'branding/**'
+      - 'windows/ui/**'
+      - 'tests/smoke/fake_registrar.py'
+      - 'tests/python/test_*_ios.py'
+      - 'tests/python/test_branding_assets.py'
+      - 'build/check_branding.py'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bibliotecas:
+    name: Bibliotecas do iPhone (XCFramework)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode do deps.lock
+        run: bash build/ios/escolher-xcode.sh
+
+      - name: Testes dos scripts do iPhone
+        run: python3 -m unittest discover -s tests/python -p 'test_*_ios.py' -v
+
+      # A chave muda com o deps.lock (as versões e o Xcode) e com os scripts que montam as bibliotecas.
+      - name: Restaurar as bibliotecas
+        id: deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ios/Dependencias
+          key: ios-deps-v1-${{ hashFiles('build/deps.lock', 'build/ios/build-deps.sh', 'build/ios/comum.sh', 'build/ios/deps_ios.py', 'build/ios/ferramentas.sh') }}
+
+      - name: Compilar as bibliotecas
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: bash build/ios/build-deps.sh "$RUNNER_TEMP/ios-deps" ios/Dependencias
+
+      - name: Guardar as bibliotecas
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ios/Dependencias
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
+
+      - name: Publicar os logs das bibliotecas
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-bibliotecas-ios
+          path: ${{ runner.temp }}/ios-deps/logs
+          if-no-files-found: ignore

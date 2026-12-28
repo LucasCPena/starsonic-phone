@@ -26,6 +26,9 @@ on:
       - 'build/deps.lock'
       - 'branding/**'
       - '.github/workflows/android*.yml'
+      # O C++ e os testes em Python só do iPhone não entram no Android.
+      - '!starsonic/iphone/**'
+      - '!tests/python/test_*_ios.py'
   pull_request:
     paths:
       - 'android/**'
@@ -45,6 +48,9 @@ on:
       - 'build/deps.lock'
       - 'branding/**'
       - '.github/workflows/android*.yml'
+      # O C++ e os testes em Python só do iPhone não entram no Android.
+      - '!starsonic/iphone/**'
+      - '!tests/python/test_*_ios.py'
   workflow_dispatch:
     inputs:
       version:

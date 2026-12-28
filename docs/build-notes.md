@@ -1,6 +1,6 @@
-# Notas do build no Windows e no Linux
+# Notas do build no Windows, no Linux e no Mac
 
-Como o Starsonic Phone é compilado e o que precisou de ajuste para o workflow ficar verde. A primeira parte é do app novo (a partir da 0.1.0: `windows/app` e `windows/ui`); a segunda, do app antigo (a série 0.0.1, o MicroSIP), que continua compilando enquanto `microsip/` existir; a terceira, do motor de ligações com o baresip (o do iPhone), que por enquanto só é compilado no Linux, para os testes; a quarta, do vídeo do PJSIP (o do Windows e o dos testes do motor no Linux); a quinta, dos patches que a PJSIP leva nos três builds que a compilam; a sexta, do FreeSWITCH do servidor de vídeo das reuniões com link.
+Como o Starsonic Phone é compilado e o que precisou de ajuste para o workflow ficar verde. A primeira parte é do app novo (a partir da 0.1.0: `windows/app` e `windows/ui`); a segunda, do app antigo (a série 0.0.1, o MicroSIP), que continua compilando enquanto `microsip/` existir; a terceira, do motor de ligações com o baresip (o do iPhone), que por enquanto só é compilado no Linux, para os testes; a quarta, do vídeo do PJSIP (o do Windows e o dos testes do motor no Linux); a quinta, dos patches que a PJSIP leva nos três builds que a compilam; a sexta, do FreeSWITCH do servidor de vídeo das reuniões com link; a sétima, do app do iPhone, no Mac.
 
 ## App novo (0.1.0)
 
@@ -178,3 +178,29 @@ O primeiro argumento é o sistema da máquina (`ubuntu-24.04`, `ubuntu-26.04` ou
   3. Troque as tags e os commits no `video-servidor/deps.lock`. O `conferir-pacote.sh` lê de lá a versão que o `freeswitch -version` tem de mostrar.
   4. Refaça cada patch contra o commit novo, ou apague o que a versão nova já traz.
   5. Na máquina de build, apague o `work/freeswitch-fontes` antes: o script troca de commit, mas as sobras do build antigo ficariam na pasta. No CI, a chave do cache muda, e os três sistemas são montados de novo.
+
+## O app do iPhone (Mac)
+
+O app do iPhone (`ios/`, spec do iPhone 6.2 e 9) é compilado no Mac, com o Xcode do `build/deps.lock` (`ios.xcode`, o 26.3: o mais novo que roda no macOS Sequoia do Mac da Starsonic). No GitHub, o workflow `ios` faz o mesmo no `macos-26`, sem assinatura com uma conta da Apple e sem segredos.
+
+### Como compilar
+
+Pré-requisito: o Xcode 26.3, da página de downloads da Apple. O resto vem dos scripts: o `build/ios/ferramentas.sh` baixa e confere (pelo SHA-256 do `deps.lock`, chave `ios.ferramentas`) o CMake, o XcodeGen e o Node, em `~/Library/Caches/starsonic-ferramentas` (ou na pasta do `STARSONIC_FERRAMENTAS`), e os outros scripts o chamam quando falta uma delas.
+
+```bash
+bash build/ios/build-deps.sh work/ios-deps ios/Dependencias   # uma vez por versão do deps.lock
+```
+
+O `build-deps.sh` busca a libre, o baresip e a libg722 nos commits da chave `baresip` (os mesmos do motor testado no Linux) e o Opus no da chave `ios`, compila os quatro para o iPhone e deixa em `ios/Dependencias`:
+- o `StarsonicDeps.xcframework`, com o `libstarsonic-deps.a` nas fatias `ios-arm64` (o aparelho) e `ios-arm64_x86_64-simulator` (o simulador dos Mac com chip da Apple e dos Mac Intel, como o da Starsonic);
+- o `include/`, com a `re/`, o `baresip.h`, os cabeçalhos da libg722 e a `opus/`.
+
+No CI, o job `bibliotecas` do `ios.yml` guarda o `ios/Dependencias` num cache, cuja chave muda com o `deps.lock` e com os scripts do `build/ios` que montam as bibliotecas.
+
+### Ajustes
+
+- **A cifra do SRTP é a da Apple.** A libre vai com o `-DUSE_OPENSSL=OFF`: a cifra do SRTP e o HMAC vêm do CommonCrypto (`src/aes/apple` e `src/hmac/apple`), e o app não leva o OpenSSL. O SRTP `AES_CM_128_HMAC_SHA1_80` e `_32` funciona como no Linux; as suítes `AEAD_AES_*_GCM` não (o `aes_alloc` da Apple só faz o modo CTR). Numa oferta com o GCM primeiro, o módulo `srtp` do baresip passa para a linha `a=crypto` seguinte; uma oferta só com o GCM fica sem SRTP, o que o `srtp=opcional` do perfil aceita. Se uma central só oferecer o GCM, o OpenSSL entra num script a mais.
+- **Três builds, um por fatia.** O aparelho (`iphoneos`, arm64) e o simulador em arm64 e em x86_64 são compilados separados, cada um do zero (com as duas arquiteturas num build só, a detecção de SIMD do Opus erra); o `lipo` junta as duas do simulador antes do XCFramework.
+- **Um `.a` só por fatia.** O `libtool -static` junta o `libbaresip.a` (com os objetos dos módulos dentro, como no Linux), a `libre.a`, a `libg722.a` e a `libopus.a`. Os dois `sdp.c.o` do `libbaresip.a` (o do baresip e o do opus) ficam; o aviso de nome repetido do `libtool` é esperado.
+- **A conferência dos módulos.** Os módulos do iPhone são os do Linux (`baresip.modules`) e o `audiounit` (`ios.modules`), o áudio com o cancelamento de eco do próprio iPhone. O script passa o `nm -gU` de cada fatia ao `build/ios/deps_ios.py conferir-modulos`, que reprova a falta de um módulo e a sobra de um que não está no `deps.lock` (o `g722`, sob a LGPL da spandsp, nunca entra). O motor só carrega o `audiounit` no plano das ligações, junto com a sessão de áudio.
+- **Nada do Homebrew.** O build roda com o `PKG_CONFIG_LIBDIR` e o `PKG_CONFIG_PATH` numa pasta vazia, e com o `-DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON`: as bibliotecas do Mac (as do Homebrew do runner, por exemplo) não entram no build do iPhone. O Opus, a libre e a libg722 vão ao baresip pelo caminho do prefixo da fatia.
