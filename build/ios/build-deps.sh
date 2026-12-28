@@ -17,6 +17,8 @@
 # - Os módulos do baresip são os do deps_ios.py modulos (os do Linux e o audiounit); o g722, sob a LGPL da spandsp,
 #   nunca entra. O nm de cada fatia é conferido: falta ou sobra de um módulo para o script.
 # - O pkg-config aponta para uma pasta vazia, para nada do Homebrew do Mac entrar no build do iPhone.
+# - Sem o MACOSX_BUNDLE (o padrão do CMake no iOS): com ele, o install do executável do baresip (que o script nem
+#   compila) pede um destino de pacote, e o configure para.
 set -euo pipefail
 NOME=build-deps
 # shellcheck source=comum.sh
@@ -73,7 +75,8 @@ compilar_fatia() {   # compilar_fatia NOME SDK ARQUITETURA
         "-DCMAKE_OSX_SYSROOT=$sysroot" "-DCMAKE_OSX_ARCHITECTURES=$arquitetura"
         "-DCMAKE_OSX_DEPLOYMENT_TARGET=$ALVO" -DCMAKE_BUILD_TYPE=Release
         "-DCMAKE_INSTALL_PREFIX=$prefixo" -DCMAKE_INSTALL_LIBDIR=lib
-        -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON)
+        -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+        -DCMAKE_MACOSX_BUNDLE=OFF)
 
     echo "== $fatia ($sdk, $arquitetura)"
 
