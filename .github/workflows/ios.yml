@@ -114,6 +114,9 @@ jobs:
       # O testar.sh sai com 3 quando o Xcode do deps.lock não tem um simulador de iPhone nesta imagem: os testes rodam
       # então no Xcode padrão dela (o build do app continua sendo o do 26.3 no job app-intel e no Mac da Starsonic).
       - name: Testes do app (XCTest no simulador)
+        # Os testes do Entrar falham, em vez de pular, sem o registrador falso do testar.sh.
+        env:
+          STARSONIC_EXIGIR_REGISTRADOR: "1"
         run: |
           codigo=0
           bash build/ios/testar.sh || codigo=$?

@@ -3,8 +3,8 @@
 #
 # Três alvos:
 # - StarsonicCore: o C++ de sempre (starsonic/core e starsonic/desktop), o motor com o baresip (só os arquivos do
-#   starsonic/phone que ele usa, sem o PJSIP) e o C++ do iPhone (starsonic/iphone), contra as bibliotecas do
-#   build/ios/build-deps.sh (ios/Dependencias);
+#   starsonic/phone que ele usa, sem o PJSIP), o C++ do iPhone (starsonic/iphone) e o embrulho dele para o Swift
+#   (ios/Bridge, o SSCore), contra as bibliotecas do build/ios/build-deps.sh (ios/Dependencias);
 # - StarsonicPhone: o app (Swift), com a interface (windows/ui) e o perfil embutido no pacote;
 # - StarsonicPhoneTests: o XCTest, dentro do app, no simulador.
 name: StarsonicPhone
@@ -22,6 +22,7 @@ targets:
     type: library.static
     platform: iOS
     sources:
+      - path: Bridge
       - path: ../starsonic/core
       - path: ../starsonic/desktop
       - path: ../starsonic/iphone
@@ -86,6 +87,10 @@ targets:
     settings:
       base:
         INFOPLIST_FILE: Starsonic/Info.plist
+        # O SSCore (ios/Bridge) para o Swift.
+        SWIFT_OBJC_BRIDGING_HEADER: Starsonic/Starsonic-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/Bridge
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # O C++ do StarsonicCore (o app só tem Swift): o link precisa da libc++.
         OTHER_LDFLAGS:
@@ -107,6 +112,10 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: br.com.starsonic.phone.testes
         GENERATE_INFOPLIST_FILE: YES
+        # O @testable import do app leva os tipos do SSCore: os testes leem o mesmo cabeçalho de ponte.
+        SWIFT_OBJC_BRIDGING_HEADER: Starsonic/Starsonic-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/Bridge
 schemes:
   StarsonicPhone:
     build:

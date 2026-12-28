@@ -212,7 +212,7 @@ O projeto sai do `ios/project.yml` pelo XcodeGen do `deps.lock` (`ios.ferramenta
 
 ```bash
 bash build/ios/gerar-projeto.sh   # gera o ios/StarsonicPhone.xcodeproj (de novo a cada mudança do project.yml)
-bash build/ios/testar.sh          # gera o projeto, escolhe o simulador e roda o XCTest
+bash build/ios/testar.sh          # gera o projeto, escolhe o simulador, sobe o registrador falso e roda o XCTest
 ```
 
 Depois do `gerar-projeto.sh`, o projeto abre no Xcode (`ios/StarsonicPhone.xcodeproj`), com o esquema `StarsonicPhone`. Os três alvos:
@@ -220,7 +220,7 @@ Depois do `gerar-projeto.sh`, o projeto abre no Xcode (`ios/StarsonicPhone.xcode
 - `StarsonicPhone`: o app em Swift. A fase "Interface (windows/ui)" (`build/ios/copiar-interface.sh`) roda o `npm run build` da `windows/ui` com o Node do `deps.lock` (o `npm ci` só quando o `package-lock.json` muda) e copia o `dist/` para a pasta `ui/` do pacote. O `branding/perfil.ini` vai inteiro no pacote;
 - `StarsonicPhoneTests`: o XCTest, dentro do app, no simulador.
 
-O `testar.sh` escolhe, entre os simuladores que o Xcode da vez aceita (`xcodebuild -showdestinations`, só os disponíveis), o iPhone com o iOS mais novo, na arquitetura da máquina no empate (`build/ios/escolher_simulador.py`); o `STARSONIC_DESTINO` troca a escolha. O resultado fica em `build-ios/resultado.xcresult`, e as capturas que os testes guardam, em `build-ios/capturas`. O `testar.sh` avisa quando o Xcode da máquina não é o do `deps.lock`, e sai com o código 3 quando ele não tem um simulador de iPhone.
+O `testar.sh` escolhe, entre os simuladores que o Xcode da vez aceita (`xcodebuild -showdestinations`, só os disponíveis), o iPhone com o iOS mais novo, na arquitetura da máquina no empate (`build/ios/escolher_simulador.py`); o `STARSONIC_DESTINO` troca a escolha. Para os testes do Entrar, ele sobe o registrador falso (`tests/smoke/fake_registrar.py`, com o ramal 2001) numa porta livre do 127.0.0.1 (o simulador usa a rede do Mac) e com uma senha sorteada a cada execução, e passa a porta e a senha aos testes pelo ambiente (as variáveis `TEST_RUNNER_*` do `xcodebuild`); sem elas, esses testes pulam, e com o `STARSONIC_EXIGIR_REGISTRADOR=1` (o GitHub), falham. O resultado fica em `build-ios/resultado.xcresult`, e as capturas que os testes guardam, em `build-ios/capturas`. O `testar.sh` avisa quando o Xcode da máquina não é o do `deps.lock`, e sai com o código 3 quando ele não tem um simulador de iPhone.
 
 ### Ajustes do projeto
 
