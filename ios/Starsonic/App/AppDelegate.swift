@@ -8,6 +8,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     private(set) var didStartTheApp = false
     /// O núcleo do app (nil com o XCTest: cada teste sobe e desce o dele).
     private(set) var coreHost: CoreHost?
+    /// O caminho de rede do sistema, para o núcleo.
+    private var networkWatcher: NetworkWatcher?
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
@@ -27,7 +29,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         coreHost?.shutdown()
     }
 
-    /// A pasta de dados, o cifrador, o núcleo e o start. Uma falha da pasta ou do perfil embutido só acontece num build
+    /// A pasta de dados, o cifrador, o núcleo, o start e o monitor de rede. Uma falha da pasta ou do perfil embutido só acontece num build
     /// quebrado (o teste do perfil a pega antes): o app para com o motivo.
     private func startTheCore() {
         let folder: URL
@@ -46,6 +48,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             fatalError("o nucleo nao abriu: \(error.localizedDescription)")
         }
         host.start()
+        let watcher = NetworkWatcher { usable in
+            host.setNetworkPathUsable(usable)
+        }
+        watcher.start()
+        networkWatcher = watcher
         // A proteção que a pasta tem de verdade, para o teste no aparelho (docs/teste-manual-ios.md).
         let attributes = try? FileManager.default.attributesOfItem(atPath: folder.path)
         let protection = (attributes?[.protectionKey] as? FileProtectionType)?.rawValue ?? "nenhuma"
