@@ -60,6 +60,15 @@ targets:
       - path: Starsonic
         excludes:
           - Info.plist
+      # O perfil embutido (o mesmo do Windows e do Android), inteiro no pacote.
+      - path: ../branding/perfil.ini
+        buildPhase: resources
+    # A interface (windows/ui), montada e copiada para a pasta ui/ do pacote a cada build.
+    postBuildScripts:
+      - name: Interface (windows/ui)
+        script: |
+          "${SRCROOT}/../build/ios/copiar-interface.sh"
+        basedOnDependencyAnalysis: false
     dependencies:
       - target: StarsonicCore
       - framework: Dependencias/StarsonicDeps.xcframework
