@@ -56,6 +56,10 @@ while read -r nome repo commit; do
     [ -n "$nome" ] || continue
     buscar_commit "$repo" "$commit" "$FONTES/$nome"
 done <<<"$FONTES_LISTA"
+# A libre sem o OpenSSL no Apple não compila o src/tls/stub.c (o CMakeLists.txt dela só põe o aes e o hmac da Apple),
+# e o ua.c do baresip chama o tls_add_certf sempre: sem o stub, o link do app falha. O stub entra aqui.
+python3 -I "$RAIZ/build/ios/deps_ios.py" stub-tls "$FONTES/re/CMakeLists.txt" ||
+    falhar "o stub do TLS da libre não entrou (outra versão da libre?)"
 
 # Uma fatia: as quatro bibliotecas compiladas, instaladas no prefixo dela e juntas num libstarsonic-deps.a, com os
 # módulos conferidos.
@@ -120,6 +124,8 @@ compilar_fatia() {   # compilar_fatia NOME SDK ARQUITETURA
     if ! problemas="$(python3 -I "$RAIZ/build/ios/deps_ios.py" conferir-modulos "$base/nm.txt")"; then
         falhar "$fatia: os módulos do libstarsonic-deps.a não conferem: $(echo "$problemas" | tr '\n' ';')"
     fi
+    # O tls_add_certf que o ua.c do baresip chama (o stub da libre, acima): sem ele, o link do app falha.
+    grep -q " _tls_add_certf$" "$base/nm.txt" || falhar "$fatia: o libstarsonic-deps.a não tem o tls_add_certf da libre"
     echo "build-deps: $fatia: módulos conferidos: $MODULOS"
 }
 

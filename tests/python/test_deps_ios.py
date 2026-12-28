@@ -42,6 +42,27 @@ NM_SEM_AUDIOUNIT = NM_COMPLETO.replace("0000000000000000 D _exports_audiounit\n"
 NM_COM_G722 = NM_COMPLETO + "\nlibstarsonic-deps.a(g722.c.o):\n0000000000000000 D _exports_g722\n"
 
 
+# O pedaço do CMakeLists.txt da libre 4.12.0 com as fontes da cifra e do TLS.
+LIBRE_FONTES = """if(USE_OPENSSL)
+  list(APPEND SRCS
+    src/main/openssl.c
+    src/tls/openssl/tls.c
+  )
+elseif(APPLE)
+  list(APPEND SRCS
+    src/aes/apple/aes.c
+    src/hmac/apple/hmac.c
+  )
+else()
+  list(APPEND SRCS
+    src/aes/stub.c
+    src/hmac/hmac.c
+    src/tls/stub.c
+  )
+endif()
+"""
+
+
 class DepsIosTest(unittest.TestCase):
     def setUp(self):
         self.lock = json.loads(LOCK.read_text(encoding="utf-8"))
@@ -102,6 +123,21 @@ class DepsIosTest(unittest.TestCase):
     def test_ios_targets_iphone_16_and_xcode_26_3(self):
         self.assertEqual(self.lock["ios"]["deploymentTarget"], "16.0")
         self.assertEqual(self.lock["ios"]["xcode"], "26.3")
+
+    def test_libre_on_apple_gets_the_tls_stub(self):
+        texto = deps_ios.com_stub_tls(LIBRE_FONTES)
+        apple = texto.split("elseif(APPLE)")[1].split("else()")[0]
+        self.assertIn("    src/tls/stub.c\n", apple)
+        self.assertIn("src/hmac/apple/hmac.c", apple)
+        self.assertEqual(texto.count("src/tls/stub.c"), 2)
+
+    def test_the_tls_stub_goes_in_once(self):
+        uma_vez = deps_ios.com_stub_tls(LIBRE_FONTES)
+        self.assertEqual(deps_ios.com_stub_tls(uma_vez), uma_vez)
+
+    def test_another_libre_layout_fails_loudly(self):
+        with self.assertRaises(ValueError):
+            deps_ios.com_stub_tls("project(re)\nlist(APPEND SRCS src/main/main.c)\n")
 
 
 if __name__ == "__main__":
