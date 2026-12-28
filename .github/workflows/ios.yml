@@ -135,7 +135,21 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           app=build-ios/DerivedData/Build/Products/Debug-iphonesimulator/StarsonicPhone.app
-          python3 build/check_branding.py --repo . --app-novo "$app/StarsonicPhone" --ui "$app/ui"
+          # Todo Mach-O da raiz do pacote: no Debug, o código fica no StarsonicPhone.debug.dylib, e o executável é só a
+          # partida. Um deles tem de ter o User-Agent do app: a prova de que a marca leu o código, e não só a partida.
+          set --
+          achou=0
+          for arquivo in "$app"/*; do
+            { [ -f "$arquivo" ] && file -b "$arquivo" | grep -q "Mach-O"; } || continue
+            set -- "$@" --app-novo "$arquivo"
+            if grep -a -q "Starsonic Phone iOS/" "$arquivo"; then achou=1; fi
+          done
+          echo "marca: os binários:$(printf ' %s' "$@" | sed 's/ --app-novo//g')"
+          if [ "$achou" != 1 ]; then
+            echo "::error title=marca::nenhum Mach-O de $app tem o código do app (o User-Agent)"
+            exit 1
+          fi
+          python3 build/check_branding.py --repo . "$@" --ui "$app/ui"
 
       - name: Publicar as capturas
         if: always()
@@ -153,10 +167,11 @@ jobs:
           path: build-ios/resultado.xcresult
           if-no-files-found: ignore
 
-  # O simulador arm64 (o dos Macs com Apple Silicon, como o próximo Mac da Starsonic): aqui só o build, para o link com
-  # a fatia arm64 do XCFramework não quebrar sem ninguém ver (os testes rodam no job app, em x86_64).
+  # O simulador arm64 (o dos Macs com Apple Silicon, como o próximo Mac da Starsonic) e o aparelho (o iPhone, sem
+  # assinatura: nenhuma conta e nenhum segredo): aqui só o build, para o link com as fatias arm64 do XCFramework não
+  # quebrar sem ninguém ver (os testes rodam no job app, em x86_64).
   app-arm64:
-    name: App no simulador arm64 (só o build)
+    name: App no simulador arm64 e no aparelho (só o build)
     needs: bibliotecas
     runs-on: macos-26
     steps:
@@ -190,3 +205,8 @@ jobs:
           bash build/ios/gerar-projeto.sh
           xcodebuild build -project ios/StarsonicPhone.xcodeproj -scheme StarsonicPhone -sdk iphonesimulator \
             -arch arm64 -derivedDataPath build-ios/DerivedData-arm64
+
+      - name: Build para o iPhone (o aparelho, sem assinatura)
+        run: |
+          xcodebuild build -project ios/StarsonicPhone.xcodeproj -scheme StarsonicPhone -sdk iphoneos -arch arm64 \
+            -derivedDataPath build-ios/DerivedData-aparelho CODE_SIGNING_ALLOWED=NO
