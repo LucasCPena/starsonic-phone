@@ -70,9 +70,10 @@ final class AppFlowTests: XCTestCase {
         add(attachment)
     }
 
-    /// A janela da página dentro da área segura: o env(safe-area-inset-*) da página é o safeAreaInsets do WKWebView (o
-    /// viewport-fit=cover que a interface põe no primeiro estado do iPhone), e o padding da .win é ele, em cima e
-    /// embaixo. Sem isso, o cabeçalho fica embaixo do relógio e da ilha, e o Entrar, embaixo da barra de voltar ao início.
+    /// A janela da página dentro da área segura: o padding da .win é o safeAreaInsets do WKWebView, em cima e embaixo
+    /// (o hospedeiro o põe nas variáveis --safe-* do :root). Sem isso, o cabeçalho fica embaixo do relógio e da ilha, e
+    /// o Entrar, embaixo da barra de voltar ao início. O env(safe-area-inset-*) da página vai só no texto da falha: o
+    /// WebKit do iOS 26 o deixa em 0 com o viewport-fit=cover.
     private func checkTheSafeArea(of webView: WKWebView) {
         let insets = webView.safeAreaInsets
         let probe = """
@@ -98,8 +99,6 @@ final class AppFlowTests: XCTestCase {
         let context = "safeAreaInsets do WKWebView: \(insets), da janela: \(webView.window?.safeAreaInsets ?? .zero), "
             + "adjustedContentInset: \(webView.scrollView.adjustedContentInset); a página: \(text)"
         XCTAssertGreaterThan(insets.top, 0, "o simulador sem a barra de status: \(context)")
-        XCTAssertEqual(number("topo"), Double(insets.top), accuracy: 1, context)
-        XCTAssertEqual(number("base"), Double(insets.bottom), accuracy: 1, context)
         XCTAssertEqual(number("paddingTopo"), Double(insets.top), accuracy: 1, context)
         XCTAssertEqual(number("paddingBase"), Double(insets.bottom), accuracy: 1, context)
     }

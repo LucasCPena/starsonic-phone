@@ -14,11 +14,16 @@ extension CoreHost: CoreLink {}
 /// - O processo da página que o iOS mata em segundo plano: o logo volta por cima, e a página carrega de novo. O `ready`
 ///   dela recebe o estado inteiro do núcleo.
 /// - Só o `starsonic-app://app` no quadro principal: os links de fora vão pelo `openExternal` do núcleo.
+/// - A área segura (o relógio e a ilha em cima, a barra de voltar ao início embaixo) vai para a página nas variáveis
+///   `--safe-*` do `:root`, que o app.css do modo iPhone usa. Elas valeriam o `env(safe-area-inset-*)` com o
+///   `viewport-fit=cover`, mas o WebKit do iOS 26 deixa o env em 0 (o bug 301108 do WebKit); o valor do UIKit vale sempre.
 final class WebViewController: UIViewController, PageSink, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private(set) var webView: WKWebView!
     private(set) var splash: SplashView!
     private(set) var isReady = false
     var onReady: (() -> Void)?
+    /// O pronto chegou, e a área segura está indo para a página antes de o logo sair.
+    private var revealing = false
 
     private let link: CoreLink?
     private let uiRoot: URL
@@ -87,6 +92,29 @@ final class WebViewController: UIViewController, PageSink, WKNavigationDelegate,
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
 
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        applySafeArea()
+    }
+
+    /// A área segura de agora nas variáveis `--safe-*` do `:root` da página (o estilo do elemento, que vale mais que o
+    /// `env(...)` do app.css). Depois, o `then`, também quando a página não respondeu.
+    private func applySafeArea(then completion: (() -> Void)? = nil) {
+        guard isViewLoaded, let webView = webView else {
+            completion?()
+            return
+        }
+        let insets = view.safeAreaInsets
+        let script = "(() => { const estilo = document.documentElement.style;"
+            + " estilo.setProperty('--safe-top', '\(insets.top)px');"
+            + " estilo.setProperty('--safe-right', '\(insets.right)px');"
+            + " estilo.setProperty('--safe-bottom', '\(insets.bottom)px');"
+            + " estilo.setProperty('--safe-left', '\(insets.left)px'); return true; })()"
+        webView.evaluateJavaScript(script) { _, _ in
+            completion?()
+        }
+    }
+
     private func loadThePage() {
         guard let address = URL(string: "\(AppSchemeHandler.scheme)://\(AppSchemeHandler.host)/index.html") else { return }
         webView.load(URLRequest(url: address))
@@ -118,12 +146,18 @@ final class WebViewController: UIViewController, PageSink, WKNavigationDelegate,
         }
     }
 
+    /// O pronto da página: a área segura vai antes, e só então o logo sai (a página nunca aparece sem ela).
     private func becomeReady() {
-        guard !isReady else { return }
-        isReady = true
-        splash.isHidden = true
-        webView.alpha = 1
-        onReady?()
+        guard !isReady, !revealing else { return }
+        revealing = true
+        applySafeArea { [weak self] in
+            guard let self = self, self.revealing else { return }
+            self.revealing = false
+            self.isReady = true
+            self.splash.isHidden = true
+            self.webView.alpha = 1
+            self.onReady?()
+        }
     }
 
     // MARK: - WKNavigationDelegate
@@ -141,8 +175,13 @@ final class WebViewController: UIViewController, PageSink, WKNavigationDelegate,
     }
 
     /// O processo da página morreu (o iOS o mata em segundo plano): o logo volta por cima, e a página carrega de novo.
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        applySafeArea()
+    }
+
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         isReady = false
+        revealing = false
         splash.isHidden = false
         webView.alpha = 0
         loadThePage()

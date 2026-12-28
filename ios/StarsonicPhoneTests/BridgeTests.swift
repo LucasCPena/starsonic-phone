@@ -103,6 +103,19 @@ final class BridgeTests: XCTestCase {
         XCTAssertTrue(controller.splash.isHidden)
     }
 
+    /// A área segura do UIKit nas variáveis --safe-* do :root, antes de o logo sair (o env do WebKit do iOS 26 fica em 0).
+    func testTheSafeAreaReachesThePage() throws {
+        let controller = try loadedPage()
+        controller.deliver(Self.state)
+        XCTAssertTrue(waitUntil(timeout: 15) { controller.isReady })
+        let insets = controller.view.safeAreaInsets
+        XCTAssertGreaterThan(insets.top, 0, "o simulador sem a barra de status")
+        let script = "['top', 'right', 'bottom', 'left'].map((lado) => "
+            + "document.documentElement.style.getPropertyValue('--safe-' + lado)).join(' ')"
+        XCTAssertEqual(evaluate(controller.webView, script) as? String,
+                       "\(insets.top)px \(insets.right)px \(insets.bottom)px \(insets.left)px")
+    }
+
     /// O chat (plano 3) usa o crypto.subtle, que só existe num contexto seguro.
     func testThePageIsASecureContextWithWebCrypto() throws {
         let controller = try loadedPage()
