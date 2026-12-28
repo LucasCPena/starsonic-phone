@@ -729,7 +729,21 @@ O simulador não troca de rede de verdade, não tem rede só IPv6 e não tem o K
 
 ### 17.4 Para depois
 
-- **A revisão final do ramo inteiro** vem depois desta seção (17.5): os pontos menores que ela adiar entram aqui.
+- **Os pontos menores da revisão final** (17.5). Nenhum muda o que a pessoa vê hoje; ficam para o plano ou a etapa que os pede:
+  - as anotações de erro do `comum.sh` levam aspas a mais no bash 3.2 do macOS (só a aparência da anotação);
+  - o Keychain que falha e depois abre não tem teste, e a ponte diz "volta a abrir depois do desbloqueio" quando é na abertura seguinte do app;
+  - o teste da navegação para fora do app pode passar numa ponte quebrada (ele só olha o endereço depois de 1 segundo);
+  - a ponte que só ouve o quadro principal não tem teste (uma página com um iframe que manda ao `starsonic`);
+  - os testes de caminho não cobrem a barra codificada (`%2e%2e%2f`) nem a pasta vizinha (`ui-outro`);
+  - no simulador, a conferência da senha guardada olha só o `contas.json` (o Linux olha também o `diagnostico.log`);
+  - uma página que nunca fica pronta deixa o logo para sempre, sem linha no diagnóstico (um aviso depois de alguns segundos e uma recarga ajudariam o suporte);
+  - o processo da página que morre com o app suspenso: na volta para a frente, recarregar se a página não tiver endereço;
+  - a ordem entre o `Start` e um aviso da rede no meio dele (não acontece hoje: o `AppDelegate` sobe o núcleo antes do monitor);
+  - um `CoreHost` solto sem o `shutdown()` pode esperar a própria thread de comandos (o app e os testes sempre chamam o `shutdown()`);
+  - o `fatalError` da pasta de dados e a proteção posta de novo a cada abertura (pesam na etapa 3, quando o push pode abrir o app antes do primeiro desbloqueio);
+  - os jobs do Mac não têm limite de tempo (o `timeout-minutes`);
+  - três textos que ficaram para trás: o comentário "job app-intel" no `ios.yml`, o comentário do `didFinish` no `WebViewController` e o cabeçalho do plano, com o arranjo dos Macs de antes da troca para os Intel;
+  - a comparação dos endereços conta todas as interfaces: um IPv6 temporário que gira no meio de uma ligação refaz os transportes (para o plano 2, com as ligações).
 - **Os testes da interface que às vezes falham no GitHub** (da etapa anterior, não deste plano): o `tests/chat/iphone-lista-da-empresa.spec.ts` ("the same version sends nothing and only moves the read time") e o `tests/ios-localizacao.spec.ts` ("the explanation lets the person through when the core does not confirm the Continuar") falharam uma vez cada em cerca de 1.900 casos, e passaram na repetição. Aqui, 120 rodadas do primeiro passaram.
 
 ### 17.5 O processo
@@ -737,4 +751,9 @@ O simulador não troca de rede de verdade, não tem rede só IPv6 e não tem o K
 - **Oito tarefas numa sessão só,** no ramo `iphone-base-do-app` (o `main` só recebe com a palavra do responsável), com os testes primeiro em cada uma: o vermelho visto antes do verde. O C++ do iPhone foi testado no Linux (o `iphone_tests`, com 24 casos, contra o registrador falso), e o Swift no Mac do GitHub (o XCTest, com 36 casos e o Entrar de verdade contra o registrador falso, mais o build do simulador arm64 e a marca).
 - **Os Macs do GitHub:** cada verificação levou de 15 minutos a uma hora, quase tudo na fila, e os arm64 ficaram sem vaga duas vezes. Para poupar idas e voltas, o verde de uma tarefa e o vermelho da seguinte foram juntos, no mesmo envio.
 - **Os consertos no caminho** (17.1): o configure do baresip com o `MACOSX_BUNDLE`, o `xcodebuild -version` com o cano fechado, o serviço dos simuladores que demora a subir, o Node no cache da outra arquitetura e o stub do TLS da libre.
-- **A revisão final do ramo inteiro,** por um revisor de fora, vem depois das oito tarefas; o que ela achou entra aqui.
+- **A revisão final do ramo inteiro,** por um revisor de fora, no modelo mais capaz: "com correções", nada crítico, quatro pontos importantes e 14 menores (17.4). Os quatro entraram numa onda só, cada um com um teste que falhou antes do conserto:
+  - **A marca lia só a partida do app.** No Debug, o executável do pacote só dá a partida, e o código fica no `StarsonicPhone.debug.dylib`: o passo da marca lê agora todo binário da raiz do pacote, e falha se nenhum tem o User-Agent do app (a prova de que leu o código). Lendo o código de verdade, ela achou o nome de uma função do núcleo, o `CodecsToMicrosip`, na tabela de símbolos do build de teste (a regra do app novo não aceita "microsip" em nenhuma grafia): a função virou `CodecsToAudioCodecs`, o nome do campo que ela preenche. O Windows e o Android compilam igual.
+  - **Um aviso da rede com os mesmos endereços nunca refazia o registro** (17.1, escolha 7).
+  - **Nada refazia o registro na volta do segundo plano:** a cena que volta para a frente pede agora ao núcleo um registro novo, sem ligação no meio. Com os dois consertos, o `iphone_tests` foi a 26 casos e o XCTest a 37.
+  - **Nenhum job ligava a fatia do aparelho:** o job arm64 compila agora também para o iPhone, sem assinatura (sem conta e sem segredo).
+- **Os doze pontos que o revisor deixou para o dono** ficaram com o plano ou a etapa que os pede: o áudio no WKWebView (plano 2); a abertura antes do primeiro desbloqueio, que lê o `contas.json` ilegível como vazio (etapa 3, com o push); o backup restaurado em outro iPhone, que pede a senha uma vez (o que a 6.4 quer); o teclado sobre os campos, o zoom e a seleção (a interface; o roteiro ganha uma linha do teclado no plano 3); o VoiceOver e o Dynamic Type (antes da publicação); o manifesto de privacidade e a chave da exportação de criptografia (etapa 4); o SRTP GCM (escolha 4); o NS500 e o Starcloud (o motor e o registro não mudaram); as linhas antigas do núcleo; o iPad e a tela deitada (fora da spec); o ícone e a abertura (conferidos pela captura e pelo roteiro); e a página que morre em laço (sem evidência; o ponto menor do logo para sempre a mostraria).
