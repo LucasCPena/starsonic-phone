@@ -3,6 +3,7 @@
 Os arquivos são gerados por branding/fontes/gerar_marca.py; o teste só lê cabeçalhos
 (biblioteca padrão), para rodar no CI sem dependências.
 """
+import json
 import pathlib
 import struct
 import unittest
@@ -12,6 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 ICONS = ROOT / "branding" / "overlay" / "microsip" / "res"
 ANDROID_RES = ROOT / "android" / "app" / "src" / "main" / "res"
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+IOS_ASSETS = ROOT / "ios" / "Starsonic" / "Assets.xcassets"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
@@ -183,6 +185,29 @@ class AndroidBrandingTest(unittest.TestCase):
                 self.assertTrue(target.is_file(), "falta %s" % target)
                 self.assertEqual(target.read_bytes(), (ROOT / "branding" / source).read_bytes(),
                                  "%s difere de branding/%s (rode gerar_marca.py)" % (copy, source))
+
+
+class IosBrandingTest(unittest.TestCase):
+    """O ícone e a abertura do app do iPhone (branding/fontes/gerar_marca.py, make_ios)."""
+
+    def test_ios_app_icon_is_1024_without_transparency(self):
+        # A App Store recusa um ícone com transparência: RGB de 8 bits (tipo de cor 2), 1024x1024.
+        self.assertEqual(png_header(IOS_ASSETS / "AppIcon.appiconset" / "icone-1024.png"), (1024, 1024, 8, 2))
+        contents = json.loads((IOS_ASSETS / "AppIcon.appiconset" / "Contents.json").read_text(encoding="utf-8"))
+        self.assertEqual([(image["filename"], image["size"], image["platform"]) for image in contents["images"]],
+                         [("icone-1024.png", "1024x1024", "ios")])
+
+    def test_ios_splash_logo_has_three_scales(self):
+        folder = IOS_ASSETS / "LogoAbertura.imageset"
+        for name, side in (("logo-abertura.png", 120), ("logo-abertura@2x.png", 240), ("logo-abertura@3x.png", 360)):
+            width, height, _depth, color_type = png_header(folder / name)
+            self.assertEqual((width, height), (side, side), name)
+            self.assertEqual(color_type, 6, "%s precisa da transparência (RGBA)" % name)
+
+    def test_ios_splash_background_is_navy_950(self):
+        contents = json.loads((IOS_ASSETS / "FundoAbertura.colorset" / "Contents.json").read_text(encoding="utf-8"))
+        components = contents["colors"][0]["color"]["components"]
+        self.assertEqual((components["red"], components["green"], components["blue"]), ("0x07", "0x0B", "0x18"))
 
 
 if __name__ == "__main__":

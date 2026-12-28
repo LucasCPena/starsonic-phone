@@ -1,0 +1,18 @@
+// As configurações do app do iPhone (spec do iPhone, 4.2 e 9.2), nos três alvos do ios/project.yml.
+//
+// O Local.xcconfig (ao lado deste, fora do Git) troca o que é de cada Mac, e vale por último:
+// - o DEVELOPMENT_TEAM do Mac (o time da conta da Apple no Xcode), para instalar num iPhone;
+// - com o Apple ID grátis, também PRODUCT_BUNDLE_IDENTIFIER = br.com.starsonic.phone.teste. O identificador é único
+//   entre todas as contas da Apple: o de verdade (br.com.starsonic.phone) precisa ficar livre para a conta paga da
+//   Starsonic, que publica o app.
+
+PRODUCT_BUNDLE_IDENTIFIER = br.com.starsonic.phone
+MARKETING_VERSION = 1.0.0
+CURRENT_PROJECT_VERSION = 1
+IPHONEOS_DEPLOYMENT_TARGET = 16.0
+TARGETED_DEVICE_FAMILY = 1
+SWIFT_VERSION = 5.0
+CLANG_CXX_LANGUAGE_STANDARD = c++17
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

@@ -79,3 +79,105 @@ jobs:
           name: logs-bibliotecas-ios
           path: ${{ runner.temp }}/ios-deps/logs
           if-no-files-found: ignore
+
+  app:
+    name: App no simulador (XCTest)
+    needs: bibliotecas
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode do deps.lock
+        run: bash build/ios/escolher-xcode.sh
+
+      - name: Restaurar as bibliotecas
+        uses: actions/cache/restore@v4
+        with:
+          path: ios/Dependencias
+          key: ios-deps-v1-${{ hashFiles('build/deps.lock', 'build/ios/build-deps.sh', 'build/ios/comum.sh', 'build/ios/deps_ios.py', 'build/ios/ferramentas.sh') }}
+          fail-on-cache-miss: true
+
+      - name: Ferramentas do Mac (CMake, XcodeGen e Node)
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/starsonic-ferramentas
+          key: ferramentas-v1-${{ hashFiles('build/deps.lock') }}
+
+      - name: Cache do npm
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-ios-${{ hashFiles('windows/ui/package-lock.json') }}
+
+      # O testar.sh sai com 3 quando o Xcode do deps.lock não tem um simulador de iPhone nesta imagem: os testes rodam
+      # então no Xcode padrão dela (o build do app continua sendo o do 26.3 no job app-intel e no Mac da Starsonic).
+      - name: Testes do app (XCTest no simulador)
+        run: |
+          codigo=0
+          bash build/ios/testar.sh || codigo=$?
+          if [ "$codigo" -eq 3 ]; then
+            echo "::notice title=ios::os testes rodam no Xcode padrão da imagem: o Xcode do deps.lock não tem simulador aqui"
+            sudo xcode-select -s /Applications/Xcode.app
+            xcodebuild -version
+            codigo=0
+            bash build/ios/testar.sh || codigo=$?
+          fi
+          exit "$codigo"
+
+      - name: Marca (nada de MicroSIP no app)
+        run: |
+          app=build-ios/DerivedData/Build/Products/Debug-iphonesimulator/StarsonicPhone.app
+          python3 build/check_branding.py --repo . --app-novo "$app/StarsonicPhone" --ui "$app/ui"
+
+      - name: Publicar as capturas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capturas-ios
+          path: build-ios/capturas
+          if-no-files-found: ignore
+
+      - name: Publicar o resultado dos testes
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultado-xctest
+          path: build-ios/resultado.xcresult
+          if-no-files-found: ignore
+
+  # O Mac da Starsonic é Intel: o simulador dele é x86_64. Aqui só o build, para o link com a fatia x86_64 do
+  # XCFramework não quebrar sem ninguém ver (os testes rodam no job app, em arm64).
+  app-intel:
+    name: App no simulador Intel (só o build)
+    needs: bibliotecas
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode do deps.lock
+        run: bash build/ios/escolher-xcode.sh
+
+      - name: Restaurar as bibliotecas
+        uses: actions/cache/restore@v4
+        with:
+          path: ios/Dependencias
+          key: ios-deps-v1-${{ hashFiles('build/deps.lock', 'build/ios/build-deps.sh', 'build/ios/comum.sh', 'build/ios/deps_ios.py', 'build/ios/ferramentas.sh') }}
+          fail-on-cache-miss: true
+
+      - name: Ferramentas do Mac (CMake, XcodeGen e Node)
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/starsonic-ferramentas
+          key: ferramentas-v1-${{ hashFiles('build/deps.lock') }}
+
+      - name: Cache do npm
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-ios-${{ hashFiles('windows/ui/package-lock.json') }}
+
+      - name: Build para o simulador x86_64
+        run: |
+          bash build/ios/gerar-projeto.sh
+          xcodebuild build -project ios/StarsonicPhone.xcodeproj -scheme StarsonicPhone -sdk iphonesimulator \
+            -arch x86_64 -derivedDataPath build-ios/DerivedData-intel

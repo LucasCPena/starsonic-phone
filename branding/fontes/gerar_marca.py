@@ -14,15 +14,22 @@ Saídas:
 - android/app/src/main/res/drawable/ic_launcher_monochrome.xml   ícone temático (Android 13+): anel e fone
 - android/app/src/main/res/drawable/ic_stat_starsonic.xml        ícone da notificação: anel e fone brancos
 - android/app/src/main/res/drawable-nodpi/logo_faixa.png e logo_entrar.png   cópias dos logos acima
+- ios/Starsonic/Assets.xcassets/AppIcon.appiconset/icone-1024.png   ícone do iPhone: o desenho do ícone adaptável do
+  Android (o símbolo a 66% sobre o azul), em 1024x1024, sem transparência (a App Store recusa)
+- ios/Starsonic/Assets.xcassets/LogoAbertura.imageset/logo-abertura*.png  abertura do iPhone: o símbolo sem fundo, com
+  120 pt de lado (@1x, @2x e @3x), sobre o FundoAbertura (o #070B18 da abertura do Android)
 
 Precisa de Python 3 com Pillow, numpy, scipy e Playwright (com o Chromium instalado), que não
 fazem parte do build: rode à mão quando mudar o logo ou o desenho do ícone.
-Uso: python3 branding/fontes/gerar_marca.py
+Uso: python3 branding/fontes/gerar_marca.py [ios]   (com ios, só as imagens do iPhone)
 """
 import io
+import json
+import os
 import pathlib
 import shutil
 import struct
+import sys
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -33,6 +40,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "branding" / "fontes" / "logo-starsonic.png"
 ICONS = ROOT / "branding" / "overlay" / "microsip" / "res"
 ANDROID_RES = ROOT / "android" / "app" / "src" / "main" / "res"
+IOS_ASSETS = ROOT / "ios" / "Starsonic" / "Assets.xcassets"
 
 NAVY = (0x38, 0x38, 0x81)      # azul Starsonic (STARSONIC_BRAND_COLOR)
 CYAN = (0x3D, 0xB1, 0xCC)      # ciano Starsonic
@@ -94,6 +102,12 @@ def icon_svg(circle, ring, badge=False):
     return "\n".join(parts)
 
 
+def launch_chromium(playwright):
+    """O Chromium do Playwright; STARSONIC_CHROMIUM troca o executável (um Chromium de outra versão do Playwright)."""
+    executable = os.environ.get("STARSONIC_CHROMIUM") or None
+    return playwright.chromium.launch(executable_path=executable)
+
+
 def render_svg(page, svg, size):
     page.set_viewport_size({"width": size, "height": size})
     sized = svg.replace("<svg ", '<svg width="%d" height="%d" ' % (size, size), 1)
@@ -144,7 +158,7 @@ def make_icons():
         ("tray_missed.ico", icon_svg(NAVY, CYAN, badge=True), TRAY_SIZES),
     ]
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        browser = launch_chromium(playwright)
         page = browser.new_page(device_scale_factor=1)
         for name, svg, sizes in variants:
             write_ico(ICONS / name, [render_svg(page, svg, size) for size in sizes])
@@ -316,11 +330,70 @@ def make_android():
         shutil.copyfile(ROOT / "branding" / name, logos / name.replace("-", "_"))
 
 
+# ---- iPhone (PNG do mesmo SVG do Windows, renderizado pelo Chromium) ----
+
+NAVY_950 = (0x07, 0x0B, 0x18)   # starsonic_navy_950: o fundo da abertura do Android 12 e do iPhone
+IOS_SPLASH_PT = 120              # o lado do símbolo da abertura, em pontos
+XCODE_INFO = {"author": "xcode", "version": 1}
+
+
+def ios_icon_svg():
+    """O ícone adaptável do Android num quadrado só: o fundo azul inteiro e o símbolo a 66% no meio do quadro de 108."""
+    offset = ADAPTIVE_DP / 2 - CIRCLE[0] * ADAPTIVE_SCALE
+    side = 100 * ADAPTIVE_SCALE
+    symbol = icon_svg(NAVY, CYAN).replace("<svg ", '<svg x="%g" y="%g" width="%g" height="%g" ' % (
+        offset, offset, side, side), 1)
+    return "\n".join([
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d">' % (ADAPTIVE_DP, ADAPTIVE_DP),
+        '<rect width="%d" height="%d" fill="%s"/>' % (ADAPTIVE_DP, ADAPTIVE_DP, hex_color(NAVY)),
+        symbol,
+        "</svg>",
+    ])
+
+
+def write_contents(folder, contents):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "Contents.json").write_text(json.dumps(contents, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def make_ios():
+    write_contents(IOS_ASSETS, {"info": XCODE_INFO})
+    with sync_playwright() as playwright:
+        browser = launch_chromium(playwright)
+        page = browser.new_page()
+        # O ícone: um tamanho só (o Xcode faz os outros), sem a transparência.
+        icon_folder = IOS_ASSETS / "AppIcon.appiconset"
+        write_contents(icon_folder, {"images": [{"filename": "icone-1024.png", "idiom": "universal",
+                                                 "platform": "ios", "size": "1024x1024"}], "info": XCODE_INFO})
+        render_svg(page, ios_icon_svg(), 1024).convert("RGB").save(icon_folder / "icone-1024.png")
+        # A abertura: o símbolo, com a transparência, nas três escalas.
+        logo_folder = IOS_ASSETS / "LogoAbertura.imageset"
+        logo_folder.mkdir(parents=True, exist_ok=True)
+        images = []
+        for scale in (1, 2, 3):
+            name = "logo-abertura%s.png" % ("" if scale == 1 else "@%dx" % scale)
+            render_svg(page, icon_svg(NAVY, CYAN), IOS_SPLASH_PT * scale).save(logo_folder / name)
+            images.append({"filename": name, "idiom": "universal", "scale": "%dx" % scale})
+        write_contents(logo_folder, {"images": images, "info": XCODE_INFO})
+        browser.close()
+    write_contents(IOS_ASSETS / "FundoAbertura.colorset", {
+        "colors": [{"color": {"color-space": "srgb", "components": {
+            "alpha": "1.000", "red": "0x%02X" % NAVY_950[0], "green": "0x%02X" % NAVY_950[1],
+            "blue": "0x%02X" % NAVY_950[2]}}, "idiom": "universal"}],
+        "info": XCODE_INFO,
+    })
+
+
 def main():
+    if sys.argv[1:] == ["ios"]:
+        make_ios()
+        print("ok: ícone e abertura do iPhone gerados")
+        return
     make_icons()
     make_logos()
     make_android()
-    print("ok: ícones, logos, imagem do instalador e marca do Android gerados")
+    make_ios()
+    print("ok: ícones, logos, imagem do instalador e marca do Android e do iPhone gerados")
 
 
 if __name__ == "__main__":
