@@ -106,6 +106,12 @@ targets:
     platform: iOS
     sources:
       - path: StarsonicPhoneTests
+        excludes:
+          - Fixtures
+      # A página de teste da ponte (BridgeTests), inteira no pacote dos testes.
+      - path: StarsonicPhoneTests/Fixtures/ponte-teste
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: StarsonicPhone
     settings:

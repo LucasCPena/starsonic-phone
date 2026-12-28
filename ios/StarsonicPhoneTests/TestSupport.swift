@@ -1,5 +1,7 @@
 import Foundation
 import Security
+import UIKit
+import WebKit
 import XCTest
 @testable import StarsonicPhone
 
@@ -89,4 +91,66 @@ func registrarEnvironment() throws -> (port: Int, password: String) {
         throw NoFakeRegistrar()
     }
     throw XCTSkip("sem o registrador falso: rode build/ios/testar.sh")
+}
+
+// MARK: - A tela (Task 7)
+
+/// Uma janela de verdade com a tela (o WKWebView só desenha e roda direito numa janela), na cena do app dos testes.
+enum TestWindow {
+    @discardableResult
+    static func show(_ controller: UIViewController) -> UIWindow {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window: UIWindow
+        if let scene = scene {
+            window = UIWindow(windowScene: scene)
+            window.frame = scene.coordinateSpace.bounds
+        } else {
+            window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        }
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        return window
+    }
+}
+
+/// Uma caixa para o que um callback do WebKit devolve.
+final class Box<Value> {
+    var value: Value
+
+    init(_ value: Value) {
+        self.value = value
+    }
+}
+
+/// O resultado de um JavaScript na página (nil: erro, `undefined` ou o prazo).
+func evaluate(_ webView: WKWebView, _ script: String, timeout: TimeInterval = 5) -> Any? {
+    let result = Box<Any?>(nil)
+    let done = Box(false)
+    webView.evaluateJavaScript(script) { value, _ in
+        result.value = value
+        done.value = true
+    }
+    _ = waitUntil(timeout: timeout) { done.value }
+    return result.value
+}
+
+/// A imagem da página como ela está.
+func snapshot(_ webView: WKWebView, timeout: TimeInterval = 10) -> UIImage? {
+    let image = Box<UIImage?>(nil)
+    let done = Box(false)
+    webView.takeSnapshot(with: nil) { taken, _ in
+        image.value = taken
+        done.value = true
+    }
+    _ = waitUntil(timeout: timeout) { done.value }
+    return image.value
+}
+
+/// O núcleo falso dos testes da ponte: guarda os comandos da página.
+final class FakeLink: CoreLink {
+    private(set) var sent: [String] = []
+
+    func send(_ json: String) {
+        sent.append(json)
+    }
 }
